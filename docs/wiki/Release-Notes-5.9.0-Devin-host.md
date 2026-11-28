@@ -10,4 +10,4 @@
 Related modules
 
 - [Codex implementation workflow](Release-Notes-5.9.0-Codex-implementation-workflow.md)
-- [Managed AGENTS.md](Release-Notes-5.9.0-Managed-AGENTS.md)
+- [Managed AGENTS.md](Release-Notes-5.9.0-Managed-AGENTS.md.md)

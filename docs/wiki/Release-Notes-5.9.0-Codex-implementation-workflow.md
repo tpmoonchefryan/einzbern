@@ -7,4 +7,4 @@
 Related modules
 
 - [Devin host](Release-Notes-5.9.0-Devin-host.md)
-- [Managed AGENTS.md](Release-Notes-5.9.0-Managed-AGENTS.md)
+- [Managed AGENTS.md](Release-Notes-5.9.0-Managed-AGENTS.md.md)
