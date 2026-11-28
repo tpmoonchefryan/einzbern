@@ -9556,10 +9556,16 @@
             "valueKind": "boolean"
           },
           {
+            "name": "codex-single-root",
+            "required": false,
+            "valueKind": "boolean",
+            "valueShape": "After successful authorized Codex dispatch preparation, bind the actual root thread to Engine library/project/work scope. Preserve raw project/list and thread/start evidence: select the unique native project matching the actual cwd, otherwise leave projectId null; ambiguity fails closed. Retain normal-root Economy policy and actual host model readback."
+          },
+          {
             "name": "codex-startup-evidence",
             "required": false,
             "valueKind": "string",
-            "valueShape": "Same-ID Codex App Server thread/start response retained as {conversationId, sourceRef, raw, conversationPointer}"
+            "valueShape": "Legacy peer uses {conversationId, sourceRef, raw, conversationPointer}; single-root also requires raw projectList, thread/start/read evidence and Economy execution-policy-resolve readback."
           },
           {
             "name": "codex-admission",

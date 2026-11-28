@@ -1,55 +1,113 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Codex independent conversation coordination
+# Codex single-root implementation and native coordination
 
 ## Current contract and scope
 
-INIT076's 2026-10-30 Owner revision replaces the former native collector
-controller/bridge contract. This filename remains for existing references; the
-old SubagentStop/collector-wait design is superseded history, not an alternate
-mode. Historical work records, commits and failure evidence remain intact.
-
 Only an explicitly selected **Codex** host uses this contract. Unknown host is
-not Codex admission. The device setting `execution.codexDualConversation`
-defaults to `true`: when enabled, Main hands implementation to an independent
-Economy coordinator and receives its report. When disabled, Main keeps the
-implementation work and coordinates its own native workers. Claude Code, DSH
-and Devin keep their existing single-main-conversation workflow. Dot policy and
+not Codex admission. New implementation starts only after the user confirms the
+intent to create one new Economy root, bound to the project and authorized work
+scope. A clear prior confirmation can be reused only for that same binding.
+Include the project identity and exact work ID/revision in the root's initial
+context and in every dispatch request; an unbound or out-of-scope request stops
+before the native call.
+
+Engine identity is `{libraryId, projectId, workId, workRevision}` and is
+separate from Codex App Server `projectId`. Resolve native project selection from
+the raw `project/list` response for the selected cwd: use the unique registered
+project whose root matches that cwd; if no registered project matches, leave
+`thread/start.params.projectId` null or omitted. More than one matching project is
+ambiguous and stops startup. Never copy an Engine ID into native `projectId` or
+create an App Server project to stand in for an Engine project. After a successful
+Engine `dispatch` preparation, register the exact returned root thread ID with
+`execution-host-prepare --codex-single-root true`. The receipt retains the selected
+native project ID (or null), raw startup evidence, separate Engine binding, and
+normal-creation Economy policy plus actual host model readback. The Engine library
+path can differ from the Codex project cwd.
+
+### Safe root creation and first turn
+
+Reuse user confirmation only when it names this same Engine project and work
+scope. Before startup, query the actual App Server `project/list` for the chosen
+cwd. Select the exact ID when one registered project has a root equal to that
+cwd. If the registry is empty or contains only projects for other roots, keep
+`thread/start.params.projectId` null or omitted and bind by the actual cwd. More
+than one matching project is ambiguous and stops startup. A registered project's
+ID, matching cwd root, start request, and start/readback project ID must agree.
+The current Code Desktop case has an empty App Server registry, so its native
+project ID stays null; this is a property of that observed startup, not a general
+requirement. Never copy an Engine library/project ID into native `projectId` or
+create an App Server project to represent the Engine workspace.
+
+Retain the unmodified `project/list` and exact `thread/start` request/response;
+the host may omit the JSON-RPC version member, and any supplied version must be
+`2.0`. The start request uses the selected cwd and the native project selection
+above. If a same-thread `thread/read` is needed to recover cwd, retain its
+unmodified request and response too; its project ID must agree with the selected
+native project ID. Retain the normal-creation `execution-policy-resolve` result
+for Economy separately from the actual model/effort/service tier returned by
+`thread/start`; do not infer the root's category from its first task, which may
+be a bounded Main decision. The per-root scope record binds this host evidence
+to the separately authorized Engine project/work only after a successful Engine
+`dispatch` preparation.
+
+If `thread/start` may have succeeded but its response is missing, malformed or
+uncertain, reconcile with supported `thread/list` and `thread/read` before any
+further action. If the root identity remains unknown, stop; never send another
+`thread/start` to guess or replace it. For the first `turn/start`, use one fixed,
+unique `clientUserMessageId`. If its result is uncertain, reconcile the same
+thread and message ID through supported native readback before considering a
+retry; do not issue a second turn with a new identity while the first may have
+been accepted.
+
+That Economy root is the sole implementation coordinator and remains responsible
+through acceptance. It implements the work, dispatches bounded workers, performs
+supported bounded waits, reads and records native results, reconciles outstanding
+attempts after interruption before continuing, integrates completed work and
+directs independent INIT acceptance. A wait, notification, report or test result
+does not substitute for a raw native terminal result tied to the exact attempt.
+The root may dispatch one bounded Main-category child for a real technical
+decision; there is no standing Main/Economy peer pair or keepalive requirement
+for new work.
+
+Resolve Economy through the current device Codex policy. A configured model,
+effort or service tier is requested intent, not proof of the host's actual
+selection; report actual values only when native host readback supplies them.
+For a newly created root, retain the raw `thread/start` request and response.
+Correlate the response ID with the active root's actual thread ID and compare
+its cwd with the execution cwd. If the response omits cwd, retain a correlated
+same-thread `thread/read` request and response with the actual cwd. The process
+cwd must match that actual root cwd. Keep it separate from the per-assignment
+worker `writableRoots`, which continue to bound only the worker preparation.
+A request alone does not prove thread creation. The effective Full Access gate
+below is a legacy peer-start requirement; it does not cause an App Server
+project to be created.
+
+Every worker dispatch still uses the target's current handoff and preserves the
+authorization, source-scope, configured-policy and actual-capacity checks. Keep
+the live Pack assignment and frozen capacity gate whenever it applies. Retain
+the raw native spawn, wait, read, cancellation and terminal returns; record the
+real native tool and local-attempt association instead of rebuilding success
+from a plan or status label. A confirmed terminal result releases occupancy;
+pending, cancelled-without-terminal and unknown results remain unresolved.
+
+Use the owning App Server JSON-RPC `initialize` and `hooks/list` for `$PWD`;
+supply a fresh project-bound `--codex-admission` from the raw result. SHA-256
+hash the returned hook `sourcePath` and current user config. Require `ok=true` and `hooks-present.detail.codexGuard.ready`; reobserve within five minutes. This
+admission covers the observed hook/config bytes and does not replace work
+authorization, source scope, Pack binding, policy or capacity.
+Claude Code, DSH and Devin keep their existing native paths. Dot policy and
 generic collection/conference behavior are unchanged.
 
-## Roles and model policy
+## Legacy peer recovery for existing in-flight work
 
-- **Main decision conversation (`main`)**: sets the bounded batch, package goals,
-  dependencies and acceptance responsibilities; decides on the returned batch and
-  authorizes the next stage. In dual-conversation mode, after handoff it waits for
-  the Economy coordinator's report. In single-conversation mode, Main remains the
-  worker coordinator and reads its own native children. It does not use `/goal` or
-  `/loop` merely to wait; substantive governance rounds remain valid.
-- **Independent coordinator conversation (`economy`)**: directly dispatches fresh
-  workers, waits for and reads their native results, reconciles the batch and
-  reports it once to main. It is not a child collector, read-only summarizer, or
-  extra collection tier. Package implementation/acceptance responsibilities do
-  not silently transfer to the coordinator.
-- **Workers**: the coordinator invokes the exposed `collaboration.spawn_agent` native
-  subagent tool for one bounded package each, task-category model routing and existing
-  rejection-threshold escalation. They do not proactively message their parent;
-  retain native final output and supported safety/interruption/result paths.
-
-The two peers are independent conversations. `create_thread` and `fork_thread`
-can establish independent peers under their actual authorization; neither creates
-a worker. A supported native CLI can expose the spawn tool as
-`multi_agent_v1.spawn_agent`; retain that actual namespace and argument/return shape
-rather than relabeling it. Missing native spawn or exact configured selection capability stops
-that dependent path visibly. Do not substitute an independent chat or runner.
-
-Resolve actual models/effort from the selected device-host policy, retaining its
-revision/digest and actual dispatch receipt. Never embed concrete vendor models
-in the plan or generated contract. Onboarding offers `main`, `economy`, and
-`flagship`; usable main/economy groups are required for this mode. Flagship's
-model group is optional, and an empty group is neither a usable model nor a valid
-selected escalation ceiling. Missing required groups stop this mode, not other
-hosts or unrelated operations. See `specs/engine-model-policy-v1.md`.
+The following peer-specific startup, wait, report and receipt procedures apply
+only when continuing an already-started Main/Economy run with its own matching
+native receipts. They do not establish a required startup mode for new work.
 
 ## Economy startup and effective permission gate
+
+This gate applies only when continuing an existing in-flight Main/Economy peer
+run. New Codex work uses the single-root startup contract above.
 
 Create the independent Economy conversation through the selected Codex host's
 currently supported native entry point, requesting Full Access on that new
@@ -103,7 +161,7 @@ new conversation's effective permission after startup. Ordinary cross-
 conversation delivery continues to send only the target, body and any
 deduplication identifier supported by that entry point.
 
-## Batch identity, waiting and recovery
+### Legacy peer batch identity, waiting and recovery
 
 This is an orchestration contract over supported host operations, not a new RPC,
 daemon or private session database. No particular transport method or exported
@@ -191,7 +249,7 @@ ends with an eligible terminal batch and no delivery attempt. Repeated Stop or a
 uncertain attempt ends normally. The reminder does not send a message, create
 authorization, wait for pending workers or revive the retired collector loop.
 
-## Reports, settings and query exit
+### Legacy peer reports, settings and query exit
 
 An ordinary `send_message_to_thread` report sends only `threadId`, optional
 `hostId` and `prompt`. An App Server `turn/start` report sends `threadId` and one
@@ -239,13 +297,15 @@ This reconciles an attempt; it does not consume or exhaust the Owner's existing
 authorization. Prepare any further covered adjustment from the actual current
 state and record it separately. Unbound ordinary chats gain no global model ban.
 
-### Conversation polling
+#### Legacy peer conversation polling
 
-`execution.codexDualConversation` is device-local and defaults to `true`. Its
-current value selects the workflow described above. Turning it off returns to
-Main coordinating its own confirmed native workers; it does not enroll an
-Economy peer. The `execution.codexAllowNonCoordinatorPolling` control appears
-only while dual-conversation mode is on and defaults to `false`.
+`execution.codexDualConversation` and
+`execution.codexAllowNonCoordinatorPolling` are device-local controls for
+recovering already-started legacy peer runs only. They do not select or enable
+the new single-root workflow. For an existing peer run, the first setting
+defaults to `true`; turning it off returns to Main coordinating its own
+confirmed native workers and does not enroll an Economy peer. The polling
+control appears only while that legacy peer mode is on and defaults to `false`.
 
 Without the polling setting, an enrolled coordinator may continue bounded
 queries for confirmed native children whose returned latest turn is still in
@@ -278,7 +338,7 @@ bounded native reads and, after the receipt confirms every member terminal,
 deliver one report to Main under the existing authorization. An unknown delivery
 is retained for reconciliation and is never blindly resent.
 
-## Supported batch receipt commands
+### Legacy peer batch receipt commands
 
 The coordinator records native preparation/response history through the existing
 `execution-host-prepare`, `execution-host-record` and `execution-host-evidence`
@@ -393,7 +453,7 @@ its deduplicated native history is unchanged. It does not refresh native state. 
 commands do not send messages or enforce global exactly-once delivery across
 independent files; the coordinator must retain and resume the latest receipt.
 
-## Role lifecycle and native readiness
+### Legacy peer role lifecycle and native readiness
 
 `execution-codex-peer-record --role-change <json> --actor <actual actor>` uses the
 same validated manifest/records and retains its predecessor. `operation: "retire"`
@@ -436,7 +496,7 @@ Fresh/update/repair report that native status in their self-check; they preserve
 roles and user settings rather than granting trust. A disabled hook cannot promise
 prevention until its real native state is restored and verified.
 
-## Installation and compatibility
+### Legacy peer installation and compatibility
 
 Normal setup/update/repair retires only proven engine-owned legacy collector hook
 entries. Preserve user-edited and unrelated hooks and report unresolved ownership.
@@ -463,13 +523,13 @@ in installed stable rules. PR push and Ready for Review do not authorize merge,
 release or live installation.
 
 
-## Dispatching the next ready implementation packages
+## Continuing an existing peer batch through remaining packages
 
-Main authorizes the work and frozen inputs. Economy checks actual free slots and fills them before finishing unrelated reporting. `execution-batch-plan --from-file <queue.json>` selects the largest compatible set. For example, `{"freeSlots":2,"availableCandidates":["lib@abc"],"occupiedWrites":[],"packages":[{"id":"ui","authorized":true,"requires":["lib@abc"],"writes":["app/ui"]}]}` selects `ui`. Use the smallest remaining project, device and native capacity after accounting for active workers. Paths are repository-qualified and include directory prefixes. An empty write set denotes read-only work. Keep the native dispatch and release times, the first time authorization, input and a slot coincided, report delivery time and reasons for waiting.
+For a batch already bound to Main/Economy peer receipts, Main's existing authorization and frozen inputs remain in force. Its enrolled Economy coordinator checks actual free slots and fills them before unrelated reporting. `execution-batch-plan --from-file <queue.json>` selects the largest compatible set. For example, `{"freeSlots":2,"availableCandidates":["lib@abc"],"occupiedWrites":[],"packages":[{"id":"ui","authorized":true,"requires":["lib@abc"],"writes":["app/ui"]}]}` selects `ui`. Use the smallest remaining project, device and native capacity after accounting for active workers. Paths are repository-qualified and include directory prefixes. An empty write set denotes read-only work. Keep the native dispatch and release times, the first time authorization, input and a slot coincided, report delivery time and reasons for waiting.
 
 An empty selection returns `nextAction=reconcile-authorized-initiatives`. Main runs `execution-queue-reconcile --workspace <library> --scope <grants.json> [--assessments <observations.json>]` on the complete authorized scope, applies supported state updates, and hands the newly ready packages to the same Economy thread. Release of a slot or receipt of a report reopens this check. Native work and undelivered results retain their original owners. The [queue reconciliation contract](../specs/work-content-v1.md#implementation-queue-reconciliation) describes the inputs and stop outcome.
 
 
 For a native Codex worker, `execution-host-prepare` builds the model and effort arguments from the request selection. Existing explicit selections must agree. Feed an actual hooks capture through `--codex-admission`, including the bare `{native}` capture or a permitted admission envelope. Optionally supply `--codex-usage` with the timestamped rate-limit capture and `--codex-capacity` with the timestamped agent roster. Reuse stable bindings and refresh just the missing or stale observation. Existing permission, capacity, quota and trusted-hook checks still apply. Send Main the ordinary report text and the candidate identity.
 
-The implementer who merges candidates tests the affected interface. Main uses the result to dispatch dependent work. All Epics must be implementation-ready before Economy dispatches fresh independent validators for the INIT. Main makes its decision from those reports.
+For this legacy peer batch, the implementer who merges candidates tests the affected interface, Main uses the result to dispatch dependent work, and Economy dispatches independent INIT validators after all Epics are ready. Main makes its decision from those reports. New single-root work follows the current contract at the top of this document.

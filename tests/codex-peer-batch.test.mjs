@@ -1328,6 +1328,14 @@ test("native guard readiness inspects raw registration/current trust and current
   const { codexNativeGuardHealth } = await import("../dist/build/packages/core/src/codex-native-health.js");
   const health = observation => codexNativeGuardHealth({ device: f.home, home: f.userHome, cwd: process.cwd(), observation });
   assert.equal((await health(f.native)).ready, true);
+  const appServerEnvelope = structuredClone(f.native);
+  appServerEnvelope.raw = { id: 2, result: structuredClone(f.native.raw) };
+  assert.equal((await health(appServerEnvelope)).ready, true,
+    "unmodified App Server {id,result} hooks/list responses are read from result.data when jsonrpc is omitted");
+  const wrongProtocolVersion = structuredClone(appServerEnvelope);
+  wrongProtocolVersion.raw.jsonrpc = "1.0";
+  assert.equal((await health(wrongProtocolVersion)).ready, false,
+    "a supplied unsupported JSON-RPC version is rejected");
   const unknown = await codexNativeGuardHealth({ device: f.home, home: f.userHome, cwd: process.cwd() });
   assert.equal(unknown.ready, false);
   for (const mutate of [hook => { hook.enabled = false; }, hook => { hook.trustStatus = "untrusted"; }, hook => { hook.command = "node unrelated"; }]) {

@@ -97,7 +97,7 @@ test("T15 real CLI handler routes general context/prepare/record/evidence withou
   assert.equal(evidence.digest, recorded.digest); assert.equal(JSON.parse(await readFile(binding, "utf8")).context.involvedProjects.targets.length, 0);
 });
 
-test("STORY-711 real CLI gates first Economy worker readiness on a same-ID Full Access readback", async t => {
+test("STORY-711 legacy Codex peer preparation gates its first worker on same-ID Full Access readback", async t => {
   const f = await nativeFixture(t);
   const guard = await codexGuardFixture(f);
   const { spawnSync } = await import("node:child_process");
@@ -168,6 +168,50 @@ test("T12/T13 real status-tool name and local association preserve truthful life
   assert.equal(done.execution, "completed"); assert.equal(done.events.at(-1).sourceTool, "fixture.wait");
   assert.throws(() => recordHostNativeEvents(f.p, [{ ...terminal, association: { ...terminal.association, localAttemptId: "local-attempt:other" } }], first), /another local attempt/u);
   const noProvider = recordHostNativeEvents(f.p, [terminal]); assert.equal(noProvider.executionFinality, "confirmed"); assert.equal(noProvider.providerId.status, "unknown");
+});
+test("INIT-112 native waits and terminal reads retain raw results for their exact local attempt", async t => {
+  const f = await prepared(t);
+  const threadId = "fixture-native-worker-thread";
+  const waitingAt = new Date().toISOString();
+  const waitRaw = { polls: [{ thread: { id: threadId, hostId: "local" }, status: "running" }] };
+  const waiting = {
+    id: "native-wait-running", at: waitingAt, kind: "host-response", sourceTool: "mcp__codex_app__wait_threads", raw: waitRaw,
+    association: { localAttemptId: f.p.attempt.id, basis: "wait_threads returned the exact thread selected for this local spawn attempt" },
+    status: { pointer: "/polls/0/status", mapping: { running: "running" } },
+    providerId: { pointer: "/polls/0/thread/id" },
+  };
+  const pending = recordHostNativeEvents(f.p, [waiting]);
+  assert.equal(pending.execution, "running");
+  assert.equal(pending.executionFinality, "unknown", "a running wait result is not terminal");
+  assert.equal(pending.occupancy, "retained-or-unknown");
+  assert.equal(pending.events[0].sourceTool, "mcp__codex_app__wait_threads");
+  assert.equal(pending.events[0].association.localAttemptId, f.p.attempt.id);
+  assert.deepEqual(pending.events[0].raw, waitRaw);
+
+  const resultAt = new Date(Date.now() + 1).toISOString();
+  const resultRaw = {
+    thread: { id: threadId, hostId: "local", model: "fixture-model", reasoningEffort: "high" },
+    turns: [{ id: "fixture-turn", status: "completed", items: [{ type: "agentMessage", text: "Synthetic terminal result" }] }],
+  };
+  const terminal = {
+    id: "native-read-completed", at: resultAt, kind: "host-response", sourceTool: "mcp__codex_app__read_thread", raw: resultRaw,
+    association: { localAttemptId: f.p.attempt.id, basis: "read_thread returned the exact thread observed by the preceding wait" },
+    status: { pointer: "/turns/0/status", mapping: { completed: "completed" } },
+    terminal: { pointer: "/turns/0/status", values: ["completed"], contract: "The native turn status is terminal" },
+    actualSelection: { pointer: "/thread/model" },
+    providerId: { pointer: "/thread/id" },
+  };
+  const done = recordHostNativeEvents(f.p, [terminal], pending);
+  assert.equal(done.execution, "completed");
+  assert.equal(done.executionFinality, "confirmed");
+  assert.equal(done.occupancy, "released");
+  assert.equal(done.events[1].sourceTool, "mcp__codex_app__read_thread", "the result keeps the tool that returned it");
+  assert.equal(done.events[1].association.localAttemptId, f.p.attempt.id);
+  assert.deepEqual(done.events[1].raw, resultRaw, "the terminal host response is retained without reconstructing success");
+  assert.deepEqual(done.actualSelection, { status: "observed", value: "fixture-model", eventId: terminal.id });
+  assert.deepEqual(done.providerId, { status: "observed", value: threadId, eventId: terminal.id });
+  assert.equal(normalizeHostNativeRecord(done).digest, done.digest);
+  assert.throws(() => recordHostNativeEvents(f.p, [{ ...terminal, association: { ...terminal.association, localAttemptId: "local-attempt:other" } }], pending), /another local attempt/u);
 });
 test("T01/T02 full public CLI fixture instruments zero configuration/binding writes and no confirmations", async t => {
   const { runCli } = await import("../dist/build/packages/cli/src/index.js");

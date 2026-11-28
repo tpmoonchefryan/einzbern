@@ -153,13 +153,13 @@ There are seven built-in principles, called Command Spells, the commands a Serva
 
 This is how Einzbern develops itself, and the usage we suggest. You can adopt any one layer alone.
 
-**Two conversations.** A design conversation on the flagship tier discusses direction with you, records decisions as minutes, and splits the work into Initiative, Epic and Story in Ether. An implementation conversation on the main tier reads the Stories from Ether and writes no code: it dispatches, records, runs gates and reports.
+**Codex implementation.** Use a design conversation to discuss direction and record decisions when needed; it is not a standing Main peer for implementation. After the user confirms the new-conversation intent, project and authorized work scope, start one Economy-class root bound to that project and scope. The root implements and integrates the work, owns worker dispatch, bounded waits, interruption continuation and native terminal-result processing, and directs independent INIT acceptance. It resolves Economy from current device policy and may dispatch one bounded Main child only for a real technical decision. New work requires no standing Main/Economy pair or keepalive.
 
-**One batch at a time.** The implementation conversation sends one economy-tier subagent to split every Story of the Initiative into Subtasks at once, each naming the files it touches and what it depends on. Then it packages by dependency and file overlap: related Subtasks go into one package in order, unrelated ones into packages of their own. Each package gets one economy-tier subagent working in its own git worktree, in parallel, retired when the package is done. When all packages are done, one integration subagent merges them in dependency order; gates run once and acceptance happens once at the end of the batch, and defects are reworked as a batch.
+**One batch at a time.** The Economy root decomposes the Initiative's Stories into Subtasks, each naming its files and dependencies, then groups related work by dependency and file overlap. It dispatches bounded implementation workers in isolated worktrees, waits for their native tasks and retains raw results. The root integrates completed packages in dependency order and runs the required gates. After all Epics are ready, it dispatches independent INIT validators and processes their native results before reporting acceptance.
 
 **All four principles of the time on.** Autonomous operation: reversible actions are simply done. Batch processing: reds are recorded, not fixed on the spot, and handled once at the batch end. Unattended commands: no command forms that raise confirmation dialogs. Silent reporting: report only when everything is done or everything left is blocked.
 
-**You appear at two moments.** Deciding in the design conversation, and reading one report when the implementation conversation closes a batch, with every item awaiting your decision listed at once, each with a recommendation.
+**Owner touchpoints.** Confirm creation of the new root with its project and authorized work scope; an explicit confirmation for that same binding can be reused. The root continues through acceptance and reports genuine decision requests or its final result.
 
 ### Subscriptions and model tiers (as of 2026-09-26)
 
@@ -189,7 +189,7 @@ The table below preserves an example model configuration; it is not a set of def
 
 ## How we reduce your usage
 
-> **The Codex-specific workflow is available.** Codex Desktop uses separate main-tier decision and economy-tier coordination conversations. Other hosts retain their native paths. The cost figures below were calculated from historical samples on 2026-10-31; they are comparisons under stated estimation assumptions, not a promise of fixed quota savings.
+> **The Codex single-root implementation workflow is available.** After the user confirms a new root bound to the project and work scope, one Economy-class conversation owns dispatch, waiting, interruption continuation, integration, native terminal-result handling and independent INIT acceptance. Other hosts retain their native paths. The figures below describe a historical two-conversation Codex sample from 2026-10-31; they are not a forecast for the current flow or fixed quota savings.
 
 Long-running tasks consume resources beyond writing code. Dispatch, continuation after a wait, state recovery, log reads and receiving subagent results can all make the model process context repeatedly. Einzbern and Mana Orchestrate control these costs through task allocation, batch boundaries and context scope.
 
@@ -202,17 +202,17 @@ Long-running tasks consume resources beyond writing code. Dispatch, continuation
 
 | Host | Approach | Optimization focus and evidence |
 | :--- | :--- | :--- |
-| **Codex Desktop: dedicated two-conversation workflow** | An independent main-tier decision conversation hands over a whole-batch goal. An independent economy-tier coordinator dispatches worker subagents, waits for and receives their results, then reports to the main conversation once at batch end. | Historical runs show a substantial cost impact when frequent coordination remains in a long main-tier conversation. Assigning this work to the economy category controls how often the main conversation is invoked. |
+| **Codex Desktop: one confirmed Economy root** | After confirmation of project and work scope, one Economy root implements and integrates the batch, dispatches workers, waits and resumes after interruptions, processes native terminal results, and directs independent INIT acceptance. A bounded Main child is for a real technical decision only. | The cost figures below came from a historical two-conversation path. They describe that sample, not the current single-root flow. |
 | **Claude Code: native path retained** | One main conversation coordinates worker subagents using the host's background execution and completion notifications. | Native notifications return results. Further optimization focuses on model categories, scheduled wakeups, returned content and acceptance cadence. Current samples do not establish a general need for a separate coordination conversation. |
 | **DeepSeek Harness: native path retained** | One main conversation uses runtime-managed subagents; the Mana Orchestrate plugin provides memory integration and bridge deduplication. | The runtime handles completion notifications and resource cleanup. Historical logs already show multiple returns coalesced into one main-conversation response. Further optimization depends on actual models and the share of coordination costs. |
 
-Codex uses two conversations by default. The economy coordinator receives worker results directly. Set the device setting `execution.codexDualConversation` to `false` for Main to coordinate its own native workers and read their results. The `execution.codexAllowNonCoordinatorPolling` control appears only while dual-conversation mode is on and defaults to off. The corresponding workers handle implementation, integration and independent acceptance. The main and economy model categories are required. The flagship category is optional.
+New Codex implementation starts only after the user confirms creating one Economy root bound to the project and authorized work scope; explicit consent for that same binding can be reused. Engine library/project/work IDs are separate from Codex App Server `projectId`. For an existing Code Desktop project, leave native `thread/start` `projectId` null or omitted and do not create an App Server project. Retain the raw thread/start request/response and, when needed, a correlated same-ID thread/read cwd result before binding its exact returned root thread ID to the Engine scope. The root owns implementation, dispatch, bounded waits, interruption continuation, integration, native terminal processing and independent INIT acceptance. It resolves Economy from current device policy and may dispatch one bounded Main child only for a real technical decision. New work needs no standing Main/Economy pair or keepalive; peer-specific receipts and recovery apply only to existing in-flight work. Every dispatch still checks the live Pack assignment and capacity, authorization, source scope, configured policy and actual host capacity, and retains raw native returns. Report actual model, effort and tier only from host readback.
 
 The model performs this orchestration through host-supported tools. The engine records batches and receipts; it does not create conversations, dispatch work or send messages on its own.
 
-Codex itself also supports subagents, waiting and result aggregation. The dedicated workflow addresses observed coordination costs. Retaining native paths for CC and DSH does not mean they have no context callbacks or will never need optimization. See the [Codex subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents), [Claude Code background subagent documentation](https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background) and [DSH native delegation documentation](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/subagent/tool-subagent/README.md).
+Codex itself also supports subagents, waiting and result aggregation. The historical figures describe an earlier two-conversation run and do not measure the current single-root workflow. Retaining native paths for CC and DSH does not mean they have no context callbacks or will never need optimization. See the [Codex subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents), [Claude Code background subagent documentation](https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background) and [DSH native delegation documentation](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/subagent/tool-subagent/README.md).
 
-### A Codex case: three approaches estimated on the same usage over 29.3 hours
+### A historical Codex case: three approaches estimated on the same usage over 29.3 hours
 
 One design-system development record covers **29.3 hours, 81 conversations and 7,763 unique model responses**, including main-tier decisions, economy coordination and all workers. Work was still in progress at the cutoff. These figures describe usage within the sampling window, not the full cost of a delivery that passed final acceptance.
 
@@ -243,7 +243,7 @@ DSH's 112 completion notifications alone correspond to **61** first receiving re
 
 Codex's economy layer still receives individual returns; the main conversation receives batch-end reports. Requests and costs from both layers are included. Tasks, durations and models differ across the table, so subtracting counts or input volumes cannot establish savings across hosts. Cumulative input also includes repeated cache reads.
 
-### Why not extend Codex's two-conversation arrangement to CC and DSH for now?
+### How to read the historical Codex, CC and DSH comparisons
 
 Adding post-return processing to each host's historical usage, then repricing selected work at economy-model rates, estimates the cost opportunity worth further testing. CC is compared with **Haiku 5.5**, and DSH with official **Flash 4.1-1017**. No additional model runs were started.
 
@@ -257,7 +257,7 @@ The broader estimate runs from a return event to the next new dispatch, the end 
 
 The four CC conversations individually yield about **2.9%, 3.0%, 2.4% and 11.1%**; 3.8% is their weighted aggregate. In two more recent DSH samples with Claude main conversations, repricing coordination and first receiving responses at Flash rates yields about **0.7%–1.4%** and **5.3%–7.8%**, respectively. Benefits depend on the model and task; no single percentage can be promised for every project.
 
-These samples support a dedicated two-conversation optimization for Codex while CC and DSH retain their native paths and continue checking duplicate notifications, avoidable wakeups, returned content and cache behavior. Native completion notifications establish integration capabilities. Adding an independent coordinator still requires evidence covering its additional costs and delivery quality.
+These samples describe a historical Codex two-conversation experiment; they do not measure the current single-root workflow. CC and DSH retain their native paths and continue checking duplicate notifications, avoidable wakeups, returned content and cache behavior. Native completion notifications establish integration capabilities, while any additional coordination layer still needs evidence about its costs and delivery quality.
 
 ### Meter waiting separately from model calls after waiting
 

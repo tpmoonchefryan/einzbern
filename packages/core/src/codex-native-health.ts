@@ -47,7 +47,12 @@ export async function codexNativeGuardHealth(input: {
       if (!(await readFile(join(input.device, "engine", "hook.mjs"))).equals(await readFile(join(installed, "launchers", "hook.mjs")))) throw new Error("stable hook launcher differs from the current engine guard launcher");
       const cwd = await realpath(input.cwd);
       if (await realpath(observed.cwd) !== cwd) throw new Error("native observation is for another cwd");
-      const data = object(observed.raw)?.data;
+      const raw = object(observed.raw);
+      if (!raw || Object.hasOwn(raw, "jsonrpc") && raw.jsonrpc !== "2.0") throw new Error("hooks/list response has an unsupported JSON-RPC version");
+      if (Object.hasOwn(raw, "result") && (!Number.isSafeInteger(raw.id) && !(typeof raw.id === "string" && raw.id.length > 0))) throw new Error("hooks/list response has no usable request ID");
+      if (Object.hasOwn(raw, "error")) throw new Error("hooks/list response returned an error");
+      const result = object(raw.result);
+      const data = result?.data ?? raw.data;
       if (!Array.isArray(data)) throw new Error("hooks/list data unavailable or unsupported");
       const rows = [];
       for (const value of data) {

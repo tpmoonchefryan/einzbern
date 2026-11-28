@@ -1011,7 +1011,7 @@ test("real repository README, every ordinary Wiki and original PR33 retain exact
   const integrity = names("ci-artifact-transport ci-baseline-evidence ci-bootstrap ci-bootstrap-prerequisites ci-evidence-retention ci-git-source-blobs ci-impact-plan ci-selective-runner ci-test-roster");
   const common = names(`bootstrap bundle ci-light-contract ci-light-evidence config-backup-format configuration-contract dependency-materialization dependency-policy
     dispatch-admission-evidence final-gate-plan final-gate-plan-batch-verify gate-evidence-reuse gate-run heavy-runs inc263-closeout inc275-mcp-absent memory-budget
-    native-tool-evidence no-sibling-dependency node-floor offline-boundary operational-audit-boundaries output-session-lifecycle
+    codex-native-adapter codex-peer-batch codex-root-scope host-native-dispatch native-tool-evidence no-sibling-dependency node-floor offline-boundary operational-audit-boundaries output-session-lifecycle pack-dispatch
     p1-all-legs p1-roster p8-sbom-receipt-boundary p8-workflow-rc pack-release platform-doctor privacy-boundary project-chain-model
     push-gate-p1-coverage readme-render integration-release release-lockstep release-readiness release-tag-gate release-tooling-audit-boundaries release-trust
     render-helper-docs retrieval-delivery-eval review-evidence runtime-input-contract skill-install-bootstrap skill-render skill-render-cli

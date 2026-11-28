@@ -12,7 +12,7 @@ function appQueryName(tool: unknown): string | undefined {
   if (tool === "read_thread" || tool === "wait_threads" || tool === "list_threads") return tool;
   return typeof tool === "string" ? /^(?:mcp__codex_app__|codex_app__|codex_app\.)(read_thread|wait_threads|list_threads)$/u.exec(tool)?.[1] : undefined;
 }
-const reason = "End this waiting loop. Wait for a delivered result or a new request. Only the enrolled coordinator or a caller with execution.codexAllowNonCoordinatorPolling enabled may poll within its authorized scope. Terminal, unknown and outstanding queries cannot be repeated.";
+const reason = "End this waiting loop. Wait for a delivered result or a new request. Only an enrolled legacy coordinator, a registered root querying its own native child, or a caller with execution.codexAllowNonCoordinatorPolling enabled may poll within its authorized scope. Terminal, unknown and outstanding queries cannot be repeated.";
 export type CodexPollingScope = "none" | "native-children" | "authorized-conversations";
 type Continuation = "native-child" | "conversation";
 const denied = () => ({ reasonCode: "HOOK_QUERY_LOOP_DENIED", output: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n" });

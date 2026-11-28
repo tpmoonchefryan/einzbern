@@ -189,20 +189,28 @@ test("692-AC01: generated Skill gives a source-bound Codex doctor and copyable p
     'e work-show --workspace="$w" --external-key TCRN-CROSS-STORY-692',
     "printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json",
     'e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s)',
-    'owning App Server JSON-RPC `initialize` → `hooks/list` for `$PWD`',
-    "fresh project-bound `--codex-admission`",
-    "raw result",
-    "SHA-256 hook `sourcePath`/config",
     "docs/codex-native-controller.md",
-    "require `ok=true` and `hooks-present.detail.codexGuard.ready`",
-    "Reobserve within five minutes",
   ]) {
     assert.ok(markdown.includes(example), example);
   }
   const nativeSchema = (await readFile(join(repositoryRoot, "docs", "codex-native-controller.md"), "utf8")).replace(/\s+/gu, " ");
-  for (const field of ["tcrn.codex-hook-observation.v1", "observedAt", "actual client `version`", "`cwd`", "original public app-server `hooks/list` result in `raw`", "`files` (`path`, byte `sha256`)", "returned hook `sourcePath`", "current user `.codex/config.toml`", "enabled, currentHash trusted", "unchanged observed hook/config bytes"]) assert.ok(nativeSchema.includes(field), field);
+  for (const field of ["owning App Server JSON-RPC `initialize` and `hooks/list` for `$PWD`", "fresh project-bound `--codex-admission` from the raw result", "SHA-256", "Require `ok=true`", "`hooks-present.detail.codexGuard.ready`", "reobserve within five minutes", "tcrn.codex-hook-observation.v1", "observedAt", "actual client `version`", "`cwd`", "original public app-server `hooks/list` result in `raw`", "`files` (`path`, byte `sha256`)", "returned hook `sourcePath`", "current user `.codex/config.toml`", "enabled, currentHash trusted", "unchanged observed hook/config bytes"]) assert.ok(nativeSchema.includes(field), field);
   assert.ok(markdown.includes("`minutes-record --decisions-file <json>` accepts {text,title,tags} entries or strings"));
   assert.ok(Buffer.byteLength(markdown, "utf8") <= 6000, `${Buffer.byteLength(markdown, "utf8")} bytes`);
+});
+
+test("INIT-112: generated Codex guidance gives new work one confirmed Economy root and keeps native project identity scoped", () => {
+  const markdown = render().replace(/\s+/gu, " ");
+  for (const requirement of [
+    "Confirm one Economy root bound to the Engine project/work",
+    "App Server uses its native projectId separately",
+    "select the unique project whose root matches the cwd, otherwise leave it null",
+    "Create no App Server project",
+    "Keep raw project/list, thread/start/read and Economy policy evidence plus actual host model readback",
+    "A first bounded Main decision task does not set root category",
+    "docs/codex-native-controller.md",
+  ]) assert.ok(markdown.includes(requirement), requirement);
+  assert.ok(Buffer.byteLength(markdown, "utf8") < 6000);
 });
 
 test("479-AC3: SKILL.md points to references/ for install-type tasks only, naming files that exist", async () => {

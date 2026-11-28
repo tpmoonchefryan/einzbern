@@ -16,7 +16,7 @@ When the queue empties, Main reads every Initiative covered by its current imple
 4. Generate according to purpose. Generate formal coverage baselines, proof artifacts and hook renderings once at batch end, not after each edit. Temporary output needed for local compilation or testing may be generated during implementation and reclaimed under residue cleanup. If aggregate fixes invalidate formal output, regenerate only affected output. Raising budgets, rewriting baselines or changing thresholds still requires the corresponding approval; regeneration is no substitute.
 5. One chain write and report per batch. Aggregate transitions and annotations through the batch entry and read them back. Group decisions needed from the Owner with recommendations. Make nonblocking choices first only when they are within existing authorization and delegated discretion, and report them at closure. A nonblocking action still needing approval is not executed first; necessary communication follows the silent-reporting exceptions.
 6. Size dispatches by purpose. Give each implementation package one implementer and assign merge responsibilities within that work. Independent validators may divide the INIT checklist. An implementation wave adds no separate acceptance or judgment round. For small rounds outside an INIT, retain the existing approved combined acceptance and judgment role. A reviewer must be independent of the corresponding implementation.
-7. Continue for substantive progress. Findings and queued work feed the next round. The responsible role continues authorized work that can advance until the goal is reached or all remaining work is blocked. Codex peers follow the stage handoff and next-batch authorization below, without idle polling by main. For the same issue, stop repeating an action after two consecutive analyses or rechecks yield no new evidence. Choose a check that distinguishes causes, or present the specific difference, actual impact and disposition choices requiring an Owner decision. Changing agents, rounds or models does not reset this history. New checks stay within approved methods and permissions; other actionable work continues. End when required acceptance is satisfied and there are no substantive findings; do not manufacture issues to start another round.
+7. Continue for substantive progress. Findings and queued work feed the next round. The responsible role continues authorized work that can advance until the goal is reached or all remaining work is blocked. Existing in-flight Codex peer batches follow their legacy stage handoff and next-batch authorization without idle polling by main. New Codex implementation follows the single-root entry below. For the same issue, stop repeating an action after two consecutive analyses or rechecks yield no new evidence. Choose a check that distinguishes causes, or present the specific difference, actual impact and disposition choices requiring an Owner decision. Changing agents, rounds or models does not reset this history. New checks stay within approved methods and permissions; other actionable work continues. End when required acceptance is satisfied and there are no substantive findings; do not manufacture issues to start another round.
 8. Capture knowledge per round. The judgment agent produces lessons.json beside its report, with subject, summary, snippet, body, tags and source evidence references (stable project identity plus repository-relative path). Capture at most 5 newly established facts or lessons; an empty list is valid. In the same round's chain write, main uses knowledge-capture and reads back the result. Record budget refusals and their actual release conditions rather than assuming migration is the only remedy. Do not depend on Stop-hook markers or repeatedly capture the same conclusion.
 9. Read evidence as needed. Governance agents and main start with dispatched excerpts, sections or line ranges while preserving complete requirements and context needed for judgment. Save tool output as evidence and use tools to extract identity, hashes, counts, mappings and differences; main-tier work addresses behavior, contracts and disputed conclusions. Read no more than 200 lines at a time and do not read files over 32 KB whole. Retrieve relevant segments within actual host limits. Fill evidence gaps from relevant sources without repeatedly restating the full history.
 
@@ -78,9 +78,54 @@ implementation dispatches. Existing work and in-flight attempts continue under
 the existing dispatch path. Source/fixture regression and real-host acceptance
 are recorded separately.
 
-### Codex independent peer-conversation contract (not other hosts or dot)
+### Codex new-work single-root entry
 
-Only explicitly selected Codex multi-subagent orchestration uses an independent main-category decision conversation and economy-category coordinator conversation, not a parent/collector pair. The main conversation owns batch goals, stage boundaries, judgment and next-batch authorization. The economy coordinator directly dispatches fresh workers according to task categories and existing rejection-escalation thresholds, waits for them and reads their native results. Workers do not proactively message their parent; retain native final and use supported result/interruption paths for safety and hard blockers. The coordinator is not a read-only collector and dispatches no collector. Claude Code and DSH retain single-conversation coordination and native completion notifications; dot policy is unchanged.
+This Codex-only entry (not other hosts or dot) leaves their existing native
+paths and policies unchanged.
+
+New Codex work uses one explicitly authorized Economy root bound to the live
+Engine library, project and work ID/revision. The root may begin with a bounded
+Main adjudication; that task selection does not determine the root model. Engine
+identity is separate from the Codex App Server `projectId`. Resolve the native project ID
+from raw `project/list` evidence for the chosen cwd: use the unique registered
+project whose root matches that cwd; if no registered project matches (including
+an empty registry), leave `thread/start.params.projectId` null or omitted. More
+than one matching project is ambiguous and stops startup. When no registered
+App Server project matches the cwd, the root keeps its native project ID null;
+this observed case is not a general requirement. Never create an App Server
+project to represent an Engine project. This Codex-specific entry leaves Claude
+Code, DSH, Devin, Dot and generic collection/conference behavior under their
+existing host contracts.
+Retain the unmodified `project/list` and same-ID `thread/start` request/response;
+the host may omit the JSON-RPC version member, and any supplied version must be
+`2.0`. The start request and returned project ID must agree with the unique
+matching native project, if any. If the response omits cwd, retain a correlated
+same-thread `thread/read` request/response that supplies it and preserves that
+same native project ID. Registration checks the actual cwd against the process
+cwd and same-ID startup/readback evidence, then binds the exact returned root
+thread ID and native evidence to the Engine project/work scope. Retain normal
+creation's Economy `execution-policy-resolve` readback and the actual model
+returned by `thread/start`; a first bounded Main decision task does not change
+the root category. Pack worker `writableRoots` stay scoped to their assignment
+and are not expanded or reused as the root cwd.
+
+Use `execution-host-prepare --codex-single-root true` only after that root has
+a successful Engine `dispatch` preparation. Registration is per native root thread,
+immutable, and does not change `execution.codexDualConversation` or
+`execution.codexAllowNonCoordinatorPolling`. With the legacy defaults
+`true`/`false`, the registered root receives only the same-root native-child
+query scope. The query guard still requires a child observed from that root and
+a matching native result that remains `inProgress`; terminal, unknown,
+unobserved and unrelated targets cannot continue a polling loop. Work status,
+evidence and Pack progress revisions may advance while their authorized scope
+remains unchanged, including while the root waits for independent INIT
+validation. A changed project/work scope, blocked/cancelled/done work or retired
+Engine project expires the registration. Legacy peer role paths keep their
+existing behavior.
+
+### Legacy Codex independent peer-conversation contract (existing in-flight work only)
+
+Only explicitly selected Codex multi-subagent orchestration (not other hosts or dot) uses an independent main-category decision conversation and economy-category coordinator conversation, not a parent/collector pair. The main conversation owns batch goals, stage boundaries, judgment and next-batch authorization. The economy coordinator directly dispatches fresh workers according to task categories and existing rejection-escalation thresholds, waits for them and reads their native results. Workers do not proactively message their parent; retain native final and use supported result/interruption paths for safety and hard blockers. The coordinator is not a read-only collector and dispatches no collector. Claude Code and DSH retain single-conversation coordination and native completion notifications; dot policy is unchanged.
 
 Roles use main, economy and optional flagship categories, never concrete model bindings. Installation guidance offers all three stable categories. This mode requires usable main and economy model groups in the selected device-host policy; the flagship model group may remain unconfigured. Empty groups are neither usable models nor escalation ceilings. Never invent a model, effort, decision provenance or host support. Update/repair supplements missing defaults idempotently while preserving user models, custom categories and other hosts. Resolve the actual policy revision and retain dispatch receipts.
 

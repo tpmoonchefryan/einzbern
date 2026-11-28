@@ -10,6 +10,7 @@ import type { CodexPeerBatch } from "./codex-peer-batch.js";
 import { canonicalJson, canonicalSha256, parseStrictInstant } from "../../protocol/src/index.js";
 import { readCodexConversationSettings } from "./machine-settings.js";
 import { codexToolResult, runCodexQueryGuard, type CodexPollingScope } from "./codex-query-guard.js";
+import { readCodexRootScope } from "./codex-root-scope.js";
 import { hasCodexReportSessionSetting, hasCodexSettingsOverride } from "./codex-peer-settings.js";
 
 type ObjectValue = Record<string, unknown>;
@@ -139,6 +140,9 @@ export async function resolveCodexPollingPolicy(device: string, sessionId: strin
     if (role.status === "error") return { mode: "dual-conversation", scope: "none", reasonCode: "CODEX_POLLING_ROLE_UNAVAILABLE", detail: role.reason };
     if (role.status === "retired") return { mode: "dual-conversation", scope: "none", reasonCode: "CODEX_POLLING_ROLE_RETIRED" };
     if (role.status === "active") return { mode: "dual-conversation", scope: "native-children", reasonCode: "CODEX_POLLING_COORDINATOR" };
+    const root = await readCodexRootScope(device, sessionId);
+    if (root.status === "error") return { mode: "unknown", scope: "none", reasonCode: "CODEX_POLLING_ROOT_SCOPE_UNAVAILABLE", detail: root.reason };
+    if (root.status === "active") return { mode: "single-conversation", scope: "native-children", reasonCode: "CODEX_POLLING_REGISTERED_ROOT" };
   }
 
   return settings.allowNonCoordinatorPolling

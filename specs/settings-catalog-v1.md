@@ -512,14 +512,19 @@ scope's existing set/remove verbs, never inferred from output files.
   and host override applies.
 - `models.quota.*`: four generic device quota thresholds. A host may override individual fields;
   blank host values inherit the generic settings. Heavy-run concurrency remains generic only.
-- `execution.codexDualConversation`: device boolean, default `true`. It selects the Codex
-  workflow: Main hands implementation to an independent Economy coordinator when enabled,
-  and coordinates its own native workers when disabled.
-- `execution.codexAllowNonCoordinatorPolling`: device boolean, default `false`, shown only
-  while dual-conversation mode is enabled. It permits other Codex conversations to continue
-  bounded status checks within their authorized task scope; one-time checks remain available.
-  These defaults follow Owner D1 in `EINZBERN-MIN-20261123-ATELIER-REDESIGN-POLLING-FETCH-TAU`
-  and `EINZBERN-STORY-012` E04.
+- `execution.codexDualConversation`: device boolean, default `true`. This retained device
+  preference governs legacy in-flight Main/Economy peer behavior; it does not select the current
+  new-work entry. A newly authorized single Economy root is bound per actual Codex App Server
+  thread to its Engine library/project/work scope and receives only its same-root native-child
+  polling scope. That root binding leaves this device value unchanged.
+- `execution.codexAllowNonCoordinatorPolling`: device boolean, default `false`, shown only while
+  the legacy dual-conversation preference is enabled. It continues to govern bounded polling by
+  other unregistered Codex conversations within their authorized task scope. It does not grant a
+  registered root broader polling: the root may repeat a query only for its own observed native
+  child while the matching result remains `inProgress`. One-time checks remain available under
+  existing policy. The stored defaults follow Owner D1 in
+  `EINZBERN-MIN-20261123-ATELIER-REDESIGN-POLLING-FETCH-TAU` and
+  `EINZBERN-STORY-012` E04; this description does not migrate or rewrite them.
 
 These entries implement the approved integrated configuration migration; their
 catalog defaults, bounds and layout are the executable source of truth. A setting

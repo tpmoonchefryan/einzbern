@@ -86,7 +86,7 @@ npx skills add tpmoonchefryan/mana-orchestrate
 | 宿主 | 配置与 skill 接入 | 宿主就绪边界 |
 | :--- | :--- | :--- |
 | **Claude Code** | `setup` 写入原生钩子配置与 `~/.claude/skills` 副本；保留单主对话原生路径。 | 写入配置后仍需在真实会话通过 `doctor` 与 `log/hook.ndjson` 核验钩子触发。 |
-| **Codex** | `setup` 写入钩子配置与 `~/.agents/skills` 副本；支持双对话协调工作流。 | 本地文件通过不代表原生准入就绪；派工前必须有同会话 App Server 的 `--codex-admission` 实时观测。 |
+| **Codex** | `setup` 写入钩子配置与 `~/.agents/skills` 副本；新实施使用用户确认的单一经济根，在途旧工作仍保留 peer 回执恢复。 | 本地文件通过不代表原生准入就绪；派工前必须有同会话 App Server 的 `--codex-admission` 实时观测。 |
 | **DeepSeek Harness** | `~/.agents/skills` 副本；每条 prompt 前召回由 DSH 内的 `dsh-mana-orchestrate` 插件承担，`setup` 不改写 DSH 配置。 | `doctor` 仅只读报告各 profile 插件状态与启动器路径，需在 DSH 内完成插件安装与指向。 |
 | **Kiro（CLI / IDE）** | 仅在检测到已有全局或项目 Kiro 配置目录时，由 `setup` 管理独立 Hooks 文件与 Skill 副本；不安装 Kiro。 | 发现配置或 CLI 存在，不代表 IDE Hook 已运行或 CLI 会话已就绪。 |
 | **Antigravity** | 仅在检测到已有 Antigravity 配置目录或项目 `.agents/hooks.json` 时，由 `setup` 管理 `"einzbern"` 钩子组与全局 Skill 副本；不安装 Antigravity。 | 写入钩子组不代表原生 hook 已执行或蜂群派工已就绪。 |
@@ -97,7 +97,7 @@ npx skills add tpmoonchefryan/mana-orchestrate
 
 ## 我们如何节省你的用量
 
-> **Codex 专属工作流已提供。** Codex Desktop 使用独立的主力决策对话与经济协调对话，其他宿主保留各自的原生路径。下文费用数据来自 2026-10-31 的历史样本核算，属于估算条件下的对比，不是固定额度承诺。
+> **Codex 单根实施流程已提供。** 用户确认绑定项目和工单范围的新经济根后，该根负责派工、等待、中断后接续、集成、处理原生终态和独立 INIT 验收。其他宿主保留各自的原生路径。下文数据来自 2026-10-31 的历史双对话样本，不代表当前单根流程的成本预测或固定额度承诺。
 
 长期任务的消耗不只来自写代码。派工、等待后的接续、恢复状态、读取日志和接收子代理结果，也会让模型反复处理上下文。Einzbern 与 Mana Orchestrate 从任务分工、批次边界和上下文范围三个方面控制这些开销。
 
@@ -110,17 +110,17 @@ npx skills add tpmoonchefryan/mana-orchestrate
 
 | 宿主 | 采用的方式 | 优化重点与依据 |
 | :--- | :--- | :--- |
-| **Codex Desktop：专属双对话方案** | 主力独立决策对话交出整批目标，经济独立协调对话派出工作子代理、等待并接收结果，批末一次回报主力。 | 历史实践中，频繁协调留在主力长对话内会有明显的费用影响。将这部分工作交给经济类别，控制主力对话的调用频率。 |
+| **Codex Desktop：经确认的单一经济实施根** | 用户确认项目与工单范围后，一个经济根实施并集成整批工作，派工、等待、中断后接续、处理原生终态，并推进独立 INIT 验收。只有真实技术决策才派有界主力子代理。 | 下方数字来自历史双对话流程，只说明该样本，不代表当前单根流程。 |
 | **Claude Code：保留原生路径** | 单主对话协调工作子代理，使用宿主的后台执行与完成通知。 | 原生通知可以接回结果，继续优化模型类别、定时唤醒、回传内容和验收节奏。当前样本未证明需要普遍增加独立协调对话。 |
 | **DeepSeek Harness：保留原生路径** | 单主对话使用运行时管理的子代理；Mana Orchestrate 插件负责记忆接入与桥接去重。 | 运行时负责完成通知与资源回收，历史记录也已观察到多条返回合并进入一次主对话响应。按实际模型和协调比例评估进一步优化。 |
 
-Codex 默认使用双对话，经济协调对话直接接收工作代理结果。将设备设置 `execution.codexDualConversation` 设为 `false` 后，主对话通过原生入口调度工作代理并读取结果。`execution.codexAllowNonCoordinatorPolling` 仅在双对话开启时显示，默认关闭。实施、集成和独立验收由对应的工作代理承担。主力与经济是必需模型类别，旗舰类别可选。
+Codex 新实施须先经用户确认创建一个绑定项目和获准工单范围的经济根；同一绑定上的明确同意可沿用。Engine library/project/work ID 与 Codex App Server `projectId` 分属两套身份。对既有 Code Desktop 项目，native `thread/start` 的 `projectId` 保持 null 或省略，不创建 App Server 项目；保留原始 thread/start 请求和响应，必要时保留同一 thread/read cwd 回读，再把实际返回的 root thread ID 与 Engine 授权范围绑定。该根负责实施、派工、有界等待、中断后接续、集成、处理原生终态并推进独立 INIT 验收。它按当前设备配置解析经济类别，只有真实技术决策才派一个有界主力子代理。新工作不需要常驻主力/经济双对话或保活；已有在途工作仍使用 peer 专属回执与恢复路径。每次派工继续检查 live Pack 分配与容量、授权、source scope、当前配置策略、实际宿主容量，并保留原始宿主返回。只有宿主读回确认后，才报告实际模型、effort 或 tier。
 
 这套编排由模型通过宿主支持的工具执行；引擎记录批次与回执，不会自行创建对话、派工或发送消息。
 
-Codex 本身也支持子代理、等待和结果汇总。专属方案针对已经观察到的协调费用；CC、DSH 保留原生路径，也不意味着它们没有上下文回调或永远不需要优化。各宿主能力参见 [Codex 子代理文档](https://learn.chatgpt.com/docs/agent-configuration/subagents)、[Claude Code 后台子代理文档](https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background)与 [DSH 原生委派文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/subagent/tool-subagent/README.md)。
+Codex 本身支持子代理、等待和结果汇总。上方费用数据描述历史双对话实验，并未测量当前单根流程；CC、DSH 保留原生路径，也不意味着它们没有上下文回调或永远不需要优化。各宿主能力参见 [Codex 子代理文档](https://learn.chatgpt.com/docs/agent-configuration/subagents)、[Claude Code 后台子代理文档](https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background)与 [DSH 原生委派文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/subagent/tool-subagent/README.md)。
 
-### Codex 实践：29.3 小时，三种方式的同量估算
+### Codex 历史样本：29.3 小时，三种方式的同量估算
 
 一次设计系统开发记录覆盖 **29.3 小时、81 个对话、7,763 条唯一模型响应**，包括主力决策、经济协调和全部工作代理。任务在采样截止时仍在进行，以下为时间窗口内的用量，不是最终验收通过的完整交付成本。
 
@@ -151,7 +151,7 @@ DSH 的 112 条完成通知单独对应 **61 次**首次接收响应，说明现
 
 Codex 的经济层仍接收逐个返回，主力对话接收批末报告。这两层的请求和费用全部计入。表中的任务、持续时间与模型不同，不能用次数或输入量直接相减，推算跨宿主的节省比例；输入累计也包含重复读取的缓存。
 
-### 为什么暂不把 Codex 的双对话形式推广给 CC 和 DSH？
+### 如何解读 Codex、CC 和 DSH 的历史比较
 
 按各宿主的实际历史用量补计返回处理，再以经济模型费率重算，可以估计值得进一步验证的费用空间。CC 以 **Haiku 5.5** 为对照，DSH 以官方 **Flash 4.1-1017** 为对照；未启动额外模型重跑任务。
 
@@ -165,7 +165,7 @@ Codex 的经济层仍接收逐个返回，主力对话接收批末报告。这�
 
 CC 的四个会话分别约为 **2.9%、3.0%、2.4%、11.1%**，3.8% 是加权总计。较新的两组 DSH Claude 主对话样本，按 Flash 重算的协调与首次接收处理差异分别约为 **0.7%–1.4%**、**5.3%–7.8%**。收益取决于具体模型与任务，不能为所有项目承诺同一比例。
 
-这些样本支持Codex 采用专属双对话优化，CC 与 DSH 保留现有原生路径，并继续检查重复通知、可避免的唤醒、回传内容及缓存效果。原生完成通知是接入能力依据；是否增加独立协调对话，还需要覆盖新增开销与交付质量的证据。
+这些样本记录的是历史 Codex 双对话实验，并未测量当前单根流程。CC 与 DSH 保留现有原生路径，并继续检查重复通知、可避免的唤醒、回传内容及缓存效果。原生完成通知是接入能力依据；任何新增协调层仍需用证据评估开销与交付质量。
 
 ### 等待本身与等待后的模型调用，分别计量
 

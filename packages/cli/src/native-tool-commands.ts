@@ -10,12 +10,13 @@ import type { CodexPeerBatch } from "../../core/src/codex-peer-batch.js";
 import { recordAntigravitySwarmBatch, normalizeAntigravitySwarmBatch, stageAntigravitySwarmGuardFromBatch } from "../../core/src/antigravity-swarm-batch.js";
 import type { AntigravitySwarmBatch, AntigravitySwarmBatchInput } from "../../core/src/antigravity-swarm-batch.js";
 import { gateRunsDirectory, readGateEvidence } from "../../core/src/gates-run.js";
-import { persistCodexPeerRole, resolveCodexPeerHistoricalReceipt, resolveCodexPollingPolicy } from "../../core/src/codex-peer-hooks.js";
+import { persistCodexPeerRole, readCodexPeerRole, resolveCodexPeerHistoricalReceipt, resolveCodexPollingPolicy } from "../../core/src/codex-peer-hooks.js";
 import { codexNativeGuardHealth } from "../../core/src/codex-native-health.js";
 import type { CodexHookObservation } from "../../core/src/codex-native-health.js";
 import { verifyWriteAuthorization } from "../../core/src/write-authorization.js";
 import { homedir } from "node:os";
 import { stageCodexPeerReceipt } from "../../core/src/codex-peer-hooks.js";
+import { registerCodexRootScope } from "../../core/src/codex-root-scope.js";
 import { deviceHome } from "../../core/src/device-home.js";
 import { readEngineModelPolicyFile, readEngineModelPolicyForReceipt } from "../../core/src/engine-model-policy.js";
 import { validateHostExecutionRequest } from "../../core/src/execution-fallback.js";
@@ -64,7 +65,7 @@ export const NATIVE_TOOL_COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] 
   { name: "execution-codex-polling-policy", availability: "cli", mutates: false, flags: [] },
   { name: "execution-codex-peer-record", availability: "cli", mutates: true, flags: [flag("workspace", true), flag("manifest", true), flag("records", true), flag("capacity", true), flag("codex-admission", false), flag("role-change", false), flag("actor", false, "string"), flag("delivery", false), flag("prior", false), flag("timing", false), flag("output", true)] },
   { name: "execution-codex-peer-evidence", availability: "cli", mutates: false, flags: [flag("from-file", true)] },
-  { name: "execution-host-prepare", availability: "cli", mutates: true, flags: [flag("workspace", true), flag("request", true, "path", "HostExecutionRequest v1 JSON"), flag("codex-usage", false, "path", "Timestamped native rate-limit capture"), flag("codex-capacity", false, "path", "Timestamped native roster and observed limit"), flag("arguments", true, "path", "{selection, argumentsValue} actual request JSON"), flag("codex-peer-worker", false, "boolean"), flag("codex-startup-evidence", false, "path", "Same-ID Codex App Server thread/start response retained as {conversationId, sourceRef, raw, conversationPointer}"), flag("codex-admission", false), flag("codex-settings-intent", false, "path", "Existing Owner decision and exact settings target source; never a query permission"), flag("prior-peer-receipt", false, "path", "Exact validated prior Pack receipt required before a new Codex Pack application attempt"), flag("output", true)] },
+  { name: "execution-host-prepare", availability: "cli", mutates: true, flags: [flag("workspace", true), flag("request", true, "path", "HostExecutionRequest v1 JSON"), flag("codex-usage", false, "path", "Timestamped native rate-limit capture"), flag("codex-capacity", false, "path", "Timestamped native roster and observed limit"), flag("arguments", true, "path", "{selection, argumentsValue} actual request JSON"), flag("codex-peer-worker", false, "boolean"), flag("codex-single-root", false, "boolean", "After successful authorized Codex dispatch preparation, bind the actual root thread to Engine library/project/work scope. Preserve raw project/list and thread/start evidence: select the unique native project matching the actual cwd, otherwise leave projectId null; ambiguity fails closed. Retain normal-root Economy policy and actual host model readback."), flag("codex-startup-evidence", false, "path", "Legacy peer uses {conversationId, sourceRef, raw, conversationPointer}; single-root also requires raw projectList, thread/start/read evidence and Economy execution-policy-resolve readback."), flag("codex-admission", false), flag("codex-settings-intent", false, "path", "Existing Owner decision and exact settings target source; never a query permission"), flag("prior-peer-receipt", false, "path", "Exact validated prior Pack receipt required before a new Codex Pack application attempt"), flag("output", true)] },
   { name: "execution-host-record", availability: "cli", mutates: true, flags: [flag("binding", true), flag("events", false, "path", "HostNativeEvent array; absent preserves pending"), flag("prior", false), flag("output", true)] },
   { name: "execution-host-evidence", availability: "cli", mutates: false, flags: [flag("from-file", true)] },
   { name: "execution-kiro-preflight", availability: "cli", mutates: true, flags: [flag("binding", true, "path", "Saved HostExecutionPreparation v1 JSON; validates Kiro V3 scope without launching a process."), flag("reserve-output", false, "path", "Optionally reserve the private create-new evidence destination before launching Kiro.")] },
@@ -270,16 +271,37 @@ export async function runNativeToolCommand(command: string, values: Readonly<Rec
     const tool = dotObject(await input(values.arguments!), "tool request", ["selection", "argumentsValue"]);
     if (!Object.hasOwn(tool, "argumentsValue")) throw new Error("actual tool arguments are required");
     if (values["codex-peer-worker"] !== undefined && !["true", "false"].includes(values["codex-peer-worker"])) throw new Error("codex-peer-worker must be true or false");
+    if (values["codex-single-root"] !== undefined && !["true", "false"].includes(values["codex-single-root"])) throw new Error("codex-single-root must be true or false");
     const admission = values["codex-admission"] === undefined ? undefined : await input(values["codex-admission"]) as { native?: CodexHookObservation; state?: string; trust?: string; preToolUse?: boolean };
     const settingsIntent = values["codex-settings-intent"] === undefined ? undefined : await input(values["codex-settings-intent"]);
     const priorPeerReceipt = values["prior-peer-receipt"] === undefined ? undefined : await input(values["prior-peer-receipt"]);
-    if (values["codex-startup-evidence"] !== undefined && values["codex-peer-worker"] !== "true") throw new Error("--codex-startup-evidence applies only to --codex-peer-worker true");
+    const registerSingleRoot = values["codex-single-root"] === "true";
+    if (registerSingleRoot && values["codex-peer-worker"] === "true") throw new Error("--codex-single-root cannot be combined with --codex-peer-worker true");
+    if (registerSingleRoot && request.capabilities.hostKind !== "codex") throw new Error("--codex-single-root applies only to Codex");
+    if (values["codex-startup-evidence"] !== undefined && values["codex-peer-worker"] !== "true" && !registerSingleRoot) throw new Error("--codex-startup-evidence requires --codex-peer-worker true or --codex-single-root true");
+    if (registerSingleRoot && values["codex-startup-evidence"] === undefined) throw new Error("--codex-single-root true requires --codex-startup-evidence");
     const startupEvidence = values["codex-startup-evidence"] === undefined ? undefined : await input(values["codex-startup-evidence"]);
+    const device = context.home ?? deviceHome();
+    let rootThreadId: string | undefined;
+    if (registerSingleRoot) {
+      rootThreadId = process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"];
+      if (!rootThreadId) throw new Error("single-root scope registration needs the active Codex root ID from CODEX_THREAD_ID or CODEX_SESSION_ID");
+      const legacyRole = await readCodexPeerRole(device, rootThreadId);
+      if (legacyRole.status !== "unbound") throw new Error("single-root scope cannot replace or overlap a known legacy peer role");
+      const hooks = observedHooks(admission);
+      const health = await codexNativeGuardHealth({ device, home: homedir(), cwd: process.cwd(), ...(hooks ? { observation: hooks } : {}) });
+      if (!health.ready) throw new Error(`single-root scope requires the installed Codex query guard: ${health.reasons.join("; ")}`);
+    }
     const preparedTool = request.capabilities.hostKind === "codex" && isCodexNativeSpawn(request.capabilities.toolName)
       ? codexWorkerArguments(request, { selection: tool.selection, argumentsValue: tool.argumentsValue })
       : tool as { selection: HostSelection; argumentsValue: unknown };
     const hooks = observedHooks(admission);
-    const result = await prepareHostNativeDispatch(workspace.state, request, { ...preparedTool, workspaceRoot: workspace.root, peerWorker: values["codex-peer-worker"] === "true", ...(startupEvidence === undefined ? {} : { codexCoordinatorStartup: startupEvidence }), ...(settingsIntent === undefined ? {} : { codexSettingsIntent: settingsIntent }), ...(priorPeerReceipt === undefined ? {} : { priorPeerReceipt }), ...(hooks ? { codexObservation: hooks } : {}) }, context.home);
+    const result = await prepareHostNativeDispatch(workspace.state, request, { ...preparedTool, workspaceRoot: workspace.root, peerWorker: values["codex-peer-worker"] === "true", ...(startupEvidence === undefined || registerSingleRoot ? {} : { codexCoordinatorStartup: startupEvidence }), ...(settingsIntent === undefined ? {} : { codexSettingsIntent: settingsIntent }), ...(priorPeerReceipt === undefined ? {} : { priorPeerReceipt }), ...(hooks ? { codexObservation: hooks } : {}) }, context.home);
+    let rootScopeRegistration: unknown;
+    if (registerSingleRoot && result.attempt !== null) {
+      rootScopeRegistration = await registerCodexRootScope({ device, engineLibraryRoot: workspace.root,
+        state: workspace.state, requestValue: request, preparation: result, rootThreadId: rootThreadId!, startupEvidence });
+    }
     await writeDispatchArtifact(values.output!, result, [workspace.root], context.home);
     if (settingsIntent !== undefined && result.attempt) {
       const sessionId = process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"];
@@ -288,7 +310,8 @@ export async function runNativeToolCommand(command: string, values: Readonly<Rec
         workId: result.decision.request.workId, workRevision: result.decision.request.workRevision,
         attemptId: result.attempt.id, argumentsValue: result.attempt.argumentsValue, intent: settingsIntent });
     }
-    return json({ reasonCode: result.attempt ? "HOST_PREPARATION_READY" : "HOST_PREPARATION_NOT_EXECUTABLE", ...result });
+    return json({ reasonCode: result.attempt ? "HOST_PREPARATION_READY" : "HOST_PREPARATION_NOT_EXECUTABLE", ...result,
+      ...(registerSingleRoot ? { rootScopeRegistration: rootScopeRegistration ?? { status: "not-registered", reason: "Engine preparation was not executable" } } : {}) });
   }
   if (command === "execution-host-record") {
     const binding = await input(values.binding!);

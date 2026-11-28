@@ -126,7 +126,9 @@ test("486-AC2: the skill directory is skill-render's output for the same version
   assert.ok(markdown.includes('e work-show --workspace="$w" --external-key TCRN-CROSS-STORY-692'));
   assert.ok(markdown.includes("printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json"));
   assert.ok(markdown.includes('e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s)'));
-  for (const phrase of ['owning App Server JSON-RPC `initialize` → `hooks/list` for `$PWD`', "fresh project-bound `--codex-admission`", "raw result", "SHA-256 hook `sourcePath`/config", "docs/codex-native-controller.md", "Reobserve within five minutes", "require `ok=true` and `hooks-present.detail.codexGuard.ready`"]) assert.ok(markdown.includes(phrase), phrase);
+  assert.ok(markdown.includes("docs/codex-native-controller.md"));
+  const controller = await readFile(join(repositoryRoot, "docs", "codex-native-controller.md"), "utf8");
+  for (const phrase of ['owning App Server JSON-RPC `initialize` and `hooks/list` for `$PWD`', "fresh project-bound `--codex-admission` from the raw result", "SHA-256", "returned hook `sourcePath`", "reobserve within five minutes", "Require `ok=true` and `hooks-present.detail.codexGuard.ready`"]) assert.ok(controller.includes(phrase), phrase);
 });
 
 test("486-R2: package.json names the helper, carries the engine's version and the skill's description A", async (context) => {

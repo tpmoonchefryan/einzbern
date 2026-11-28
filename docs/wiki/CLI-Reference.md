@@ -577,7 +577,8 @@
 | `--codex-capacity` | 可选 | `string` | `Timestamped native roster and observed limit` |
 | `--arguments` | 必填 | `string` | `{selection, argumentsValue} actual request JSON` |
 | `--codex-peer-worker` | 可选 | `boolean` |  |
-| `--codex-startup-evidence` | 可选 | `string` | `Same-ID Codex App Server thread/start response retained as {conversationId, sourceRef, raw, conversationPointer}` |
+| `--codex-single-root` | 可选 | `boolean` | `After successful authorized Codex dispatch preparation, bind the actual root thread to Engine library/project/work scope. Preserve raw project/list and thread/start evidence: select the unique native project matching the actual cwd, otherwise leave projectId null; ambiguity fails closed. Retain normal-root Economy policy and actual host model readback.` |
+| `--codex-startup-evidence` | 可选 | `string` | `Legacy peer uses {conversationId, sourceRef, raw, conversationPointer}; single-root also requires raw projectList, thread/start/read evidence and Economy execution-policy-resolve readback.` |
 | `--codex-admission` | 可选 | `string` |  |
 | `--codex-settings-intent` | 可选 | `string` | `Existing Owner decision and exact settings target source; never a query permission` |
 | `--prior-peer-receipt` | 可选 | `string` | `Exact validated prior Pack receipt required before a new Codex Pack application attempt` |

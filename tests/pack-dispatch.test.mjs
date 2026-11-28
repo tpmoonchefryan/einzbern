@@ -182,6 +182,76 @@ test("invalid, unassigned and absent Pack dispatches stop before the native call
   assert.equal(nativeCalls, 0, "a post-INIT dispatch without a Pack never reaches the native call boundary");
 });
 
+test("INIT-112: one Economy root dispatches a live Pack assignment without peer enrollment", async t => {
+  const f = await nativeFixture(t);
+  const pack = withPack(f);
+  const policyDraft = engineModelPolicyOnboarding("codex");
+  const economyTuple = { runner: "codex", model: "fixture-economy-policy", effort: "low" };
+  await applyEngineModelPolicySet({
+    home: f.home, host: "codex", actor: "agent:fixture", occurredAt: new Date().toISOString(),
+    authorization: { target: "models.engine-policy", decidedIn: `minutes:${"a".repeat(24)}#D1`, libraryId: f.state.metadata.workspaceId },
+    policy: { ...policyDraft, tiers: policyDraft.tiers.map(row => row.category === "economy" ? { ...row, ...economyTuple } : row) },
+  });
+  const economySelection = { kind: "explicit", tuple: economyTuple };
+  const request = {
+    ...f.request,
+    workId: pack.initiative.id,
+    workRevision: pack.initiative.revision,
+    action: "implementation",
+    phase: "dispatch",
+    category: "economy",
+    selection: economySelection,
+    requestedAgents: 1,
+    packBinding: pack.binding,
+    authorization: { ...f.request.authorization, workIds: [pack.initiative.id] },
+    sourceScope: { repository: "fixture:repository", writableRoots: [f.root], permission: "granted" },
+    capabilities: {
+      ...f.request.capabilities,
+      toolName: "collaboration.spawn_agent",
+      combinations: [economyTuple],
+      platformCapacity: { limit: 2, active: 1, includesParent: true, parentActive: true },
+    },
+  };
+  const preparation = await prepareHostNativeDispatch(pack.state, request, {
+    selection: economySelection,
+    argumentsValue: { task_name: "single-root-pack-worker", message: "Synthetic Pack-backed single-root worker", fork_turns: "none" },
+    nativeSessionId: "fixture-single-economy-root",
+  }, f.home);
+
+  assert.ok(preparation.attempt, JSON.stringify(preparation.decision.reasons));
+  assert.equal(preparation.decision.policyStatus, "configured");
+  assert.deepEqual(preparation.decision.requestedSelection, economySelection);
+  assert.deepEqual(preparation.decision.actualSelection, { status: "unknown", reason: "planning does not prove actual host selection" });
+  assert.equal(preparation.codexPeerWorker, undefined, "ordinary root dispatch needs no legacy peer role or keepalive receipt");
+  assert.equal(preparation.context.packDispatch.assignment.id, pack.assignment.id);
+  assert.deepEqual(preparation.context.packDispatch.batch.capacity, { limit: 2, active: 0 });
+  assert.match(preparation.attempt.argumentsValue.message, new RegExp(pack.assignment.id, "u"));
+  assert.match(preparation.attempt.argumentsValue.message, new RegExp(pack.packRecord.externalKey, "u"));
+
+  const resultAt = new Date(Date.now() + 1).toISOString();
+  const raw = {
+    thread: { id: "fixture-native-worker-thread", hostId: "local", model: "fixture-economy-policy", reasoningEffort: "low" },
+    turns: [{ id: "fixture-worker-turn", status: "completed", items: [{ type: "agentMessage", text: "Synthetic terminal result" }] }],
+  };
+  const terminal = recordHostNativeEvents(preparation, [{
+    id: "single-root-pack-terminal",
+    at: resultAt,
+    kind: "host-response",
+    sourceTool: "mcp__codex_app__read_thread",
+    raw,
+    association: { localAttemptId: preparation.attempt.id, basis: "read_thread returned the native worker bound to this Pack dispatch attempt" },
+    status: { pointer: "/turns/0/status", mapping: { completed: "completed" } },
+    terminal: { pointer: "/turns/0/status", values: ["completed"], contract: "The returned native turn is terminal" },
+    actualSelection: { pointer: "/thread/model" },
+    providerId: { pointer: "/thread/id" },
+  }]);
+  assert.equal(terminal.executionFinality, "confirmed");
+  assert.equal(terminal.actualSelection.value, "fixture-economy-policy", "actual selection comes from native readback");
+  assert.equal(terminal.providerId.value, "fixture-native-worker-thread");
+  assert.equal(terminal.preparation.context.packDispatch.assignment.id, pack.assignment.id, "native terminal evidence stays bound to its live Pack row");
+  assert.deepEqual(terminal.events[0].raw, raw);
+});
+
 test("Codex peer receipts retain Pack outcomes across coordinator handoff and new application attempts", async t => {
   const f = await nativeFixture(t);
   const pack = withPack(f);

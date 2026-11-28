@@ -659,10 +659,10 @@ test("INIT062 new valueShape roster is closed and preserves the existing transpo
 test("INIT065 general-native catalog is separate from legacy closed roster", async () => {
   const entries = COMMAND_CATALOG.filter(entry => entry.name.startsWith("execution-host-"));
   assert.deepEqual(entries.map(entry => entry.name), ["execution-host-evidence", "execution-host-prepare", "execution-host-record"]);
-  assert.deepEqual(entries.flatMap(entry => entry.flags.filter(flag => flag.valueShape !== undefined).map(flag => `${entry.name}:${flag.name}`)), ["execution-host-prepare:request", "execution-host-prepare:codex-usage", "execution-host-prepare:codex-capacity", "execution-host-prepare:arguments", "execution-host-prepare:codex-startup-evidence", "execution-host-prepare:codex-settings-intent", "execution-host-prepare:prior-peer-receipt", "execution-host-record:events"]);
+  assert.deepEqual(entries.flatMap(entry => entry.flags.filter(flag => flag.valueShape !== undefined).map(flag => `${entry.name}:${flag.name}`)), ["execution-host-prepare:request", "execution-host-prepare:codex-usage", "execution-host-prepare:codex-capacity", "execution-host-prepare:arguments", "execution-host-prepare:codex-single-root", "execution-host-prepare:codex-startup-evidence", "execution-host-prepare:codex-settings-intent", "execution-host-prepare:prior-peer-receipt", "execution-host-record:events"]);
   for (const entry of entries) {
     for (const flag of entry.flags) {
-      const expectedKind = entry.name === "execution-host-prepare" && flag.name === "codex-peer-worker" ? "boolean" : "string";
+      const expectedKind = entry.name === "execution-host-prepare" && ["codex-peer-worker", "codex-single-root"].includes(flag.name) ? "boolean" : "string";
       assert.equal(flag.valueKind, expectedKind, `${entry.name}:${flag.name}`);
     }
     assert.equal((await invoke([entry.name, "--help"])).ok, true);
