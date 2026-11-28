@@ -202,12 +202,11 @@ test("692-AC01: generated Skill gives a source-bound Codex doctor and copyable p
 test("INIT-112: generated Codex guidance gives new work one confirmed Economy root and keeps native project identity scoped", () => {
   const markdown = render().replace(/\s+/gu, " ");
   for (const requirement of [
-    "Confirm one Economy root bound to the Engine project/work",
-    "App Server uses its native projectId separately",
-    "select the unique project whose root matches the cwd, otherwise leave it null",
-    "Create no App Server project",
-    "Keep raw project/list, thread/start/read and Economy policy evidence plus actual host model readback",
-    "A first bounded Main decision task does not set root category",
+    "After user confirms scope, create one bound Economy root",
+    "own it through independent INIT acceptance",
+    "Resolve Economy and each bounded Main child separately from current policy",
+    "a child never sets root model",
+    "the splitting conversation exits and stops polling",
     "docs/codex-native-controller.md",
   ]) assert.ok(markdown.includes(requirement), requirement);
   assert.ok(Buffer.byteLength(markdown, "utf8") < 6000);

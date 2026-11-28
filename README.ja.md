@@ -206,7 +206,7 @@ AGENTS.md はあなたのものだ。Einzbern が書くのは印の付いた節�
 | **Claude Code：ネイティブ経路を維持** | 一つの主対話が、ホストのバックグラウンド実行と完了通知を使って作業サブエージェントを調整します。 | ネイティブ通知で結果を受け取れます。モデルカテゴリ、定期的な起動、返す内容、検証の周期を引き続き最適化します。現在のサンプルからは、独立した調整対話を一般的に追加する必要性は示されていません。 |
 | **DeepSeek Harness：ネイティブ経路を維持** | 一つの主対話がランタイム管理のサブエージェントを使い、Mana Orchestrate プラグインが記憶の接続とブリッジの重複排除を担います。 | ランタイムが完了通知とリソース回収を担います。過去の記録でも、複数の返却が一つの主対話応答にまとめられる例が確認されています。追加の最適化は実際のモデルと調整費用の割合に応じて評価します。 |
 
-新しい Codex 作業は、ユーザーが確認した Economy ルートを使う。Engine の library/project/work ID は Codex App Server の `projectId` とは別の識別子。既存 Code Desktop プロジェクトでは、native `thread/start` の `projectId` を null のままにするか省略し、App Server project を作成しない。実際の `thread/start` 要求/応答と、必要なら同じ thread の `thread/read` cwd を保持してから、返された正確な root thread ID を Engine scope に結び付ける。既存の端末設定 `execution.codexDualConversation`（既定 `true`）と `execution.codexAllowNonCoordinatorPolling`（既定 `false`）は既存 peer の動作を維持する。登録済み root は、自分の native child だけを対象とするより狭い範囲を使う。主力と経済のモデルカテゴリは必須で、旗艦カテゴリは任意。
+新しい Codex 作業は、ユーザーが確認した Economy ルートを使う。Engine の library/project/work ID は Codex App Server の `projectId` とは別の識別子。既存 Code Desktop プロジェクトでは、native `thread/start` の `projectId` を null のままにするか省略し、App Server project を作成しない。実際の `thread/start` 要求/応答と、必要なら同じ thread の `thread/read` cwd を保持してから、返された正確な root thread ID を Engine scope に結び付ける。既存の端末設定 `execution.codexDualConversation`（既定 `true`）と `execution.codexAllowNonCoordinatorPolling`（既定 `false`）は既存 peer の動作を維持する。登録済み root は、自分の native child だけを対象とするより狭い範囲を使う。主力と経済のモデルカテゴリは必須で、旗艦カテゴリは任意。 Economy ルートがプロジェクトと作業範囲を受け入れたことをネイティブの引き継ぎ証跡で確認したら、分割側の対話は直ちに終了してポーリングを停止し、Economy ルートが独立した INIT 受け入れまで続行します。Main と Economy は現在有効なカテゴリ設定から別々に解決します。
 
 この編成は、モデルがホストの対応ツールを使って実行します。エンジンはバッチと受領記録を保存しますが、自ら対話を作成したり、派遣したり、メッセージを送ったりはしません。
 

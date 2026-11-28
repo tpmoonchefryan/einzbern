@@ -516,7 +516,7 @@ scope's existing set/remove verbs, never inferred from output files.
   preference governs legacy in-flight Main/Economy peer behavior; it does not select the current
   new-work entry. A newly authorized single Economy root is bound per actual Codex App Server
   thread to its Engine library/project/work scope and receives only its same-root native-child
-  polling scope. That root binding leaves this device value unchanged.
+  polling scope. That root binding leaves this device value unchanged. The new-work splitter exits and stops polling after the native receipt confirms the Economy root accepted its handoff; Main and Economy remain separate current-policy categories.
 - `execution.codexAllowNonCoordinatorPolling`: device boolean, default `false`, shown only while
   the legacy dual-conversation preference is enabled. It continues to govern bounded polling by
   other unregistered Codex conversations within their authorized task scope. It does not grant a

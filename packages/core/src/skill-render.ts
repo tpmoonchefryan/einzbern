@@ -175,7 +175,7 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "",
     "work-list --full true shows content. work-create/work-batch write. `minutes-record --decisions-file <json>` accepts {text,title,tags} entries or strings. Check verifiedReadback/localCommitted, delivery.",
     "",
-    "Codex: Confirm one Economy root bound to the Engine project/work. App Server uses its native projectId separately: select the unique project whose root matches the cwd, otherwise leave it null; ambiguity stops. Create no App Server project. Keep raw project/list, thread/start/read and Economy policy evidence plus actual host model readback; reconcile unknown starts/turns before retry. A first bounded Main decision task does not set root category. See docs/codex-native-controller.md.",
+    "Codex: After user confirms scope, create one bound Economy root; own it through independent INIT acceptance. Resolve Economy and each bounded Main child separately from current policy; a child never sets root model. On accepted-handoff receipt, the splitting conversation exits and stops polling. Preserve in-flight peer support; reconcile unknown starts before retry. See docs/codex-native-controller.md.",
     "",
     "```sh",
     "e() { node \"${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs\" \"$@\"; }",

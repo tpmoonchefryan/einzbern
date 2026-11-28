@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### Codex implementation workflow
+
+- New Codex implementation uses one user-confirmed Economy root that owns dispatch, continuation, integration and independent INIT acceptance. Main and Economy are resolved separately from the current effective category configuration; dispatch a bounded Main child only for a real Main-class decision. Once the native handoff receipt confirms the Economy root accepted the binding, the splitting conversation exits and stops polling. Existing peer receipts remain available for in-flight work.
+
 ### Devin host
 
 - Devin (CLI and Devin Desktop) is a supported host. When its user configuration directory exists, setup, update and repair write Einzbern's commands into the `hooks` key of its `config.json`: prompt recall, the read window for its `read` tool, and the navigation pointer when shared navigation is declined. Other keys and hooks are preserved; a configuration that is not strict JSON is refused and left unchanged.

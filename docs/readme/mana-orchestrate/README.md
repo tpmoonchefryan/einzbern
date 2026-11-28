@@ -114,7 +114,7 @@ npx skills add tpmoonchefryan/mana-orchestrate
 | **Claude Code：保留原生路径** | 单主对话协调工作子代理，使用宿主的后台执行与完成通知。 | 原生通知可以接回结果，继续优化模型类别、定时唤醒、回传内容和验收节奏。当前样本未证明需要普遍增加独立协调对话。 |
 | **DeepSeek Harness：保留原生路径** | 单主对话使用运行时管理的子代理；Mana Orchestrate 插件负责记忆接入与桥接去重。 | 运行时负责完成通知与资源回收，历史记录也已观察到多条返回合并进入一次主对话响应。按实际模型和协调比例评估进一步优化。 |
 
-Codex 新实施须先经用户确认创建一个绑定项目和获准工单范围的经济根；同一绑定上的明确同意可沿用。Engine library/project/work ID 与 Codex App Server `projectId` 分属两套身份。对既有 Code Desktop 项目，native `thread/start` 的 `projectId` 保持 null 或省略，不创建 App Server 项目；保留原始 thread/start 请求和响应，必要时保留同一 thread/read cwd 回读，再把实际返回的 root thread ID 与 Engine 授权范围绑定。该根负责实施、派工、有界等待、中断后接续、集成、处理原生终态并推进独立 INIT 验收。它按当前设备配置解析经济类别，只有真实技术决策才派一个有界主力子代理。新工作不需要常驻主力/经济双对话或保活；已有在途工作仍使用 peer 专属回执与恢复路径。每次派工继续检查 live Pack 分配与容量、授权、source scope、当前配置策略、实际宿主容量，并保留原始宿主返回。只有宿主读回确认后，才报告实际模型、effort 或 tier。
+Codex 新实施须先经用户确认创建一个绑定项目和获准工单范围的经济根；同一绑定上的明确同意可沿用。Engine library/project/work ID 与 Codex App Server `projectId` 分属两套身份。对既有 Code Desktop 项目，native `thread/start` 的 `projectId` 保持 null 或省略，不创建 App Server 项目；保留原始 thread/start 请求和响应，必要时保留同一 thread/read cwd 回读，再把实际返回的 root thread ID 与 Engine 授权范围绑定。该根负责实施、派工、有界等待、中断后接续、集成、处理原生终态并推进独立 INIT 验收。它按当前设备配置解析经济类别，只有真实技术决策才派一个有界主力子代理。新工作不需要常驻主力/经济双对话或保活；已有在途工作仍使用 peer 专属回执与恢复路径。每次派工继续检查 live Pack 分配与容量、授权、source scope、当前配置策略、实际宿主容量，并保留原始宿主返回。只有宿主读回确认后，才报告实际模型、effort 或 tier。 拆单对话在原生交接回执确认经济根已接受项目与工单绑定后立即退出并停止轮询；由经济根持续负责直至独立 INIT 验收。Main 与 Economy 分别按当前生效的类别配置解析。
 
 这套编排由模型通过宿主支持的工具执行；引擎记录批次与回执，不会自行创建对话、派工或发送消息。
 

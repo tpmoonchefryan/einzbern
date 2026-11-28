@@ -148,11 +148,11 @@ test("486-R4: render-readme writes the five root READMEs, and --check compares w
 // STORY-667 updates the current hook descriptions in the five templates. The STORY-495 archive above stays pinned.
 // INIT-112 documents the new single-root entry and preserves legacy peer recovery for in-flight work.
 const ETHER_TEMPLATE_SHA256 = {
-  "README.md": "405e35c9004f381540b532921dd2fe447b5835126e8880ccca79089c8483eb73",
-  "README.en.md": "1a6998553b453823a28866e4457811c9d664637c1c599b7fdd9ab3428cbf7387",
-  "README.ja.md": "308207bb66c7284fe53af18c43dbd67e1a961e172369f6f40a0e90cc0176a4fe",
-  "README.ko.md": "2b36b5a00f2b84568eaf96d1a3ba367de994b42e82e7f3921c32ee0091c7a39a",
-  "README.fr.md": "e6f18774abb9495dc0c8e6267fe56ba98175bf466e2cedaf2d9d4ad206d3ba00"
+  "README.md": "53eae4e5fcb88bafd8171a1b2daa669b5ade1f848bb536913c0a7a50b5c106ad",
+  "README.en.md": "e260138d0870bc8d12d797a85e9103133121594c3ecce281c0bfe5cb1d6a42e7",
+  "README.ja.md": "9f726445f6af4f9bc2316074953a8a97b09224a4225e54165650d4ce23f2103f",
+  "README.ko.md": "8fbc4d8bf5f91f8d78733da076444619702130a4ef247f41b149b9ff9e47dafb",
+  "README.fr.md": "aff15162e39474b3e4c4e1bcb1268405d2ffdf900fa9e405d1241809c21bb5f5"
 };
 test("MIN-337: current README templates retain the Ether naming baseline", async () => {
   for (const name of NAMES) {

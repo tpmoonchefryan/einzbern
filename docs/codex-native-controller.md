@@ -11,6 +11,8 @@ Include the project identity and exact work ID/revision in the root's initial
 context and in every dispatch request; an unbound or out-of-scope request stops
 before the native call.
 
+The planning/splitting conversation obtains the new Economy root's native handoff receipt. Once that receipt confirms acceptance of the binding, the splitting conversation exits and stops polling. The Economy root alone owns continuation, native result handling and independent INIT acceptance. Resolve Main and Economy separately from current effective category policy; the first child task does not determine the root model.
+
 Engine identity is `{libraryId, projectId, workId, workRevision}` and is
 separate from Codex App Server `projectId`. Resolve native project selection from
 the raw `project/list` response for the selected cwd: use the unique registered

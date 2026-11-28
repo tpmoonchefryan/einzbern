@@ -109,6 +109,8 @@ returned by `thread/start`; a first bounded Main decision task does not change
 the root category. Pack worker `writableRoots` stay scoped to their assignment
 and are not expanded or reused as the root cwd.
 
+After the native handoff receipt confirms that the Economy root accepted the project and work binding, the splitting conversation exits and stops polling. From that point the Economy root owns continuation, result handling and independent INIT acceptance; the root resolves Main and Economy separately from the current effective category configuration. An unknown handoff is reconciled through the native startup contract before it is reported as accepted.
+
 Use `execution-host-prepare --codex-single-root true` only after that root has
 a successful Engine `dispatch` preparation. Registration is per native root thread,
 immutable, and does not change `execution.codexDualConversation` or
