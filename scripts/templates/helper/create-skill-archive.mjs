@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, relative, resolve } from 'node:path';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, relative, sep, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The Skill root is the directory above this script, wherever the caller stands.
@@ -19,6 +19,27 @@ function sortKeys(value) {
 
 function fail(message) {
   throw new Error(message);
+}
+
+function isWithin(root, candidate) {
+  const fromRoot = relative(root, candidate);
+  return fromRoot === '' || (fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot));
+}
+
+async function prospectiveRealPath(path) {
+  let current = resolve(path);
+  const missing = [];
+  for (;;) {
+    try {
+      return resolve(await realpath(current), ...missing.reverse());
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      missing.push(basename(current));
+      current = parent;
+    }
+  }
 }
 
 function parse(argv) {
@@ -45,6 +66,9 @@ async function files(directory) {
 }
 
 const options = parse(process.argv.slice(2));
+if (options.output !== undefined && isWithin(await realpath(skillRoot), await prospectiveRealPath(options.output))) {
+  fail('ARCHIVE_OUTPUT_INSIDE_TREE');
+}
 const entries = [];
 for (const file of await files(skillRoot)) {
   const content = await readFile(file);

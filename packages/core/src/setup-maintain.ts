@@ -56,7 +56,7 @@ import { BRAND, DIRECTORY } from "./names.js";
 import { readAgentsProjectRootSelection, readRegistry, registeredAgentsProjectRoots, setAgentsProjectRoots, unregisterLibrary, validateAgentsProjectRoot } from "./registry.js";
 import { coordinationNamedBy, releasableSetupCoordination, releaseSetupCoordination } from "./project-chain.js";
 import type { Registry, RegistryEntry } from "./registry.js";
-import { SETUP_ACTOR, setupFail } from "./setup.js";
+import { SETUP_ACTOR, setupFail } from "./setup-contract.js";
 import type {
   ResolvedSetupAnswers,
   SetupAnswers,
@@ -68,9 +68,9 @@ import type {
   SetupModePlan,
   SetupPlan,
   SetupQuestion,
-  SetupStep,
   SetupUninstallImpact,
 } from "./setup.js";
+import type { SetupStep } from "./setup-contract.js";
 import {
   FRESH_ENGINE_TREE,
   planDotSetup,

@@ -51,7 +51,7 @@ import {
 import { ENGINE_CURRENT_SCHEMA_VERSION, ENGINE_FILES } from "../dist/build/packages/core/src/engine-home.js";
 import { readKnowledgeStoreMarker } from "../dist/build/packages/core/src/knowledge-core.js";
 import { MIGRATION_MAPPING_SCHEMA_VERSION, applyMigration, planMigration, readMigrationMapping } from "../dist/build/packages/core/src/migrate-legacy.js";
-import { findMigratedEntry } from "../dist/build/packages/core/src/registry.js";
+import { findMigratedEntry, REGISTRY_SCHEMA_VERSION } from "../dist/build/packages/core/src/registry.js";
 import { FRESH_ENGINE_TREE, SetupRecorder } from "../dist/build/packages/core/src/setup-fresh.js";
 import { applySetup, planSetup } from "../dist/build/packages/core/src/setup.js";
 import { legacyWorkspaceEventId, legacyWorkspaceStreamId } from "../dist/build/packages/core/src/workspace.js";
@@ -543,6 +543,23 @@ test("489-R2 (registry): an entry with migratedFrom reads beside one without, re
   assert.equal((await readRegistry(m.deviceHome)).entries[0].migratedFrom, join(m.deviceHome, "relative/path"));
   await writeFile(registryFile, JSON.stringify({ ...document, entries: [{ ...document.entries[0], migratedFrom: "" }] }));
   await assert.rejects(readRegistry(m.deviceHome), { reasonCode: "LIBRARY_REGISTRY_INVALID" });
+});
+
+test("INIT113 MIGRATE: an existing empty registry is backed up and updated once by migration", async (context) => {
+  const { m, crossProject, alpha, mapping } = await migrated(context);
+  const registryFile = join(m.deviceHome, "registry.json");
+  const original = Buffer.from(`${JSON.stringify({ schemaVersion: REGISTRY_SCHEMA_VERSION, entries: [] })}\n`);
+  await writeFile(registryFile, original);
+
+  const planned = receipt(setup(m, mapping));
+  assert.deepEqual(planned.writes.filter((entry) => entry.step === "registry").map((entry) => entry.action), ["update"]);
+  assert.deepEqual(planned.backups.map((entry) => entry.path), [registryFile]);
+
+  const applied = receipt(setup(m, mapping, ["--yes", "true"]));
+  assert.deepEqual(applied.written.filter((entry) => entry.step === "registry"), [{ step: "registry", path: registryFile, action: "update" }]);
+  assert.deepEqual(applied.backups.map((entry) => entry.path), [registryFile]);
+  assert.deepEqual(await readFile(join(applied.backups[0].into, "registry.json")), original);
+  assert.deepEqual((await readRegistry(m.deviceHome)).entries.map((entry) => entry.migratedFrom), [crossProject.root, alpha.root]);
 });
 
 // INIT-053 U08: the migration's own steps as the wizard runs them, in this process as the device

@@ -1,6 +1,6 @@
 import { planPrinciples } from "./agents-principles.js";
 import { codexNativeGuardHealth } from "./codex-native-health.js";
-import { SETUP_MODEL_POLICY_ONBOARDING } from "./setup.js";
+import { SETUP_MODEL_POLICY_ONBOARDING } from "./setup-contract.js";
 import { spawnSync } from "node:child_process";
 import { HOST_SKILL_PROTOCOL_MARKER, checkHostSkillCompatibility } from "./skill-render.js";
 import { defaultSharedLibraryPath, readStorageLocation, sharedRuntimePath } from "./storage-location.js";
@@ -97,7 +97,7 @@ import { BRAND } from "./names.js";
 import { gitRemoteOf, normalizeGitRemote, readAgentsProjectRootSelection, readRegistry, registeredAgentsProjectRoots, registryPathsPortable, registerLibrary, validateAgentsProjectRoot } from "./registry.js";
 import type { Registry } from "./registry.js";
 import { SETTINGS_CATALOG } from "./settings.js";
-import { SETUP_ACTOR, SETUP_APPLIED_SCHEMA_VERSION, SETUP_QUESTIONS, setupFail } from "./setup.js";
+import { SETUP_ACTOR, SETUP_APPLIED_SCHEMA_VERSION, SETUP_QUESTIONS, setupFail } from "./setup-contract.js";
 import type {
   ResolvedSetupAnswers,
   SetupApplied,
@@ -110,11 +110,11 @@ import type {
   SetupModePlan,
   SetupPlan,
   SetupQuestion,
-  SetupStep,
   SetupWarning,
   SetupWrite,
   SetupWriteAction,
 } from "./setup.js";
+import type { SetupStep } from "./setup-contract.js";
 import { installSkillCopies, skillCopyRoots, skillCopiesRecordPath, skillCopyPath, verifySkillCopies } from "./skill-copies.js";
 import { createProject, initializeLibrary, materializeWorkspace, materializeWorkspaceFromGenesis, setWorkspaceSetting } from "./workspace.js";
 import { canonicalSha256 } from "../../protocol/src/index.js";
@@ -133,6 +133,7 @@ export const FRESH_ENGINE_TREE = Object.freeze({
 });
 
 export const LANGUAGE_SETTING = "artifact.language";
+export { WIRING_STEPS } from "./setup-contract.js";
 // Under backups/<UTC second>/ of the device directory: where each step copies the originals it
 // replaces (the modules that write them name the first four).
 const BACKUP_DIRECTORIES: Readonly<Partial<Record<SetupStep, string>>> = Object.freeze({
@@ -148,17 +149,6 @@ const HINT_MAX_LENGTH = RUNTIME_CAPACITY.stringCodeUnits;
 /** What the steps read of a library: its settings and its configuration records. */
 export type LibraryState = Pick<WorkspaceState, "settings" | "configRecords">;
 const NEW_LIBRARY_STATE: LibraryState = Object.freeze({ settings: [], configRecords: [] });
-
-// The steps from registry on, in the order a plan lists them and an apply runs them.
-export const WIRING_STEPS: readonly SetupStep[] = Object.freeze([
-  "registry",
-  "skill-copies",
-  "launchers",
-  "host-hooks",
-  "writable-roots",
-  "machine-settings",
-  "managed-sections",
-]);
 
 // ---- Small readers ----
 

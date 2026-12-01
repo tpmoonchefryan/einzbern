@@ -317,6 +317,83 @@ if (!MUTATION) test("R45 U14: execution contexts read as one row per target in t
 });
 
 
+if (!MUTATION) test("INIT-113 REGISTRY: an empty registry clears the library switcher and directory", async () => {
+  const fixture = await scratch("tcrn-init113-registry-empty-");
+  const page = await loadExecutedDom(fixture);
+  try {
+    await page.waitForSettled();
+    for (const projectPath of [fixture.proseRoot, fixture.second.project]) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    const selector = page.document.querySelector("#library-select");
+    selector.value = fixture.second.project;
+    selector.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await waitFor(() => selector.querySelectorAll("option").length === 0, "the switcher to clear after the empty registry is confirmed");
+    await page.waitForSettled();
+    assert.equal(selector.value, "");
+    assert.equal(page.document.querySelector("#rail-workspace-label").textContent, "");
+    assert.ok(page.document.querySelector("#library-registry-list [data-registry-empty]"));
+    assert.equal(page.document.querySelector("#library-registry-list [data-registry-refresh-status]"), null);
+  } finally { await closePage(page, fixture); }
+});
+
+
+if (!MUTATION) test("INIT-113 FILTER: delayed and failed knowledge reads cannot restore cards from another filter", async () => {
+  const fixture = await scratch("tcrn-init113-filter-race-");
+  await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+  const record = await cli([
+    "knowledge-create", "--workspace", fixture.workspace, "--at", nextAt(), "--external-key", "INIT113-FILTER-VALID",
+    "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "lesson",
+    "--subject", "Filter race valid card", "--summary", "A valid card used to check filter response order.", "--snippet", "filter response order",
+    "--accountable-owner-id", "owner:portal", "--source-references", "evidence://fixture/init113-filter", "--retrieval", "default", "--freshness", "fresh",
+    "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card is valid and must not appear in removed results.",
+  ], fixture.deviceEnv);
+  assert.equal(record.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  const page = await loadExecutedDom(fixture);
+  try {
+    const { document, window } = page;
+    document.querySelector('[data-page-target="dashboard"]')?.click();
+    document.querySelector('[data-workspace-tab="knowledge"]')?.click();
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`), "the valid card");
+
+    page.hold((path) => path === "/api/knowledge?status=all");
+    let status = document.querySelector('[data-ui="knowledge-status-filter"]');
+    status.value = "all";
+    status.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 1, "the delayed all-cards read");
+    status = document.querySelector('[data-ui="knowledge-status-filter"]');
+    status.value = "removed";
+    status.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await page.waitForSettled();
+    await waitFor(() => document.querySelector('[data-ui="knowledge-status-filter"]')?.value === "removed" && document.querySelector("#knowledge-view-content .tcrn-state-surface") !== null, "the empty removed result");
+    assert.equal(document.querySelector("#knowledge-view-content [data-knowledge-id]"), null);
+    assert.equal(page.release(), 1);
+    await page.waitForSettled();
+    assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]')?.value, "removed");
+    assert.equal(document.querySelector("#knowledge-view-content [data-knowledge-id]"), null, "the late all response does not restore the valid card");
+
+    page.hold((path) => path === "/api/knowledge?status=all" || path === "/api/knowledge?status=removed");
+    status = document.querySelector('[data-ui="knowledge-status-filter"]');
+    status.value = "all";
+    status.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 1, "the next delayed all-cards read");
+    status = document.querySelector('[data-ui="knowledge-status-filter"]');
+    status.value = "removed";
+    status.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 2, "the held removed read");
+    assert.equal(page.release({ error: new Error("fixture read failure"), where: (path) => path === "/api/knowledge?status=removed" }), 1);
+    await page.waitForSettled();
+    assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]')?.value, "removed");
+    assert.equal(document.querySelector("#knowledge-view-content [data-knowledge-id]"), null, "a failed current read leaves no previous filter rows behind");
+    assert.equal(page.release(), 1);
+    await page.waitForSettled();
+    assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]')?.value, "removed");
+    assert.equal(document.querySelector("#knowledge-view-content [data-knowledge-id]"), null, "the stale all response cannot replace the failed current read");
+  } finally { await closePage(page, fixture); }
+});
+
+
 
 // TCRN-CROSS-INIT-053 R45 (U15): the desktop rail has the published SideNavCollapseButton beside the
 // brand, as ProductShell renders it. It narrows the rail to the family's icon rail through the shell's

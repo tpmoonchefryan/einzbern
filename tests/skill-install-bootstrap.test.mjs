@@ -251,6 +251,48 @@ test("481-R3: install.mjs imports node: built-ins only", async () => {
   assert.doesNotMatch(source, /\brequire\s*\(/u);
 });
 
+test("INIT113 HOME: next preserves the selected device directory when the environment names another one", async () => {
+  const { home } = await user("selected-home-user");
+  const deviceA = join(base, "device A from environment");
+  const deviceB = join(base, "device B selected with spaces");
+  const project = join(base, "next-project");
+  await mkdir(deviceA, { recursive: true });
+  await mkdir(project, { recursive: true });
+
+  const installed = install(["--archive", join(release, ARCHIVE), "--home", deviceB], { home, env: { EINZBERN_HOME: deviceA } });
+  assert.equal(installed.status, 0, installed.stderr);
+  const report = JSON.parse(installed.stdout);
+  assert.equal(JSON.parse(await readFile(join(deviceB, "engine", "current"), "utf8")).version, FRAMEWORK_VERSION);
+
+  const at = "2026-12-01T15:45:00Z";
+  const consumeNext = (next) => {
+    const command = next.replace("<dir>", project).replace("<UTC>", at);
+    const shell = process.platform === "win32" ? "powershell.exe" : "sh";
+    const args = process.platform === "win32" ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-c", command];
+    return spawnSync(shell, args, {
+      cwd: project,
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, USERPROFILE: home, EINZBERN_HOME: deviceA },
+    });
+  };
+  const next = consumeNext(report.next);
+  assert.equal(next.status, 0, next.stderr);
+  const plan = JSON.parse(next.stdout);
+  assert.equal(plan.reasonCode, "SETUP_PLAN_READY");
+  assert.deepEqual(plan.engine, { version: FRAMEWORK_VERSION, directory: join(deviceB, "engine", FRAMEWORK_VERSION) });
+  assert.ok(!plan.blockers.some(blocker => blocker.reasonCode === "SETUP_ENGINE_NOT_INSTALLED"));
+  if (process.platform === "win32") assert.match(report.next, /^\$env:EINZBERN_HOME = '/u);
+  else assert.match(report.next, /^EINZBERN_HOME='/u);
+
+  const defaultInstall = install(["--archive", join(release, ARCHIVE)], { home, env: { EINZBERN_HOME: deviceA } });
+  assert.equal(defaultInstall.status, 0, defaultInstall.stderr);
+  const defaultNext = consumeNext(JSON.parse(defaultInstall.stdout).next);
+  assert.equal(defaultNext.status, 0, defaultNext.stderr);
+  const defaultPlan = JSON.parse(defaultNext.stdout);
+  assert.equal(defaultPlan.engine.version, FRAMEWORK_VERSION);
+  assert.ok(!defaultPlan.blockers.some(blocker => blocker.reasonCode === "SETUP_ENGINE_NOT_INSTALLED"));
+});
+
 // Environment roots are device identities, never relative to the caller's working directory.
 test("installer rejects a relative environment root before reading an archive", async () => {
   const { home } = await user("relative-environment");

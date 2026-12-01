@@ -23,7 +23,7 @@ import { constants as bufferConstants } from "node:buffer";
 // 5. The two stable launchers are placed as engine/einzbern.mjs and engine/hook.mjs, from the
 //    version just installed.
 // 6. The temporary directory is moved into <device directory>/trash/, never deleted, and the next
-//    step, setup, is printed.
+//    step, setup, is printed with EINZBERN_HOME pinned to this installation's device directory.
 //
 // The device directory is --home, else EINZBERN_HOME, else .einzbern in the user's home. Installing
 // the version that is already current again changes nothing but the time engine/current names.
@@ -92,6 +92,17 @@ function parseArguments(argv) {
   const home = values.has("--home") ? resolve(values.get("--home"))
     : typeof configured === "string" && configured.length > 0 ? resolve(configured) : join(homedir(), DEVICE_DIRECTORY);
   return { version, archive, sha256, home };
+}
+
+function nextSetupCommand(home) {
+  const launcher = join(home, ENGINE_DIRECTORY, "einzbern.mjs");
+  const setup = `setup --mode fresh --project "<dir>" --at "<UTC>"`;
+  if (process.platform === "win32") {
+    const quotePowerShell = value => `'${value.replaceAll("'", "''")}'`;
+    return `$env:EINZBERN_HOME = ${quotePowerShell(home)}; node ${quotePowerShell(launcher)} ${setup}`;
+  }
+  const quotePosix = value => `'${value.replaceAll("'", "'\"'\"'")}'`;
+  return `EINZBERN_HOME=${quotePosix(home)} node ${quotePosix(launcher)} ${setup}`;
 }
 
 function releaseUrl(version, file) {
@@ -353,7 +364,7 @@ async function install(options) {
     ...report,
     archiveSha256: actual,
     installTreeDigest: release.manifest.installTreeDigest,
-    next: `node "${join(options.home, ENGINE_DIRECTORY, "einzbern.mjs")}" setup --mode fresh --project <dir> --at <UTC>`,
+    next: nextSetupCommand(options.home),
   };
 }
 

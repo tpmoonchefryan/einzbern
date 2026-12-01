@@ -85,10 +85,50 @@ process.stdout.write(run.stdout ?? ""); process.stderr.write((run.stderr ?? "") 
   const before = (await request(url, "/api/libraries", readOptions(boot.token))).body.libraries;
   assert.equal(before.length, 2);
   await writeFile(marker, "fail catalog input\n");
-  const after = (await request(url, "/api/libraries", readOptions(boot.token))).body.libraries;
-  assert.deepEqual(after, before);
+  const refresh = await request(url, "/api/libraries", readOptions(boot.token));
+  assert.deepEqual(refresh.body.libraries, before);
+  assert.deepEqual(refresh.body.catalogStatus, { ok: false, reasonCode: "PORTAL_CLI_UNAVAILABLE" }, "a preserved snapshot is visibly stale after a failed refresh");
+  assert.equal(refresh.body.reasonCode, "PORTAL_LIBRARY_CATALOG_STALE");
   const calls = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
   assert.ok(calls.filter(args => args[0] === "library-list").length >= 3);
   assert.ok(calls.filter(args => args[0] === "project-list").length >= 4);
   assert.ok(calls.filter(args => args[0] === "chain-identity").length >= 4);
+});
+
+test("a successful empty registry clears Atelier selection and refuses old selection and protected writes", async t => {
+  const fixture = await scratch("catalog-empty-", "CATALOG-EMPTY");
+  const server = await portalFixture(t, "catalog-empty-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: { ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: CLI } });
+  const { boot } = await readBoot(url);
+  const before = await request(url, "/api/libraries", readOptions(boot.token));
+  assert.equal(before.body.libraries.length, 2);
+  const oldLibrary = before.body.selected;
+
+  for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
+    const removed = await cli(["library-unregister", "--project", projectPath, "--at", new Date(Date.parse(at) + index * 1000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+  }
+
+  const empty = await request(url, "/api/libraries", readOptions(boot.token));
+  assert.deepEqual(empty.body.libraries, []);
+  assert.equal(empty.body.selected, null);
+  assert.deepEqual(empty.body.catalogStatus, { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" });
+  assert.deepEqual((await cli(["library-list"], fixture.deviceEnv)).entries, []);
+
+  const target = { epoch: boot.epoch, libraryId: oldLibrary.libraryId, projectPath: oldLibrary.projectPath, projectId: oldLibrary.configurationProjectId };
+  const oldSelection = await request(url, "/api/library", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-portal-token": boot.token, "x-configuration-target": JSON.stringify(target) },
+    body: JSON.stringify({ library: oldLibrary.projectPath }),
+  });
+  assert.deepEqual([oldSelection.response.status, oldSelection.body.reasonCode], [404, "PORTAL_LIBRARY_UNKNOWN"]);
+
+  const protectedWrite = await request(url, "/api/settings", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-portal-token": boot.token, "x-configuration-target": JSON.stringify(target) },
+    body: JSON.stringify({ key: "artifact.language", value: "fr" }),
+  });
+  assert.deepEqual([protectedWrite.response.status, protectedWrite.body.reasonCode], [409, "PORTAL_LIBRARY_SELECTION_EMPTY"]);
+  assert.equal((await cli(["library-list"], fixture.deviceEnv)).entries.length, 0, "the refused write leaves the directory empty");
 });

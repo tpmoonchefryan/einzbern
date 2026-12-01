@@ -72,7 +72,6 @@ import type { RegistryEntry } from "./registry.js";
 import {
   LANGUAGE_SETTING,
   SetupRecorder,
-  WIRING_STEPS,
   applyDevice,
   applyFreshSetup,
   applyWiring,
@@ -108,72 +107,33 @@ import { applyRestoreSetup, planRestoreSetup } from "./setup-restore.js";
 import type { RestoreCheck } from "./setup-restore.js";
 import { materializeWorkspace, materializeWorkspaceFromGenesis, setWorkspaceSetting } from "./workspace.js";
 import { scopedWorkspaceState } from "./project-scope.js";
+import {
+  MIGRATION_WIRING_STEPS,
+  SETUP_ACTOR,
+  SETUP_APPLIED_SCHEMA_VERSION,
+  SETUP_MODEL_POLICY_ONBOARDING,
+  SETUP_QUESTIONS,
+  setupFail,
+} from "./setup-contract.js";
+import type { SetupQuestionId, SetupStep } from "./setup-contract.js";
+
+export {
+  SETUP_ACTOR,
+  SETUP_APPLIED_SCHEMA_VERSION,
+  SETUP_MODEL_POLICY_ONBOARDING,
+  SETUP_QUESTIONS,
+  SETUP_REASON_CODES,
+  SetupError,
+  setupFail,
+} from "./setup-contract.js";
+export type { SetupQuestionId, SetupReasonCode, SetupStep } from "./setup-contract.js";
 
 export const SETUP_MODES = Object.freeze(["fresh", "restore", "update", "repair", "migrate", "uninstall"] as const);
 export type SetupMode = typeof SETUP_MODES[number];
 
 export const SETUP_PLAN_SCHEMA_VERSION = "einzbern.setup-plan.v1" as const;
-export const SETUP_APPLIED_SCHEMA_VERSION = "einzbern.setup-applied.v1" as const;
-// The actor the wizard names on each event it writes into a library (TCRN-CROSS-SUB-366): a library
-// a migration imported carries its old chain, and a chain that enabled attestation refuses a write
-// that names no actor. Like Atelier's agent:portal, it says which surface wrote the event; it proves
-// nothing about who ran it.
-export const SETUP_ACTOR = "agent:setup" as const;
-
-export const SETUP_REASON_CODES = Object.freeze([
-  // A given answer is not one the question takes (details: question).
-  "SETUP_ANSWER_INVALID",
-  // The mode needs an answer that has no default (restore's library, update's release, migrate's
-  // mapping); the plan names the question.
-  "SETUP_ANSWER_REQUIRED",
-  // The plan names something that stops the apply; its blockers say what.
-  "SETUP_BLOCKED",
-  // The plan is for another device directory than the one this process writes through.
-  "SETUP_DEVICE_HOME_MISMATCH",
-  // No engine version is current on this device, or the current one lacks a file setup installs from.
-  "SETUP_ENGINE_INCOMPLETE",
-  "SETUP_ENGINE_NOT_INSTALLED",
-  "SETUP_INPUT_INVALID",
-  "SETUP_SKILL_ENGINE_MISMATCH",
-  "SETUP_SKILL_USER_EDITED",
-  // A library is already at the chosen place, or the project is registered to another one.
-  "SETUP_LIBRARY_CONFLICT",
-  "SETUP_LIBRARY_EXISTS",
-  // migrate found no installation from before the rename.
-  "SETUP_MIGRATE_NOTHING",
-  "SETUP_MODE_INVALID",
-  // An option that belongs to another mode.
-  "SETUP_OPTION_NOT_APPLICABLE",
-  // migrate: after the import, the prompt hook's recall does not find the newest valid card of the
-  // project's own library by its subject (TCRN-CROSS-INIT-053 R47, SetupRecallSmoke); nothing old is
-  // taken off and the project is not wired.
-  "SETUP_RECALL_SMOKE_MISSED",
-  // A file setup would replace is not a regular file.
-  "SETUP_TARGET_UNSUPPORTED",
-] as const);
-export type SetupReasonCode = typeof SETUP_REASON_CODES[number];
-
-export class SetupError extends Error {
-  readonly reasonCode: SetupReasonCode;
-  readonly details: Readonly<Record<string, string>>;
-
-  constructor(reasonCode: SetupReasonCode, message: string, details: Readonly<Record<string, string>> = {}) {
-    super(message);
-    this.name = "SetupError";
-    this.reasonCode = reasonCode;
-    this.details = details;
-  }
-}
-
-export function setupFail(reasonCode: SetupReasonCode, message: string, details: Readonly<Record<string, string>> = {}): never {
-  throw new SetupError(reasonCode, message, details);
-}
 
 // ---- Answers, questions, writes ----
-
-/** The five questions of a first installation, on one screen (R5), each with its flag. */
-export const SETUP_QUESTIONS = Object.freeze(["artifacts", "cloud", "language", "navigation", "projectRoot"] as const);
-export type SetupQuestionId = typeof SETUP_QUESTIONS[number];
 // The questions of the other modes: the library restore reads, the release update installs, what
 // uninstall does with the managed sections, and which library each old workspace migrate finds
 // becomes.
@@ -252,19 +212,6 @@ export interface SetupOptions extends SetupModeOptions {
 // What one write does to a file or directory: it is created, what is there is changed, or it is
 // moved whole into the backups of this run (uninstall; nothing is deleted).
 export type SetupWriteAction = "create" | "update" | "move";
-
-export type SetupStep =
-  | "engine"
-  | "device"
-  | "library"
-  | "registry"
-  | "skill-copies"
-  | "launchers"
-  | "host-hooks"
-  | "writable-roots"
-  | "machine-settings"
-  | "managed-sections"
-  | "dot-agents";
 
 export interface SetupWrite {
   readonly step: SetupStep;
@@ -396,17 +343,6 @@ export async function detectSetupContext(input: { readonly projectRoot: string; 
 }
 
 // ---- Plans and their apply ----
-
-/** Guidance only: no model choice or audited policy write is implicit in installation. */
-export const SETUP_MODEL_POLICY_ONBOARDING = Object.freeze({
-  hostSelection: "explicit" as const,
-  defaultCategories: Object.freeze(["flagship", "main", "economy"]),
-  codexPeerRequiredCategories: Object.freeze(["main", "economy"]),
-  optionalModelCategories: Object.freeze(["flagship"]),
-  catalogCommand: "engine-model-policy-catalog --host <host>",
-  saveCommand: "engine-model-policy-set",
-  persistence: "explicit-actor-and-owner-decision" as const,
-});
 
 /** The impact of traditional uninstall on this device and on the selected project's registration. */
 export interface SetupUninstallImpact {
@@ -634,11 +570,10 @@ function migrateQuestions(input: SetupModeInput, defaults: ResolvedSetupAnswers)
   return questions;
 }
 
-// The fresh mode's steps a migration runs after its cleanup: every one but the registry, whose
-// entries the migration writes itself, each with migratedFrom (migrate-legacy.ts). Built when it is
-// asked for: the step list lives in a module this one sits in an import cycle with.
+// The migration has already written the mapped registry entries with migratedFrom; its second
+// wiring pass must leave that special write to applyMigration and run only the remaining fresh steps.
 function migrateWiringSteps(): ReadonlySet<SetupStep> {
-  return new Set(WIRING_STEPS.filter((step) => step !== "registry"));
+  return new Set(MIGRATION_WIRING_STEPS);
 }
 
 // What the cleanup looks at (migrate-cleanup.ts): the home, the device directory, the old device

@@ -57,7 +57,7 @@ import { pathIsInside } from "./path-containment.js";
 import { gitRemoteOf, normalizeGitRemote, readAgentsProjectRootSelection, readRegistry, registeredAgentsProjectRoots, validateAgentsProjectRoot } from "./registry.js";
 import { registryPath } from "./device-home.js";
 import type { SetupApplied, SetupColumns, SetupCoordination, SetupModeInput, SetupModePlan, SetupPlan, SetupQuestion, ResolvedSetupAnswers } from "./setup.js";
-import { SETUP_ACTOR, setupFail } from "./setup.js";
+import { SETUP_ACTOR, setupFail } from "./setup-contract.js";
 import {
   SetupRecorder,
   applyDevice,

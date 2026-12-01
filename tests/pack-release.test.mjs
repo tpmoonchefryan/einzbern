@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, statfs, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, toNamespacedPath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -416,50 +416,76 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
   assert.equal(header.subarray(108, 124).toString("latin1"), "0000000\0".repeat(2));
 });
 
-test("optional source lease builds outside a relocated release and the packaged CLI reuses live proof", { skip: process.platform !== "linux" }, async t => {
+test("optional source lease reuses verified proof on ext4 and rereads correctly on tmpfs", { skip: process.platform !== "linux" }, async t => {
+  const mounts = [];
+  for (const candidate of [
+    { name: "ext4", root: "/var/tmp", type: 0xef53n, reuses: true },
+    { name: "tmpfs", root: tmpdir(), type: 0x1021994n, reuses: false },
+  ]) {
+    try {
+      if ((await statfs(candidate.root, { bigint: true })).type === candidate.type) mounts.push(candidate);
+    } catch { /* A filesystem absent on this host is reported below. */ }
+  }
+  if (mounts.length !== 2) {
+    t.diagnostic(JSON.stringify({ availableMounts: mounts.map(({ name }) => name), requiredMounts: ["ext4", "tmpfs"] }));
+    t.skip("both an ext4 and a tmpfs mount are needed for this native capability check");
+  }
+
   const { tree } = await packedRelease();
-  const isolated = await environment("optional-source-lease");
-  const native = join(isolated.root, "source-lease.node");
-  const build = node([join(tree, "scripts/build-source-lease.mjs"), join(tree, "native/linux-source-lease.c"), native], { env: isolated.env });
+  const native = join(base, "source-lease.node");
+  const build = node([join(tree, "scripts/build-source-lease.mjs"), join(tree, "native/linux-source-lease.c"), native]);
   assert.equal(build.status, 0, build.stderr);
-  const library = join(isolated.root, "library"), entry = join(tree, "scripts/einzbern.mjs"), at = "2026-11-13T00:00:00Z";
-  // The filesystem IPC endpoint must fit sockaddr_un in this relocated fixture.
-  const home = await realpath(await mkdtemp(join(tmpdir(), "pl-")));
-  const env = { ...isolated.env, EINZBERN_HOME: home, EINZBERN_SOURCE_ATTESTOR_ROOT: library, EINZBERN_SOURCE_LEASE_MODULE: native, EINZBERN_RECALL_OBSERVATION: "1" };
-  const saved = { root: process.env.EINZBERN_SOURCE_ATTESTOR_ROOT, module: process.env.EINZBERN_SOURCE_LEASE_MODULE };
-  t.after(async () => {
-    process.env.EINZBERN_SOURCE_ATTESTOR_ROOT = library; process.env.EINZBERN_SOURCE_LEASE_MODULE = native;
-    const { controlSourceAttestor } = await import("../dist/build/packages/core/src/source-attestor-client.js");
-    await controlSourceAttestor(library, env.EINZBERN_HOME, "stop").catch(() => undefined);
-    // A packaged host has its own runtime identity, distinct from this source
-    // test's client. Retire only the PID from our private descriptor whose
-    // actual executable arguments still name that exact packaged companion.
-    const directory = join(home, "source-attestor");
-    for (const name of await readdir(directory).catch(() => [])) {
-      const path = join(directory, name, "endpoint.json");
-      const descriptor = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
-      if (!Number.isSafeInteger(descriptor?.pid) || descriptor.pid <= 0) continue;
-      const args = await readFile(`/proc/${descriptor.pid}/cmdline`, "utf8").catch(() => "");
-      if (!args.split("\0").includes(join(tree, "scripts/source-attestor-host.mjs"))) continue;
-      process.kill(descriptor.pid, "SIGTERM");
-      for (let n = 0; n < 100 && existsSync(path); n++) await new Promise(resolve => setTimeout(resolve, 10));
-      assert.equal(existsSync(path), false, "owned packaged helper removed its descriptor");
-      assert.equal(existsSync(descriptor.endpoint), false, "owned packaged socket was closed");
-      t.diagnostic(JSON.stringify({ cleanupPid: descriptor.pid, endpointRemoved: true }));
+  const entry = join(tree, "scripts/einzbern.mjs"), at = "2026-11-13T00:00:00Z";
+  for (const mount of mounts) {
+    const root = await realpath(await mkdtemp(join(mount.root, `e235-${mount.name}-`)));
+    const project = join(root, "project"), library = join(root, "library");
+    await mkdir(project, { recursive: true });
+    assert.equal((await statfs(root, { bigint: true })).type, mount.type, `${mount.name} fixture uses its observed filesystem`);
+    // The filesystem IPC endpoint must fit sockaddr_un in this relocated fixture.
+    const home = await realpath(await mkdtemp(join(tmpdir(), "pl-")));
+    const env = { ...process.env, HOME: home, EINZBERN_HOME: home, EINZBERN_SOURCE_ATTESTOR_ROOT: library, EINZBERN_SOURCE_LEASE_MODULE: native, EINZBERN_RECALL_OBSERVATION: "1" };
+    const saved = { root: process.env.EINZBERN_SOURCE_ATTESTOR_ROOT, module: process.env.EINZBERN_SOURCE_LEASE_MODULE };
+    t.after(async () => {
+      process.env.EINZBERN_SOURCE_ATTESTOR_ROOT = library; process.env.EINZBERN_SOURCE_LEASE_MODULE = native;
+      const { controlSourceAttestor } = await import("../dist/build/packages/core/src/source-attestor-client.js");
+      await controlSourceAttestor(library, env.EINZBERN_HOME, "stop").catch(() => undefined);
+      // A packaged host has its own runtime identity. Retire only the PID whose actual arguments
+      // still name this exact disposable packaged companion.
+      const directory = join(home, "source-attestor");
+      for (const name of await readdir(directory).catch(() => [])) {
+        const path = join(directory, name, "endpoint.json");
+        const descriptor = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
+        if (!Number.isSafeInteger(descriptor?.pid) || descriptor.pid <= 0) continue;
+        const args = await readFile(`/proc/${descriptor.pid}/cmdline`, "utf8").catch(() => "");
+        if (!args.split("\0").includes(join(tree, "scripts/source-attestor-host.mjs"))) continue;
+        process.kill(descriptor.pid, "SIGTERM");
+        for (let n = 0; n < 100 && existsSync(path); n++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(existsSync(path), false, "owned packaged helper removed its descriptor");
+        assert.equal(existsSync(descriptor.endpoint), false, "owned packaged socket was closed");
+        t.diagnostic(JSON.stringify({ filesystem: mount.name, cleanupPid: descriptor.pid, endpointRemoved: true }));
+      }
+      await rm(home, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+      if (saved.root === undefined) delete process.env.EINZBERN_SOURCE_ATTESTOR_ROOT; else process.env.EINZBERN_SOURCE_ATTESTOR_ROOT = saved.root;
+      if (saved.module === undefined) delete process.env.EINZBERN_SOURCE_LEASE_MODULE; else process.env.EINZBERN_SOURCE_LEASE_MODULE = saved.module;
+    });
+    const invoke = args => { const r = node([entry, ...args], { env, cwd: project }); assert.equal(r.status, 0, r.stderr); return r; };
+    invoke(["init", "--workspace", library, "--project", project, "--at", at]);
+    invoke(["project-create", "--workspace", library, "--external-key", `PACK-ATTEST-${mount.name}`, "--name", "Calibration", "--at", at]);
+    const args = ["recall", "--workspace", library, "--view", "agent", "--at", at, "--query", `PACK-ATTEST-${mount.name}`, "--allow-trailing", "true"];
+    const first = invoke(args), warm = invoke(args);
+    assert.equal(warm.stdout, first.stdout, `${mount.name}: fallback and reuse return the same recall result`);
+    const logs = (await readFile(join(env.EINZBERN_HOME, "log/hook.ndjson"), "utf8")).trim().split("\n").map(JSON.parse);
+    const observation = logs.at(-1).observation;
+    if (mount.reuses) {
+      assert.equal(observation.logicalEventBytes, 0, "ext4's eligible second recall reuses verified event proof");
+      assert.ok(observation.cacheReasons.includes("source-attestor-finish-valid"), JSON.stringify(observation.cacheReasons));
+    } else {
+      assert.ok(observation.logicalEventBytes > 0, "tmpfs rereads source events when leases are not admitted");
+      assert.ok(!observation.cacheReasons.includes("source-attestor-finish-valid"), JSON.stringify(observation.cacheReasons));
     }
-    await rm(home, { recursive: true, force: true });
-    if (saved.root === undefined) delete process.env.EINZBERN_SOURCE_ATTESTOR_ROOT; else process.env.EINZBERN_SOURCE_ATTESTOR_ROOT = saved.root;
-    if (saved.module === undefined) delete process.env.EINZBERN_SOURCE_LEASE_MODULE; else process.env.EINZBERN_SOURCE_LEASE_MODULE = saved.module;
-  });
-  const invoke = args => { const r = node([entry, ...args], { env, cwd: isolated.cwd }); assert.equal(r.status, 0, r.stderr); return r; };
-  invoke(["init", "--workspace", library, "--project", isolated.cwd, "--at", at]);
-  invoke(["project-create", "--workspace", library, "--external-key", "PACK-ATTEST", "--name", "Calibration", "--at", at]);
-  const args = ["recall", "--workspace", library, "--view", "agent", "--at", at, "--query", "PACK-ATTEST", "--allow-trailing", "true"];
-  const first = invoke(args), warm = invoke(args); assert.equal(warm.stdout, first.stdout);
-  const logs = (await readFile(join(env.EINZBERN_HOME, "log/hook.ndjson"), "utf8")).trim().split("\n").map(JSON.parse);
-  const observation = logs.at(-1).observation;
-  assert.equal(observation.logicalEventBytes, 0);
-  assert.ok(observation.cacheReasons.includes("source-attestor-finish-valid"), JSON.stringify(observation.cacheReasons));
+    t.diagnostic(JSON.stringify({ filesystem: mount.name, logicalEventBytes: observation.logicalEventBytes, cacheReasons: observation.cacheReasons, recallMatches: warm.stdout === first.stdout }));
+  }
   assert.equal(existsSync(join(tree, "dist")), false);
   assert.equal(existsSync(join(tree, "native/linux-source-lease.node")), false);
 });

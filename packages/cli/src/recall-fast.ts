@@ -5,6 +5,7 @@ import type { JsonValue } from "../../protocol/src/index.js";
 import { withRecallObservation } from "../../core/src/recall-observation.js";
 import type { RecallObservation } from "../../core/src/recall-observation.js";
 import { openLibrary } from "../../core/src/ether-library.js";
+import { resolveLibrary } from "../../core/src/registry.js";
 import { readRecallAuthority } from "../../core/src/recall-authority.js";
 import { effectiveProjectState } from "../../core/src/project-state-read.js";
 import { readRuntimeKnowledgeLanguagePolicy, resolveQueryLanguage } from "../../core/src/knowledge-language.js";
@@ -284,7 +285,16 @@ export async function runRecallCommand(rest: readonly string[], io: CliIo): Prom
 }
 
 export async function runRecallCli(arguments_: readonly string[], io: CliIo): Promise<void> {
-  const rest = arguments_.slice(1);
+  let rest = arguments_.slice(1);
+  const hasFlag = (name: string): boolean => rest.some(argument => argument === `--${name}` || argument.startsWith(`--${name}=`));
+  // The bundled public entrypoint dispatches recall here directly to keep the hot path small. It
+  // still receives the same registered project and library defaults as other CLI verbs.
+  if (!rest.includes("--help") && !rest.includes("-h") && !hasFlag("workspace") && hasFlag("at") && hasFlag("query")) {
+    const resolved = await resolveLibrary(process.cwd(), undefined, { workspaceFlag: true });
+    rest = ["--workspace", resolved.libraryPath,
+      ...(resolved.entry.projectId !== undefined && !hasFlag("project-id") ? ["--project-id", resolved.entry.projectId] : []),
+      ...rest];
+  }
   if (process.env["EINZBERN_RECALL_OBSERVATION"] !== "1") {
     return runRecallCommand(rest, io);
   }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isProjectArtifactBinding, resolveProjectArtifactBinding } from "../../core/src/portable-path.js";
 import { MEMORY_LEASE_VARIABLE } from "../../../scripts/lib/memory-budget.mjs";
 import { readWorkContentImpact } from "../../core/src/work-requirements.js";
@@ -242,7 +243,8 @@ import { cp, lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, deriveStableId } from "../../protocol/src/index.js";
+import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
+import { compareWorkOrder } from "../../protocol/src/work-order.js";
 import { isWorkflowStatus, workflowStatus } from "../../core/src/work-validation.js";
 import type { WorkflowStatus } from "../../core/src/work-validation.js";
 import { isWorkStatus } from "../../protocol/src/index.js";
@@ -673,9 +675,11 @@ function decisionStatusValue(value: string | undefined): DecisionStatusFilter {
 // here -- a rebase that took the crest's claim and rewrote its store.json, which two devices
 // writing one library contended for -- is gone; a chain write neither reads nor writes the crest.
 
-// TCRN-CROSS-STORY-467 R1: the record ids the last write touched, for the receipt. Set by
-// withWriteLock, read once by the receipt writer, cleared at the start of every command.
-let lastWrittenIds: readonly string[] | null = null;
+// TCRN-CROSS-STORY-467 R1: the record ids this command's last write touched, for its receipt.
+// `runCli` can be called concurrently in one Node process, so this must follow the async command
+// context instead of living in module-wide mutable state.
+interface WriteReceiptContext { lastWrittenIds: readonly string[] | null }
+const writeReceiptContext = new AsyncLocalStorage<WriteReceiptContext>();
 
 // TCRN-CROSS-STORY-529 (TCRN-CROSS-SUB-481): a write verb no longer holds the library write lock for
 // its whole sequence. Its before-reads, its checks and a Story's done judgement run outside the lock,
@@ -688,13 +692,16 @@ let lastWrittenIds: readonly string[] | null = null;
 async function withWriteLock<T>(workspace: string, _at: string, operation: () => Promise<T>): Promise<T> {
   await assertLibraryWritable(workspace);
   const { result, events } = await recordAppends(operation);
-  lastWrittenIds = recordIdsOfEvents(events);
+  const context = writeReceiptContext.getStore();
+  if (context !== undefined) context.lastWrittenIds = recordIdsOfEvents(events);
   return result;
 }
 
 function consumeWrittenIds(): readonly string[] | null {
-  const ids = lastWrittenIds;
-  lastWrittenIds = null;
+  const context = writeReceiptContext.getStore();
+  if (context === undefined) return null;
+  const ids = context.lastWrittenIds;
+  context.lastWrittenIds = null;
   return ids;
 }
 
@@ -858,12 +865,17 @@ function workDraft(
   const inheritedContext = parentId === undefined ? null : workContentContext(state, parentId);
   const headings = policy === null ? (kind === "Story" ? [...STORY_SCOPE_HEADINGS] : []) : ["Goal", "Basis", "Scope and constraints", "Requirements and acceptance", "Completion result (at done only)"];
   const scopeTemplate = headings.map((heading) => `【${heading}】\n<填写 ${heading}>`).join("\n\n");
-  // The latest three records written either way, so a library whose Stories now carry fields does
-  // not keep offering its older ten-block scopes as the model to follow.
+  // Offer the newest instances, not the tail of the protocol's project/kind/id ordering. Legacy
+  // records without createdAt use their only available timestamp; equal instants retain the shared
+  // deterministic work order.
   const examples = state.work
     .filter((record) => !record.tombstone && record.kind === kind && record.projectId === projectId && storyFields(record).source !== "none")
-    .slice(-3)
-    .reverse()
+    .toSorted((left, right) => {
+      const leftAt = parseStrictInstant(left.createdAt ?? left.updatedAt);
+      const rightAt = parseStrictInstant(right.createdAt ?? right.updatedAt);
+      return leftAt === rightAt ? compareWorkOrder(left, right) : leftAt > rightAt ? -1 : 1;
+    })
+    .slice(0, 3)
     .map((record) => ({ id: record.id, externalKey: record.externalKey, kind: record.kind, scope: workScope(record), fields: storyFields(record) }));
   return {
     schemaVersion: "tcrn.work-draft.v1",
@@ -2260,8 +2272,12 @@ function doctorNextStep(check: DoctorCheck): string | null {
 }
 
 export async function runCli(arguments_: readonly string[], io: CliIo): Promise<void> {
-  if (arguments_[0] === "recall" && !arguments_.includes("--help") && !arguments_.includes("-h")) return runRecallCli(arguments_, io);
-  return runCliUnobserved(arguments_, io);
+  return writeReceiptContext.run({ lastWrittenIds: null }, async () => {
+    if (arguments_[0] === "recall" && !arguments_.includes("--help") && !arguments_.includes("-h")) {
+      return runRecallCli(arguments_, io);
+    }
+    return runCliUnobserved(arguments_, io);
+  });
 }
 
 async function runCliUnobserved(arguments_: readonly string[], io: CliIo): Promise<void> {
@@ -2340,6 +2356,25 @@ const PROJECT_OR_LIBRARY_VERBS: ReadonlySet<string> = new Set(["proposal-approve
 
 function hasFlag(arguments_: readonly string[], name: string): boolean {
   return arguments_.some((argument) => argument === `--${name}` || argument.startsWith(`--${name}=`));
+}
+
+async function registryResolvedArguments(command: string, rest: readonly string[]): Promise<readonly string[]> {
+  // A verb run without --workspace works on the library this device's registry resolves from the
+  // current directory (project path, Git top level, Git remote). A verb missing another required
+  // flag is left to report CLI_ARGUMENT_MISSING first, and explicit workspace/project values win.
+  const otherRequired = REGISTRY_RESOLVED_VERBS.get(command);
+  if (PROJECT_OR_LIBRARY_VERBS.has(command) || otherRequired === undefined || rest.includes("--help") || rest.includes("-h")
+    || hasFlag(rest, "workspace") || !otherRequired.every((name) => hasFlag(rest, name))) return rest;
+
+  const resolved = await resolveLibrary(process.cwd(), undefined, { workspaceFlag: true });
+  const acceptsProject = COMMAND_CATALOG.find(entry => entry.name === command)?.flags.some(flag => flag.name === "project-id");
+  const keyFlag = command === "settings-set" || command === "settings-remove"
+    ? rest.findIndex(token => token === "--key" || token.startsWith("--key=")) : -1;
+  const settingKey = keyFlag === -1 ? undefined : rest[keyFlag] === "--key" ? rest[keyFlag + 1] : rest[keyFlag]!.slice("--key=".length);
+  const librarySetting = SETTINGS_CATALOG.some(entry => entry.key === settingKey && entry.scope === "library");
+  return ["--workspace", resolved.libraryPath,
+    ...(acceptsProject && !librarySetting && resolved.entry.projectId !== undefined && !hasFlag(rest, "project-id") ? ["--project-id", resolved.entry.projectId] : []),
+    ...rest];
 }
 
 // TCRN-CROSS-STORY-479 R1 (MIN-227 D28): skill-render writes the skill as this engine generates
@@ -2671,23 +2706,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   if (!command || command.startsWith("--")) {
     fail("CLI_COMMAND_REQUIRED", "A governed command is required");
   }
-  let rest = arguments_.slice(1);
-  // A verb run without --workspace works on the library this device's registry resolves from the
-  // current directory (project path, Git top level, Git remote), or refuses LIBRARY_NOT_REGISTERED,
-  // whose hint then offers --workspace, since every verb here takes it (TCRN-CROSS-SUB-427).
-  // A verb missing another required flag is left to report CLI_ARGUMENT_MISSING first.
-  const otherRequired = REGISTRY_RESOLVED_VERBS.get(command);
-  if (!PROJECT_OR_LIBRARY_VERBS.has(command) && otherRequired !== undefined && !rest.includes("--help") && !rest.includes("-h") && !hasFlag(rest, "workspace") &&
-    otherRequired.every((name) => hasFlag(rest, name))) {
-    const resolved = await resolveLibrary(process.cwd(), undefined, { workspaceFlag: true });
-    const acceptsProject = COMMAND_CATALOG.find(entry => entry.name === command)?.flags.some(flag => flag.name === "project-id");
-    const keyFlag = command === "settings-set" || command === "settings-remove"
-      ? rest.findIndex(token => token === "--key" || token.startsWith("--key=")) : -1;
-    const settingKey = keyFlag === -1 ? undefined : rest[keyFlag] === "--key" ? rest[keyFlag + 1] : rest[keyFlag]!.slice("--key=".length);
-    const librarySetting = SETTINGS_CATALOG.some(entry => entry.key === settingKey && entry.scope === "library");
-    rest = ["--workspace", resolved.libraryPath, ...(acceptsProject && !librarySetting && resolved.entry.projectId !== undefined && !hasFlag(rest, "project-id") ? ["--project-id", resolved.entry.projectId] : []), ...rest];
-  }
-  lastWrittenIds = null;
+  let rest = await registryResolvedArguments(command, arguments_.slice(1));
   // requiredShared is the mandatory pair every workspace-event mutation verb demands
   // via required(); shared is the allowed-flag list those verbs pass to parseArguments.
   // Since the time-receipt directory flag went (TCRN-CROSS-STORY-467 R1) the two are the same pair.
@@ -4432,7 +4451,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     });
     writeState(io, state, workSummary(state.work.find((entry) => entry.id === id)!), undefined, {
       ...(gates === null ? {} : { doneGates: gates }),
-      ...await readBackWorkspaceWrite(workspace, state, lastWrittenIds ?? []),
+      ...await readBackWorkspaceWrite(workspace, state, writeReceiptContext.getStore()?.lastWrittenIds ?? []),
     });
     return;
   }
@@ -4487,7 +4506,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     writeState(io, state, workBatchReceipt(state, members), undefined, {
       ...(hints.length === 0 ? {} : { knowledgeHints: doneIds.map((workId, index) => ({ workId, ...hints[index] })) }),
       ...(gates === null ? {} : { doneGates: gates }),
-      ...await readBackWorkspaceWrite(workspace, state, lastWrittenIds ?? []),
+      ...await readBackWorkspaceWrite(workspace, state, writeReceiptContext.getStore()?.lastWrittenIds ?? []),
     });
     return;
   }
@@ -4534,7 +4553,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     writeState(io, state, workSummary(transitioned), undefined, {
       ...(hint === undefined ? {} : { knowledgeHint: hint }),
       ...(gates === null ? {} : { doneGates: gates }),
-      ...await readBackWorkspaceWrite(workspace, state, lastWrittenIds ?? []),
+      ...await readBackWorkspaceWrite(workspace, state, writeReceiptContext.getStore()?.lastWrittenIds ?? []),
     });
     return;
   }
@@ -4571,7 +4590,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const updated = state.work.find((entry) => entry.id === (values.id ?? ""))!;
     writeState(io, state, workSummary(updated), undefined, {
       contentImpact: readWorkContentImpact(updated),
-      ...await readBackWorkspaceWrite(workspace, state, lastWrittenIds ?? []),
+      ...await readBackWorkspaceWrite(workspace, state, writeReceiptContext.getStore()?.lastWrittenIds ?? []),
     });
     return;
   }

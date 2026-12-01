@@ -121,10 +121,14 @@ async function machineValue(key) {
 
 async function cliResult(args, environment = {}) {
   try { return { ok: true, body: await cli(args, environment) }; } catch (error) {
-    const raw = String(error?.stderr ?? error?.stdout ?? "").trim();
-    try { return { ok: false, body: JSON.parse(raw) }; } catch {
-      return { ok: false, body: { ok: false, reasonCode: "PORTAL_CLI_UNAVAILABLE", error: raw || String(error?.message ?? error) } };
+    const stdout = String(error?.stdout ?? "").trim();
+    const stderr = String(error?.stderr ?? "").trim();
+    // A wrapper may preserve the CLI's structured stdout while adding its own diagnostics to
+    // stderr. Prefer the machine-readable command result; stderr alone is not that result.
+    for (const output of [stdout, stderr]) {
+      try { return { ok: false, body: JSON.parse(output) }; } catch { /* try the other stream */ }
     }
+    return { ok: false, body: { ok: false, reasonCode: "PORTAL_CLI_UNAVAILABLE", error: stderr || stdout || String(error?.message ?? error) } };
   }
 }
 
@@ -164,20 +168,44 @@ const pathExists = (path) => stat(path).then(() => true, () => false);
 const registryPaths = (libraries) => Promise.all(libraries.map(async ({ projectPath, libraryPath }) => ({ projectPath, projectPathExists: await pathExists(projectPath), libraryPathExists: await pathExists(libraryPath) })));
 
 let libraryCatalog;
+let libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
 try { libraryCatalog = await readLibraryCatalog(); } catch (error) { failStartup(error); }
 if (libraryCatalog.length === 0) {
   failStartup(startupError("PORTAL_LIBRARY_REGISTRY_EMPTY", { remedy: "library-register" }, "this device has no registered library; register one with library-register"));
 }
 
-// INC-203: the switcher is the portal's whole answer to "which libraries exist", so it asks the
-// registry on every read rather than remembering the one it saw at boot. A read that fails, or
-// that lists nothing, keeps the last good catalog: a transient error must not empty the switcher
-// of the library the page is showing.
+// The switcher is the portal's whole answer to "which libraries exist", so it asks the registry on
+// every read rather than remembering the one it saw at boot. A successful empty answer is a real
+// registry state; only a failed read keeps the last confirmed snapshot.
 async function refreshLibraryCatalog() {
   try {
     const next = await readLibraryCatalog();
-    if (next.length > 0) libraryCatalog = next;
-  } catch { /* keep the last good catalog */ }
+    libraryCatalog = next;
+    libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
+    if (selectedLibrary !== null) {
+      const selected = next.find((entry) => entry.libraryId === selectedLibrary.libraryId && entry.projectPath === selectedLibrary.projectPath &&
+        (entry.projectId ?? null) === (selectedLibrary.projectId ?? null));
+      if (selected !== undefined) {
+        selectedLibrary = selected;
+      } else {
+        selectedLibrary = next[0] ?? null;
+        selectedConfigurationProjectId = selectedLibrary?.projectId ?? null;
+        selectionEpoch += 1;
+      }
+      const context = requestContext.getStore();
+      if (context !== undefined) {
+        context.epoch = selectionEpoch;
+        context.library = selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
+      }
+    }
+  } catch (error) {
+    libraryCatalogStatus = {
+      ok: false,
+      reasonCode: typeof error?.reasonCode === "string" ? error.reasonCode : "PORTAL_LIBRARY_LIST_FAILED",
+    };
+    // A failed read keeps the last confirmed catalog and selection. The status accompanies it so
+    // Atelier can distinguish this snapshot from a successful current read.
+  }
   return libraryCatalog;
 }
 
@@ -236,7 +264,11 @@ let selectedConfigurationProjectId = selectedLibrary.projectId ?? null;
 let selectionEpoch = 0;
 let activeTargetWrites = 0;
 const requestContext = new AsyncLocalStorage();
-const currentLibrary = () => requestContext.getStore()?.library ?? { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
+const currentLibrary = () => {
+  const context = requestContext.getStore();
+  if (context !== undefined) return context.library;
+  return selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
+};
 const scopeArguments = (library = currentLibrary()) => library.configurationProjectId == null ? [] : ["--project-id", library.configurationProjectId];
 // TCRN-CROSS-INIT-053 R46 (I06; approved contract items 2, 10): a target's repository is a
 // registration, keyed by its registered project path, so one chain with two repositories is two
@@ -259,6 +291,7 @@ function registrationBinding(library) {
 // (MANAGED_SECTION_OUTPUT_UNREGISTERED), and the Rules page says so.
 const UNCONFIGURED_BINDING = Object.freeze({ status: "unconfigured", entry: null, candidates: [] });
 function proseBinding(library = currentLibrary()) {
+  if (library === null) return UNCONFIGURED_BINDING;
   if (library.chain?.role !== "coordination") return library.configurationProjectId == null ? UNCONFIGURED_BINDING : registrationBinding(library);
   const binding = registrationBinding(library);
   if (binding.entry === null) return binding;
@@ -274,7 +307,7 @@ const bindingRefusal = (binding, library) => binding.status === "ambiguous"
 // A library's name is its project's canonical name from project-list, or null when the
 // registration names no project or the project is gone; the page names a null in the reader's
 // language, the coordination chain's included (TCRN-CROSS-INIT-053 R46 I01).
-const libraryName = (library) => library.name ?? null;
+const libraryName = (library) => library?.name ?? null;
 
 const settingsCatalog = (library = currentLibrary()) => cli(["settings-catalog", "--workspace", library.libraryPath, ...scopeArguments(library)]);
 const vocabulary = () => cli(["vocabulary"]);
@@ -917,15 +950,15 @@ async function reconcile() {
 // configuration project and the chain role.
 const servedTarget = (context) => ({
   epoch: context.epoch,
-  libraryId: context.library.libraryId,
-  projectPath: context.library.projectPath,
-  projectId: context.library.configurationProjectId ?? null,
-  chainRole: context.library.chain?.role ?? null,
+  libraryId: context.library?.libraryId ?? null,
+  projectPath: context.library?.projectPath ?? null,
+  projectId: context.library?.configurationProjectId ?? null,
+  chainRole: context.library?.chain?.role ?? null,
 });
 // The selection a refused request is told about: the served target and the project's name.
 const selectionTarget = (context) => {
   const { chainRole, ...target } = servedTarget(context);
-  return { ...target, name: context.library.name ?? null, chainRole };
+  return { ...target, name: context.library?.name ?? null, chainRole };
 };
 // A header value is Latin-1, so the JSON goes out with every character outside printable ASCII as a
 // \u escape; JSON.parse gives back a project path in any script unchanged.
@@ -1022,7 +1055,7 @@ function isLoopbackHost(hostHeader) {
 const TARGET_EXEMPT_READS = Object.freeze(["/api/config-backups", "/api/libraries", "/api/project-targets", "/api/machine-settings", "/api/model-policy", "/api/vocabulary", "/api/commands"]);
 const TARGET_EXEMPT_WRITES = Object.freeze(["/api/library", "/api/configuration-scope", "/api/machine-settings", "/api/model-policy"]);
 
-const server = createServer((request, response) => requestContext.run({ epoch: selectionEpoch, library: { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId }, authenticated: false }, async () => {
+const server = createServer((request, response) => requestContext.run({ epoch: selectionEpoch, library: selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId }, authenticated: false }, async () => {
   if (!isLoopbackHost(request.headers.host)) {
     send(response, 403, { ok: false, reasonCode: "PORTAL_HOST_REJECTED" });
     return;
@@ -1032,16 +1065,18 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     const pathname = apiAlias(url.pathname);
     if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       const html = await readFile(join(portalRoot, "index.html"), "utf8");
+      const libraries = await refreshLibraryCatalog();
       const library = currentLibrary();
       const boot = JSON.stringify({
         token: TOKEN,
-        workspace: library.libraryPath,
-        library: publicLibrary(library),
+        workspace: library?.libraryPath ?? null,
+        library: library === null ? null : publicLibrary(library),
         // The epoch of the selection this page is served, which the library beside it belongs to.
         epoch: requestContext.getStore().epoch,
         libraryName: libraryName(library),
-        libraries: (await refreshLibraryCatalog()).map(publicLibrary),
-        proseRoot: currentProseRoot(),
+        libraries: libraries.map(publicLibrary),
+        registryStatus: libraryCatalogStatus,
+        proseRoot: library === null ? null : currentProseRoot(),
         actor: ACTOR,
         proseFiles: PROSE_FILES,
         machineDefaults: {
@@ -1085,6 +1120,11 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     }
     const context = requestContext.getStore();
     context.authenticated = true;
+    const allowedWithoutLibrary = new Set([...TARGET_EXEMPT_READS, "/api/library", "/api/machine-settings", "/api/model-policy"]);
+    if (currentLibrary() === null && !allowedWithoutLibrary.has(pathname)) {
+      send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_SELECTION_EMPTY", libraries: libraryCatalog.map(publicLibrary) });
+      return;
+    }
     // A write names the target it was made for, and so may a read (TCRN-CROSS-INIT-053 R46 I05): one
     // that names another epoch, library, configuration project or registration than this request was
     // served for is refused, with the selection as it is, rather than answered from another target. A
@@ -1387,7 +1427,15 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     }
     if (request.method === "GET" && pathname === "/api/libraries") {
       const libraries = await refreshLibraryCatalog();
-      send(response, 200, { ok: true, reasonCode: "PORTAL_LIBRARIES_READY", libraries: libraries.map(publicLibrary), selected: publicLibrary(currentLibrary()), paths: await registryPaths(libraries) });
+      send(response, 200, {
+        ok: true,
+        reasonCode: libraryCatalogStatus.ok ? "PORTAL_LIBRARIES_READY" : "PORTAL_LIBRARY_CATALOG_STALE",
+        catalogStatus: libraryCatalogStatus,
+        libraries: libraries.map(publicLibrary),
+        selected: currentLibrary() === null ? null : publicLibrary(currentLibrary()),
+        epoch: selectionEpoch,
+        paths: await registryPaths(libraries),
+      });
       return;
     }
     // TCRN-CROSS-STORY-541 GWT3 (MIN-258 D3; TCRN-CROSS-SUB-513): the Library tab takes an entry out of this
@@ -1402,7 +1450,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       if (projectPath === currentLibrary().projectPath) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_UNREGISTER_SELECTED", projectPath }); return; }
       const result = await cliResult(["library-unregister", "--project", projectPath, "--at", nextOccurredAt(), ...(confirmed ? ["--yes", "true"] : [])], ATELIER_SURFACE);
       const libraries = result.ok && confirmed ? await refreshLibraryCatalog() : libraryCatalog;
-      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, confirmed, libraries: libraries.map(publicLibrary), paths: await registryPaths(libraries) });
+      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, confirmed, catalogStatus: libraryCatalogStatus, libraries: libraries.map(publicLibrary), paths: await registryPaths(libraries) });
       return;
     }
     // TCRN-CROSS-STORY-541 GWT2 (MIN-258 D3; TCRN-CROSS-SUB-513): the Library tab declares the selected library's
@@ -1452,7 +1500,12 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const epoch = ++selectionEpoch;
       const body = await readJsonBody(request);
       const requested = String(body.library ?? body.projectPath ?? "");
-      const next = await matchLibrary(await refreshLibraryCatalog(), requested);
+      const catalog = await refreshLibraryCatalog();
+      if (!libraryCatalogStatus.ok) {
+        send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested });
+        return;
+      }
+      const next = await matchLibrary(catalog, requested);
       if (!next) { send(response, 404, { ok: false, reasonCode: "PORTAL_LIBRARY_UNKNOWN", requestedLibrary: requested }); return; }
       try { if (next.chain?.role !== "coordination") proseRootFor(next); } catch (error) {
         send(response, 409, { ok: false, reasonCode: error.reasonCode, ...error.detail });
