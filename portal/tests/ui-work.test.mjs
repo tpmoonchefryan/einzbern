@@ -180,7 +180,7 @@ if (!MUTATION) test("R46 I09: a library without a knowledge store shows an empty
     const status = document.querySelector('[data-ui="knowledge-status-filter"]');
     status.value = "all";
     status.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => document.querySelector('#knowledge-view-content [data-ui="knowledge-status-filter"]')?.value === "all" && document.querySelector("#knowledge-view-content [data-knowledge-store]") === null, "the view of the created store");
+    await waitFor(() => document.querySelector('#knowledge-view-content [data-ui="knowledge-status-filter"]')?.value === "all" && document.querySelector("#knowledge-view-content .tcrn-state-surface")?.textContent === locales.en["dashboard.knowledgeEmpty"], "the completed empty view of the created store");
     assert.equal(document.querySelector("#knowledge-view-content .tcrn-state-surface").textContent, locales.en["dashboard.knowledgeEmpty"]);
   } finally { await page.cleanup(); }
 });

@@ -6547,6 +6547,8 @@ const BOOT = __PORTAL_BOOT__;
     const storeAbsent = data?.knowledgeStore === "absent" && records.length === 0;
     if (storeAbsent) {
       $("#knowledge-view-content").innerHTML = `${filterField}<section class="tcrn-state-surface tcrn-state-surface--neutral" data-tone="neutral" data-state-surface-kind="empty" data-knowledge-store="absent"><h3 class="tcrn-heading tcrn-heading--3 tcrn-state-surface__title">${esc(t("knowledge.storeAbsentTitle"))}</h3><p class="tcrn-text tcrn-state-surface__description">${esc(t("knowledge.storeAbsentBody"))}</p></section>${bodyReader}`;
+    } else if (data?.reasonCode === "PORTAL_KNOWLEDGE_READ_PENDING") {
+      $("#knowledge-view-content").innerHTML = `${filterField}<div class="tcrn-state-surface" role="status" aria-live="polite">${esc(t("config.loading"))}</div>${bodyReader}`;
     } else if (visibleRecords.length === 0) {
       $("#knowledge-view-content").innerHTML = `${filterField}<div class="tcrn-state-surface">${esc(records.length === 0 ? (data?.ok === false || data?.listing?.ok === false ? t("config.readUnavailable") : t("dashboard.knowledgeEmpty")) : t("knowledge.noMatches"))}</div>${bodyReader}`;
     } else {
