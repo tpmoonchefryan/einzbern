@@ -19,6 +19,10 @@ change. Find the existing owner of the behavior before adding another helper,
 configuration setting or dependency. A suspicious runnable path is a reason to
 exercise it; distinguish observed failure, static proof and a readability choice.
 
+For a significant temporary exception to an architectural boundary, explain
+why it is needed, what it affects and what would trigger review or removal.
+Use a nearby comment or an existing decision record.
+
 ## Write for the next reader
 
 - **Keep the main path visible.** Put sequential operations in execution order.
@@ -40,6 +44,10 @@ exercise it; distinguish observed failure, static proof and a readability choice
   adding layers to every small function. At external boundaries validate actual
   input; inside a validated domain use the resulting types and invariants.
   Preserve checks required by trust, concurrency, persistence or compatibility.
+  Keep each asynchronous result tied to its request and target. A late response
+  may update a view only while its request and selection are still current.
+  Test the relevant case when calls overlap, finish out of order, are retried
+  or return an empty result.
 - **Preserve failure meaning.** A fallback needs an expected failure it can
   legitimately handle. Do not turn unreadable, malformed or incomplete data into
   an empty success. Retain the project's error contract and resource cleanup.
@@ -63,6 +71,10 @@ same observable results and important failure paths. Test through real parsers,
 files or interfaces when practical; use a test double for an expensive or
 unavailable boundary without replacing the behavior under test. Assertions
 should describe an outcome, not merely repeat the implementation.
+
+Run affected public examples and any printed next-step commands through the
+entry point their consumer receives. Exercise the documented defaults. When a
+caller selects a different target, check that the next step still uses it.
 
 In the existing review, ask whether the reader can locate the behavior, follow
 the data and effects, understand errors, and make the intended change without
