@@ -8,6 +8,15 @@ import { CLI, cli, scratch, rm, readBoot, readOptions, request } from "./portal-
 import { portalFixture } from "./helpers/portal-fixture.mjs";
 import { execFileSync } from "node:child_process";
 
+async function waitForFile(path) {
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    try { await readFile(path); return; } catch { /* The held worker has not reached the gate yet. */ }
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 const portal = fileURLToPath(new URL("../portal.mjs", import.meta.url));
 const worker = fileURLToPath(new URL("../../scripts/library-catalog-worker.mjs", import.meta.url));
 const at = "2026-10-25T00:00:00Z";
@@ -131,4 +140,60 @@ test("a successful empty registry clears Atelier selection and refuses old selec
   });
   assert.deepEqual([protectedWrite.response.status, protectedWrite.body.reasonCode], [409, "PORTAL_LIBRARY_SELECTION_EMPTY"]);
   assert.equal((await cli(["library-list"], fixture.deviceEnv)).entries.length, 0, "the refused write leaves the directory empty");
+});
+
+test("a delayed positive catalog read cannot restore registrations after a newer empty read", async t => {
+  const fixture = await scratch("catalog-stale-positive-", "CATALOG-STALE-POSITIVE");
+  const server = await portalFixture(t, "catalog-stale-positive-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const hold = join(server.base, "hold-catalog"), started = join(server.base, "catalog-held"), release = join(server.base, "release-catalog");
+  const wrapper = join(server.base, "catalog-hold-wrapper.mjs");
+  await writeFile(wrapper, `import { spawnSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const actual = spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...args], { encoding: "utf8" });
+if (args[0] === "library-list" && existsSync(process.env.CATALOG_HOLD) && !existsSync(process.env.CATALOG_STARTED)) {
+  writeFileSync(process.env.CATALOG_STARTED, "held\\n");
+  while (!existsSync(process.env.CATALOG_RELEASE)) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+process.stdout.write(actual.stdout ?? ""); process.stderr.write(actual.stderr ?? ""); process.exitCode = actual.status ?? 1;
+`);
+  const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: {
+    ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: wrapper,
+    CATALOG_HOLD: hold, CATALOG_STARTED: started, CATALOG_RELEASE: release,
+  } });
+  const { boot } = await readBoot(url);
+  await writeFile(hold, "hold\\n");
+  const oldRead = request(url, "/api/libraries", readOptions(boot.token));
+  await waitForFile(started);
+
+  for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
+    const removed = await cli(["library-unregister", "--project", projectPath, "--at", new Date(Date.parse(at) + (index + 10) * 1000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+  }
+  const empty = await request(url, "/api/libraries", readOptions(boot.token));
+  assert.deepEqual(empty.body.libraries, []);
+  assert.equal(empty.body.selected, null);
+
+  await writeFile(release, "release\\n");
+  const delayed = await oldRead;
+  assert.deepEqual(delayed.body.libraries, [], "the delayed positive read answers with the newer confirmed empty registry");
+  assert.equal(delayed.body.selected, null);
+});
+
+test("a library switch succeeds on its first request after the selected registration was removed", async t => {
+  const fixture = await scratch("catalog-switch-after-remove-", "CATALOG-SWITCH-AFTER-REMOVE");
+  const server = await portalFixture(t, "catalog-switch-after-remove-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: { ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog" } });
+  const { boot } = await readBoot(url);
+  const removed = await cli(["library-unregister", "--project", fixture.proseRoot, "--at", new Date(Date.parse(at) + 20000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+  assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+  const selected = await request(url, "/api/library", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-portal-token": boot.token },
+    body: JSON.stringify({ library: fixture.second.project }),
+  });
+  assert.deepEqual([selected.response.status, selected.body.reasonCode], [200, "PORTAL_LIBRARY_SELECTED"]);
+  assert.equal(selected.body.library.projectPath, fixture.second.project);
 });

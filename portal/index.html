@@ -7801,6 +7801,12 @@ const BOOT = __PORTAL_BOOT__;
   // TCRN-CROSS-INIT-053 R46 (I10; U20 D3, D13): what a view shows for the target the page is leaving goes
   // before any request for the next one is sent. In-flight reads must not restore those results.
   const leaveTarget = () => {
+    // Target-scoped knowledge requests can finish while the selection POST is still in flight,
+    // before BOOT changes. Invalidate them now and clear their rows for the whole switch window.
+    state.knowledgeRead += 1;
+    state.knowledge = null;
+    state.knowledgeBody = null;
+    renderKnowledgeView();
     designAuthorityRead = { context: null, status: "idle" };
     const authorityPanel = $("#design-authority");
     authorityPanel.hidden = true;

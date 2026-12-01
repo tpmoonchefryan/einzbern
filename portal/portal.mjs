@@ -166,8 +166,15 @@ async function readLibraryCatalog() {
 // library paths still exist, so the Library tab can show an entry whose library is gone.
 const pathExists = (path) => stat(path).then(() => true, () => false);
 const registryPaths = (libraries) => Promise.all(libraries.map(async ({ projectPath, libraryPath }) => ({ projectPath, projectPathExists: await pathExists(projectPath), libraryPathExists: await pathExists(libraryPath) })));
+function syncRequestContextToSelection() {
+  const context = requestContext.getStore();
+  if (context === undefined) return;
+  context.epoch = selectionEpoch;
+  context.library = selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
+}
 
 let libraryCatalog;
+let libraryCatalogReadSequence = 0;
 let libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
 try { libraryCatalog = await readLibraryCatalog(); } catch (error) { failStartup(error); }
 if (libraryCatalog.length === 0) {
@@ -178,8 +185,15 @@ if (libraryCatalog.length === 0) {
 // every read rather than remembering the one it saw at boot. A successful empty answer is a real
 // registry state; only a failed read keeps the last confirmed snapshot.
 async function refreshLibraryCatalog() {
+  const readSequence = ++libraryCatalogReadSequence;
   try {
     const next = await readLibraryCatalog();
+    // A read that began before a newer registry read cannot replace its confirmed snapshot when it
+    // finishes later. This includes a formerly positive answer arriving after an empty registry.
+    if (readSequence !== libraryCatalogReadSequence) {
+      syncRequestContextToSelection();
+      return libraryCatalog;
+    }
     libraryCatalog = next;
     libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
     if (selectedLibrary !== null) {
@@ -192,13 +206,13 @@ async function refreshLibraryCatalog() {
         selectedConfigurationProjectId = selectedLibrary?.projectId ?? null;
         selectionEpoch += 1;
       }
-      const context = requestContext.getStore();
-      if (context !== undefined) {
-        context.epoch = selectionEpoch;
-        context.library = selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
-      }
+      syncRequestContextToSelection();
     }
   } catch (error) {
+    if (readSequence !== libraryCatalogReadSequence) {
+      syncRequestContextToSelection();
+      return libraryCatalog;
+    }
     libraryCatalogStatus = {
       ok: false,
       reasonCode: typeof error?.reasonCode === "string" ? error.reasonCode : "PORTAL_LIBRARY_LIST_FAILED",
@@ -262,6 +276,7 @@ try {
 
 let selectedConfigurationProjectId = selectedLibrary.projectId ?? null;
 let selectionEpoch = 0;
+let targetSelectionRequestSequence = 0;
 let activeTargetWrites = 0;
 const requestContext = new AsyncLocalStorage();
 const currentLibrary = () => {
@@ -1158,6 +1173,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     }
     if (request.method === "POST" && pathname === "/api/configuration-scope") {
       if (activeTargetWrites > 0) { send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_WRITE_PENDING" }); return; }
+      targetSelectionRequestSequence += 1;
       const epoch = ++selectionEpoch;
       const library = currentLibrary();
       const body = await readJsonBody(request);
@@ -1497,7 +1513,8 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     // one no longer registered cannot. Every later read and write goes to the chosen library.
     if (request.method === "POST" && pathname === "/api/library") {
       if (activeTargetWrites > 0) { send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_WRITE_PENDING" }); return; }
-      const epoch = ++selectionEpoch;
+      const requestSequence = ++targetSelectionRequestSequence;
+      selectionEpoch += 1;
       const body = await readJsonBody(request);
       const requested = String(body.library ?? body.projectPath ?? "");
       const catalog = await refreshLibraryCatalog();
@@ -1505,13 +1522,14 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested });
         return;
       }
+      const catalogEpoch = selectionEpoch;
       const next = await matchLibrary(catalog, requested);
       if (!next) { send(response, 404, { ok: false, reasonCode: "PORTAL_LIBRARY_UNKNOWN", requestedLibrary: requested }); return; }
       try { if (next.chain?.role !== "coordination") proseRootFor(next); } catch (error) {
         send(response, 409, { ok: false, reasonCode: error.reasonCode, ...error.detail });
         return;
       }
-      if (activeTargetWrites > 0 || epoch !== selectionEpoch) { send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_TARGET_CHANGED" }); return; }
+      if (activeTargetWrites > 0 || requestSequence !== targetSelectionRequestSequence || catalogEpoch !== selectionEpoch) { send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_TARGET_CHANGED" }); return; }
       selectedLibrary = next;
       selectedConfigurationProjectId = next.projectId ?? null;
       // The answer is served for the library it selects (I05), and names the prose root the reads and

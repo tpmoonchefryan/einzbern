@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readlink, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, sep, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +42,24 @@ async function prospectiveRealPath(path) {
   }
 }
 
+async function outputRealPath(path) {
+  let current = resolve(path);
+  for (let links = 0; links < 40; links += 1) {
+    try {
+      const entry = await lstat(current);
+      if (entry.isSymbolicLink()) {
+        current = resolve(dirname(current), await readlink(current));
+        continue;
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+      return prospectiveRealPath(current);
+    }
+    return prospectiveRealPath(current);
+  }
+  fail('ARCHIVE_OUTPUT_SYMLINK_LOOP');
+}
+
 function parse(argv) {
   if (argv.length === 1 && argv[0] === '--check') return { check: true };
   if (argv.length === 2 && argv[0] === '--output' && argv[1] && !argv[1].startsWith('--')) {
@@ -66,7 +84,7 @@ async function files(directory) {
 }
 
 const options = parse(process.argv.slice(2));
-if (options.output !== undefined && isWithin(await realpath(skillRoot), await prospectiveRealPath(options.output))) {
+if (options.output !== undefined && isWithin(await realpath(skillRoot), await outputRealPath(options.output))) {
   fail('ARCHIVE_OUTPUT_INSIDE_TREE');
 }
 const entries = [];

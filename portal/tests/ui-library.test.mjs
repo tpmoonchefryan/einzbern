@@ -252,28 +252,40 @@ if (!MUTATION) test("R46 I10: another tab's switch is named on this page, which 
 // not rendered into the next one.
 if (!MUTATION) test("R46 I10: an answer for the library the page has left is dropped", async () => {
   const fixture = await scratch("tcrn-r46-i10-late-");
+  await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+  const record = await cli([
+    "knowledge-create", "--workspace", fixture.workspace, "--at", nextAt(), "--external-key", "R46-I10-LATE-CARD",
+    "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "lesson",
+    "--subject", "Late target card", "--summary", "The first library's card must disappear as soon as a switch starts.", "--snippet", "late target switch",
+    "--accountable-owner-id", "owner:portal", "--source-references", "evidence://fixture/r46-i10-late", "--retrieval", "default", "--freshness", "fresh",
+    "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card belongs only to the first library.",
+  ], fixture.deviceEnv);
   await cli(["knowledge-init", "--workspace", fixture.second.library, "--acknowledge-disposable", "true"], fixture.deviceEnv);
   const page = await loadExecutedDom(fixture);
   try {
     const { document, window } = page;
     document.querySelector('[data-page-target="dashboard"]')?.click();
     document.querySelector('[data-workspace-tab="knowledge"]')?.click();
-    assert.ok(document.querySelector('#knowledge-view-content [data-knowledge-store="absent"]'), "the first library has no knowledge store");
-    let reads = 0;
-    page.hold((path) => path === "/api/knowledge?status=all" && (reads += 1) === 1);
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`), "the first library's knowledge card");
+    page.hold((path) => path === "/api/knowledge?status=all");
     const filter = document.querySelector('[data-ui="knowledge-status-filter"]');
     filter.value = "all";
     filter.dispatchEvent(new window.Event("change", { bubbles: true }));
     await waitFor(() => page.held() === 1, "the first library's knowledge read");
+    page.hold((path) => path === "/api/library");
     const select = document.querySelector("#library-select");
     select.value = fixture.second.project;
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 2, "the pending target selection");
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`), null, "the first library's cards clear before the selection response");
+    assert.equal(page.release({ where: (path) => path === "/api/knowledge?status=all", keepHolding: true }), 1);
+    await page.waitForSettled();
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`), null, "a late first-library answer cannot restore cards while the target request is pending");
+    assert.equal(page.release({ where: (path) => path === "/api/library" }), 1);
     await waitFor(() => document.querySelector("#rail-workspace-label").textContent === "TCRN-INC148-DOM-SECOND", "the second library");
     await page.waitForSettled();
     assert.equal(document.querySelector('#knowledge-view-content [data-knowledge-store="absent"]'), null, "the second library has a store");
-    assert.equal(page.release(), 1);
-    await page.waitForSettled();
-    assert.equal(document.querySelector('#knowledge-view-content [data-knowledge-store="absent"]'), null, "the first library's late answer is not shown");
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`), null, "the first library's late answer is not shown");
     assert.equal(document.querySelector("#target-notice").hidden, true);
   } finally { await closePage(page, fixture); }
 });

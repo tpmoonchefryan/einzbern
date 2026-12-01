@@ -115,8 +115,9 @@ export async function readRecallQuery(workspace: string, query: string, options:
   }
 }
 
-export async function runRecallCommand(rest: readonly string[], io: CliIo): Promise<void> {
-  const values = parseArguments(rest, ["project-id", "workspace", "host", "at", "query", "limit", "tau", "allow-trailing", "status", "view"]);
+const parseRecallArguments = (rest: readonly string[]) => parseArguments(rest, ["project-id", "workspace", "host", "at", "query", "limit", "tau", "allow-trailing", "status", "view"]);
+
+async function runRecallValues(values: Readonly<Record<string, string>>, io: CliIo): Promise<void> {
   required(values, ["workspace", "at", "query"]);
   const status = recallStatusOption(values.status);
   if (values.view !== undefined && values.view !== "agent" && values.view !== "preview" && values.view !== "candidates") fail("CLI_ARGUMENT_MALFORMED", "view");
@@ -284,24 +285,34 @@ export async function runRecallCommand(rest: readonly string[], io: CliIo): Prom
   }));
 }
 
+export async function runRecallCommand(rest: readonly string[], io: CliIo): Promise<void> {
+  return runRecallValues(parseRecallArguments(rest), io);
+}
+
 export async function runRecallCli(arguments_: readonly string[], io: CliIo): Promise<void> {
   let rest = arguments_.slice(1);
+  let values: Readonly<Record<string, string>> | undefined;
   const hasFlag = (name: string): boolean => rest.some(argument => argument === `--${name}` || argument.startsWith(`--${name}=`));
   // The bundled public entrypoint dispatches recall here directly to keep the hot path small. It
   // still receives the same registered project and library defaults as other CLI verbs.
   if (!rest.includes("--help") && !rest.includes("-h") && !hasFlag("workspace") && hasFlag("at") && hasFlag("query")) {
+    values = parseRecallArguments(rest);
+    required(values, ["at", "query"]);
     const resolved = await resolveLibrary(process.cwd(), undefined, { workspaceFlag: true });
-    rest = ["--workspace", resolved.libraryPath,
-      ...(resolved.entry.projectId !== undefined && !hasFlag("project-id") ? ["--project-id", resolved.entry.projectId] : []),
-      ...rest];
+    values = {
+      ...values,
+      workspace: resolved.libraryPath,
+      ...(resolved.entry.projectId !== undefined && values["project-id"] === undefined ? { "project-id": resolved.entry.projectId } : {}),
+    };
   }
+  const invoke = (target: CliIo) => values === undefined ? runRecallCommand(rest, target) : runRecallValues(values, target);
   if (process.env["EINZBERN_RECALL_OBSERVATION"] !== "1") {
-    return runRecallCommand(rest, io);
+    return invoke(io);
   }
   const results: { reasonCode: string; outcome: string }[] = [];
   let observation: RecallObservation | undefined;
   try {
-    await withRecallObservation(() => runRecallCommand(rest, { write(value) {
+    await withRecallObservation(() => invoke({ write(value) {
       let reasonCode = "CLI_RECALL_RESULT";
       try {
         const parsed = JSON.parse(value) as { reasonCode?: unknown };

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -55,6 +55,26 @@ test("INIT113 ARCHIVE: external output is stable and output inside the skill tre
   assert.equal(refusedMissing.status, 1);
   assert.match(refusedMissing.stderr, /ARCHIVE_OUTPUT_INSIDE_TREE/u);
   assert.equal(existsSync(missingInside), false, "a refused in-tree write creates no output");
+});
+
+test("INIT113 ARCHIVE: a dangling external symlink cannot write its first archive inside the skill tree", { skip: process.platform === "win32" }, async () => {
+  const root = await mkdtemp(join(base, "symlink-"));
+  const skillRoot = join(root, "skill", "mana-orchestrate");
+  const scripts = join(skillRoot, "scripts");
+  const external = join(root, "external-output");
+  const generator = join(scripts, "create-skill-archive.mjs");
+  await mkdir(scripts, { recursive: true });
+  await mkdir(external, { recursive: true });
+  await writeFile(join(skillRoot, "SKILL.md"), "# Temporary generated Skill\n");
+  await cp(archiveTemplate, generator);
+
+  const internalTarget = join(skillRoot, "first-run-archive.json");
+  const danglingOutput = join(external, "dangling-skill-archive.json");
+  await symlink(internalTarget, danglingOutput);
+  const refused = spawnSync(process.execPath, [generator, "--output", danglingOutput], { cwd: root, encoding: "utf8" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /ARCHIVE_OUTPUT_INSIDE_TREE/u);
+  assert.equal(existsSync(internalTarget), false, "the first run does not follow a dangling output link into the skill tree");
 });
 
 test("INIT113 MIGRATE: setup contract initializes the mode modules and migration skips its registry step", async () => {

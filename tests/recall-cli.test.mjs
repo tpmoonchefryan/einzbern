@@ -7,7 +7,7 @@
 
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -88,6 +88,31 @@ test("STORY-474 AC1 (CLI): the unrelated group is answered with nothing, and at 
     if ((await recallCli(workspace, query, ["--tau", "0"])).records.length > 0) answeredAtZero.push(query);
   }
   assert.ok(answeredAtZero.length > 0, "the emptiness hangs on the threshold, not on a library that shares no word with the prompts");
+});
+
+test("implicit recall validates malformed arguments before resolving the registered library", async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), "einzbern-recall-unregistered-")));
+  const cwd = join(base, "project"), device = join(base, "device");
+  await mkdir(cwd); await mkdir(device);
+  const previousCwd = process.cwd();
+  const previousDevice = process.env.EINZBERN_HOME;
+  process.env.EINZBERN_HOME = device;
+  process.chdir(cwd);
+  const reason = async (arguments_) => {
+    try { await runCli(arguments_, { write() {} }); return "NO_ERROR"; }
+    catch (error) { return error.reasonCode ?? "CLI_INTERNAL_ERROR"; }
+  };
+  try {
+    assert.equal(await reason(["recall", "--query", "needle", "--at"]), "CLI_ARGUMENT_MALFORMED");
+    assert.equal(await reason(["recall", "--query", "needle", "--at", "2026-12-01T00:00:00Z", "--unknown", "x"]), "CLI_ARGUMENT_UNKNOWN");
+    assert.equal(await reason(["recall", "--query", "needle", "--at", "2026-12-01T00:00:00Z", "--at", "2026-12-01T00:00:00Z"]), "CLI_ARGUMENT_DUPLICATE");
+    assert.equal(await reason(["recall", "--query", "needle", "--at", "2026-12-01T00:00:00Z"]), "LIBRARY_NOT_REGISTERED");
+  } finally {
+    process.chdir(previousCwd);
+    if (previousDevice === undefined) delete process.env.EINZBERN_HOME;
+    else process.env.EINZBERN_HOME = previousDevice;
+    await rm(base, { recursive: true, force: true });
+  }
 });
 
 test("STORY-474 AC2, R2 (CLI): a done Story is answered with one line carrying its title, key, id, status and parents", async (context) => {
