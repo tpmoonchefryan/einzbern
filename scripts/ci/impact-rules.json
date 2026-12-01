@@ -2679,7 +2679,8 @@
     "tests/write-readback-cli.test.mjs": "06a80d2c996f2a675c81e6b6fbab7cb2fe22767cc16abfa1012b677394fcdd44",
     "THIRD_PARTY_NOTICES.txt": "4ed9fbf62ca58c4588755446b7563e411645d156b6a2542181641e4716d64af1",
     "tsconfig.build.json": "bf5c6cc45229b059f840fd161891ba48ebec798b8ec7831b07628547947f23f3",
-    "tsconfig.json": "62d03c05312274643c24c37cc6ed8ea9cb2e6119aad318f989fb9dc494011d73"
+    "tsconfig.json": "62d03c05312274643c24c37cc6ed8ea9cb2e6119aad318f989fb9dc494011d73",
+    "docs/reports/init-053-einzbern/portal-current-verification.md": "907d10dabb841afee23fac7e6f4a1fdbffe9799414661f3315fa70dc16edba40"
   },
   "version": 68
 }
