@@ -40,8 +40,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
   "currentSources": [
     {
       "path": "portal/index.html",
-      "bytes": 544453,
-      "sha256": "88c26f718157943a93ca2609e4f8596a89623f6a93b040b74f362aa0c6889c03"
+      "bytes": 547225,
+      "sha256": "7bdc074e849d9a19453f63eda5c70ceca4efa14cb0b57889656285d89c0a5a7e"
     },
     {
       "path": "portal/locales.js",
@@ -110,8 +110,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-library.test.mjs",
-      "bytes": 52232,
-      "sha256": "61b0fd98d4774eea824fcacd22573bedbfc0e5992f8b4116737fa48f1f2d70bd"
+      "bytes": 65228,
+      "sha256": "c3883458f763d22f62ffbb90d8f7a63d41c6e0914072ecfdac605675486ba3d7"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",

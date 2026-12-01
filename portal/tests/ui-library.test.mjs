@@ -233,6 +233,10 @@ if (!MUTATION) test("R46 I10: another tab's switch is named on this page, which 
     // Tab B, still showing the second library, is told in turn.
     readAgain(tabB, "removed");
     await waitFor(() => tabB.document.querySelector('#target-notice:not([hidden]) [data-target-notice]'), "the notice on tab B");
+    tabB.document.querySelector("[data-target-follow]").click();
+    await waitFor(() => tabB.document.querySelector("#rail-workspace-label").textContent === "TCRN-INC148-DOM", "tab B to follow tab A's confirmed selection");
+    await tabB.waitForSettled();
+    assert.equal(tabB.document.querySelector("#library-select").value, fixture.proseRoot, "following uses the confirmed registry selection and epoch");
     // A switch refused elsewhere moves only the epoch: tab A reads again, with no notice.
     const refused = await tabA.serverRequest("/api/library", { method: "POST", headers: { "content-type": "application/json", "x-portal-token": boot.token }, body: JSON.stringify({ library: "not-a-registered-library" }) });
     assert.equal(refused.status, 404);
@@ -405,6 +409,239 @@ if (!MUTATION) test("INIT-113 REGISTRY: a late positive registry response cannot
     assert.ok(page.document.querySelector("#library-registry-list [data-registry-empty]"));
   } finally {
     releaseLate?.();
+    await closePage(page, fixture);
+  }
+});
+
+
+if (!MUTATION) test("INIT-113 REGISTRY: HTTP and transport read failures preserve the catalog and show failure status", async () => {
+  const fixture = await scratch("tcrn-init113-registry-read-failure-");
+  const unhandled = [];
+  const handleUnhandled = (error) => unhandled.push(String(error?.message ?? error));
+  process.on("unhandledRejection", handleUnhandled);
+  const page = await loadExecutedDom(fixture);
+  try {
+    await page.waitForSettled();
+    const { document, window } = page;
+    const list = "#library-registry-list";
+    const snapshot = () => ({
+      rows: [...document.querySelectorAll(`${list} [data-registry-entry]`)].map((entry) => entry.dataset.registryEntry),
+      options: document.querySelectorAll("#library-select option").length,
+      selection: document.querySelector("#rail-workspace-label").textContent,
+      failure: document.querySelector(`${list} [data-registry-refresh-status] code`)?.textContent ?? null,
+      empty: Boolean(document.querySelector(`${list} [data-registry-empty]`)),
+    });
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const baseline = snapshot();
+    assert.equal(baseline.rows.length, 2);
+    assert.equal(baseline.failure, null);
+    assert.equal(baseline.empty, false);
+
+    const nativeFetch = window.fetch;
+    let nextMode = null;
+    let observedMode = null;
+    window.fetch = (path, options) => {
+      if (String(path) !== "/api/libraries" || nextMode === null) return nativeFetch(path, options);
+      observedMode = nextMode;
+      nextMode = null;
+      if (observedMode === "rejected fetch") return Promise.reject(new Error("fixture connection reset"));
+      return Promise.resolve(new Response(JSON.stringify({ ok: false, reasonCode: "PORTAL_INTERNAL_ERROR" }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      }));
+    };
+
+    for (const [mode, expectedReason] of [["HTTP 503 ok:false", "PORTAL_INTERNAL_ERROR"], ["rejected fetch", "PORTAL_LIBRARY_READ_UNAVAILABLE"]]) {
+      nextMode = mode;
+      observedMode = null;
+      const unhandledBefore = unhandled.length;
+      const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+      theme.value = theme.value === "dark" ? "light" : "dark";
+      theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+      await waitFor(() => observedMode === mode, `the ${mode} registry refresh`);
+      await page.waitForSettled();
+      const after = snapshot();
+      assert.deepEqual(after.rows, baseline.rows, "the last confirmed directory remains visible");
+      assert.equal(after.options, baseline.options, "failed reads do not change the switcher");
+      assert.equal(after.selection, baseline.selection, "failed reads keep the last confirmed selection");
+      assert.equal(after.empty, false);
+      assert.equal(after.failure, expectedReason, "the read failure is visible in the registry view");
+      assert.deepEqual(unhandled.slice(unhandledBefore), [], "a rejected fetch is handled by the registry reader");
+    }
+  } finally {
+    await closePage(page, fixture);
+    process.off("unhandledRejection", handleUnhandled);
+  }
+});
+
+
+if (!MUTATION) test("INIT-113 REGISTRY: a late selection receipt cannot restore a removed library", async () => {
+  const fixture = await scratch("tcrn-init113-registry-late-selection-");
+  const page = await loadExecutedDom(fixture);
+  const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+  const themeGate = deferred();
+  const selectionGate = deferred();
+  try {
+    await page.waitForSettled();
+    const { document, window } = page;
+    const selector = document.querySelector("#library-select");
+    const snapshot = () => ({
+      rows: document.querySelectorAll("#library-registry-list [data-registry-entry]").length,
+      options: selector.querySelectorAll("option").length,
+      label: document.querySelector("#rail-workspace-label").textContent,
+    });
+    const nativeFetch = window.fetch;
+    let capturedTheme;
+    let capturedSelection;
+    window.fetch = async (path, options = {}) => {
+      const response = await nativeFetch(path, options);
+      const name = String(path);
+      const method = options.method ?? "GET";
+      if (name === "/api/machine-settings" && method === "POST" && !capturedTheme) {
+        capturedTheme = await response.json();
+        await themeGate.promise;
+        return { status: response.status, headers: response.headers, json: async () => capturedTheme };
+      }
+      if (name === "/api/library" && method === "POST" && !capturedSelection) {
+        capturedSelection = await response.json();
+        await selectionGate.promise;
+        return { status: response.status, headers: response.headers, json: async () => capturedSelection };
+      }
+      return response;
+    };
+
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => capturedTheme !== undefined, "the real theme write response to wait at the client boundary");
+
+    selector.value = fixture.second.project;
+    selector.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => capturedSelection !== undefined, "the successful library selection response to wait at the client boundary");
+    assert.equal(capturedSelection.ok, true);
+    assert.equal(capturedSelection.library.projectPath, fixture.second.project);
+    for (const projectPath of [fixture.proseRoot, fixture.second.project]) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+
+    themeGate.resolve();
+    await waitFor(() => snapshot().options === 0 && snapshot().label === "", "the current empty registry to clear the switcher and rail");
+    selectionGate.resolve();
+    await page.waitForSettled();
+    assert.deepEqual(snapshot(), { rows: 0, options: 0, label: "" }, "the old successful selection cannot restore a removed library");
+  } finally {
+    themeGate.resolve();
+    selectionGate.resolve();
+    await closePage(page, fixture);
+  }
+});
+
+
+if (!MUTATION) test("INIT-113 REGISTRY: a late unregister receipt cannot restore its older directory snapshot", async () => {
+  const fixture = await scratch("tcrn-init113-registry-late-unregister-");
+  const page = await loadExecutedDom(fixture);
+  const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+  const writeGate = deferred();
+  try {
+    await page.waitForSettled();
+    const { document, window } = page;
+    const selector = document.querySelector("#library-select");
+    const snapshot = () => ({
+      rows: document.querySelectorAll("#library-registry-list [data-registry-entry]").length,
+      options: selector.querySelectorAll("option").length,
+      label: document.querySelector("#rail-workspace-label").textContent,
+    });
+    const nativeFetch = window.fetch;
+    let capturedRemoval;
+    window.fetch = async (path, options = {}) => {
+      const response = await nativeFetch(path, options);
+      if (String(path) !== "/api/libraries/unregister" || options.method !== "POST" || JSON.parse(options.body).confirm !== true) return response;
+      capturedRemoval = await response.json();
+      await writeGate.promise;
+      return { status: response.status, headers: response.headers, json: async () => capturedRemoval };
+    };
+
+    const removeSecond = [...document.querySelectorAll("[data-library-unregister]")].find((button) => button.dataset.libraryUnregister === fixture.second.project);
+    assert.ok(removeSecond, "the unselected library has a removal action");
+    removeSecond.click();
+    const confirm = await waitFor(() => document.querySelector("[data-library-unregister-confirm]"), "the removal confirmation action");
+    confirm.click();
+    await waitFor(() => capturedRemoval !== undefined, "the successful unregister response to wait at the client boundary");
+    assert.equal(capturedRemoval.ok, true);
+    assert.equal(capturedRemoval.catalogStatus.ok, true);
+    assert.equal(capturedRemoval.libraries.length, 1);
+
+    const removedLast = await cli(["library-unregister", "--project", fixture.proseRoot, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removedLast.reasonCode, "LIBRARY_UNREGISTERED");
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => snapshot().options === 0 && snapshot().label === "", "the current empty registry to clear the switcher and rail");
+    writeGate.resolve();
+    await page.waitForSettled();
+    assert.deepEqual(snapshot(), { rows: 0, options: 0, label: "" }, "the stale mutation receipt cannot restore its old directory snapshot");
+  } finally {
+    writeGate.resolve();
+    await closePage(page, fixture);
+  }
+});
+
+
+if (!MUTATION) test("INIT-113 REGISTRY: a late chain declaration cannot restore a removed directory", async () => {
+  const fixture = await scratch("tcrn-init113-registry-late-declaration-");
+  const page = await loadExecutedDom(fixture);
+  const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+  const writeGate = deferred();
+  try {
+    await page.waitForSettled();
+    const { document, window } = page;
+    const selector = document.querySelector("#library-select");
+    const snapshot = () => ({
+      rows: document.querySelectorAll("#library-registry-list [data-registry-entry]").length,
+      options: selector.querySelectorAll("option").length,
+      label: document.querySelector("#rail-workspace-label").textContent,
+    });
+    const nativeFetch = window.fetch;
+    let capturedDeclaration;
+    window.fetch = async (path, options = {}) => {
+      const response = await nativeFetch(path, options);
+      if (String(path) !== "/api/chain-identity" || options.method !== "POST") return response;
+      capturedDeclaration = await response.json();
+      await writeGate.promise;
+      return { status: response.status, headers: response.headers, json: async () => capturedDeclaration };
+    };
+
+    const form = document.querySelector("#chain-declare-form");
+    const role = form.querySelector("[data-chain-role]");
+    role.value = "coordination";
+    role.dispatchEvent(new window.Event("change", { bubbles: true }));
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    document.querySelector("[data-chain-declare-confirm]").click();
+    await waitFor(() => capturedDeclaration !== undefined, "the successful chain declaration response to wait at the client boundary");
+    assert.equal(capturedDeclaration.ok, true);
+    assert.equal(capturedDeclaration.libraries.length, 2);
+
+    for (const projectPath of [fixture.proseRoot, fixture.second.project]) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => snapshot().options === 0 && snapshot().label === "", "the current empty registry to clear the switcher and rail");
+    writeGate.resolve();
+    await page.waitForSettled();
+    assert.deepEqual(snapshot(), { rows: 0, options: 0, label: "" }, "the old chain response cannot restore registrations or selection");
+  } finally {
+    writeGate.resolve();
     await closePage(page, fixture);
   }
 });

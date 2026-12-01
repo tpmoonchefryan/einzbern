@@ -4594,6 +4594,13 @@ const BOOT = __PORTAL_BOOT__;
   const pageTarget = () => ({ epoch: BOOT.epoch, libraryId: BOOT.library?.libraryId, projectPath: BOOT.library?.projectPath, projectId: BOOT.library?.configurationProjectId ?? null });
   const sameTarget = (target) => target !== null && typeof target === "object" && target.libraryId === BOOT.library?.libraryId
     && target.projectPath === BOOT.library?.projectPath && (target.projectId ?? null) === (BOOT.library?.configurationProjectId ?? null);
+  const sameLibraryRegistration = (left, right) => Boolean(left && right
+    && left.libraryId === right.libraryId && left.projectPath === right.projectPath
+    && left.libraryPath === right.libraryPath && (left.projectId ?? null) === (right.projectId ?? null));
+  const sameConfirmedSelection = (listing, candidate) => Boolean(listing?.selected
+    && sameLibraryRegistration(listing.selected, candidate)
+    && (listing.selected.configurationProjectId ?? listing.selected.projectId ?? null) === (candidate.configurationProjectId ?? candidate.projectId ?? null)
+    && Array.isArray(listing.libraries) && listing.libraries.some((entry) => sameLibraryRegistration(entry, candidate)));
   const answered = (result, served) => { Object.defineProperty(result, "servedTarget", { value: served, enumerable: false }); return result; };
   // An answer for another target, or an older one for this target, is dropped: a read returns a marked
   // answer every caller leaves alone. The same target at a newer epoch is this page's selection after a
@@ -7486,18 +7493,9 @@ const BOOT = __PORTAL_BOOT__;
       showReceipt(result);
       state.unregisterPlan = null;
       if (result.ok) {
-        // A confirmed registry write invalidates every list request started before it returned.
-        // A superseded server snapshot is not safe to adopt; fetch the current registry again.
-        registryReadSequence += 1;
-        if (result.catalogStatus?.ok === true) {
-          state.registry = Array.isArray(result.libraries) ? result.libraries : [];
-          state.registryPaths = Array.isArray(result.paths) ? result.paths : [];
-          state.registryStatus = result.catalogStatus;
-          loadLibraries(state.registry);
-        } else {
-          state.registryStatus = result.catalogStatus ?? { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_STALE" };
-          void refreshRegistry();
-        }
+        // The mutation receipt can arrive after a newer registry read. Its catalog snapshot
+        // describes the write time, so only a new current read may replace the visible directory.
+        await refreshRegistry();
       }
       renderLibraryView();
     }));
@@ -7506,8 +7504,25 @@ const BOOT = __PORTAL_BOOT__;
   const renderLibraryView = () => { renderChainIdentity(); renderRegistry(); };
   const readRegistryListing = async (options = { anyTarget: true }) => {
     const readSequence = ++registryReadSequence;
-    const result = await api("/api/libraries", options);
-    if (readSequence !== registryReadSequence || unkept(result) || result.ok !== true) return null;
+    let result;
+    try { result = await api("/api/libraries", options); } catch {
+      if (readSequence === registryReadSequence) {
+        state.registryStatus = { ok: false, reasonCode: "PORTAL_LIBRARY_READ_UNAVAILABLE" };
+        renderLibraryView();
+      }
+      return null;
+    }
+    if (readSequence !== registryReadSequence || unkept(result)) return null;
+    const httpStatus = Number.isSafeInteger(result?.httpStatus) ? result.httpStatus : null;
+    const httpFailed = httpStatus !== null && (httpStatus < 200 || httpStatus >= 300);
+    if (result?.ok !== true || httpFailed) {
+      const reasonCode = httpFailed
+        ? (typeof result?.reasonCode === "string" && result.reasonCode !== "PORTAL_LIBRARIES_READY" ? result.reasonCode : "PORTAL_LIBRARY_HTTP_FAILED")
+        : (typeof result?.reasonCode === "string" ? result.reasonCode : "PORTAL_LIBRARY_LIST_FAILED");
+      state.registryStatus = { ok: false, reasonCode, ...(httpStatus === null ? {} : { httpStatus }) };
+      renderLibraryView();
+      return null;
+    }
     const catalogStatus = result.catalogStatus ?? { ok: true, reasonCode: result.reasonCode ?? "PORTAL_LIBRARY_CATALOG_CURRENT" };
     if (catalogStatus.ok !== true) {
       state.registryStatus = catalogStatus;
@@ -7517,18 +7532,23 @@ const BOOT = __PORTAL_BOOT__;
       if (catalogStatus.reasonCode === "PORTAL_LIBRARY_CATALOG_SUPERSEDED") void refreshRegistry();
       return null;
     }
-    return { ...result, catalogStatus };
+    return { ...result, catalogStatus, registryReadSequence: readSequence };
   };
-  const refreshRegistry = async () => {
-    const result = await readRegistryListing();
-    if (result === null) return;
+  const syncRegistrySnapshot = (result) => {
+    if (result === null || result.registryReadSequence !== registryReadSequence) return false;
     state.registry = Array.isArray(result.libraries) ? result.libraries : [];
     state.registryPaths = Array.isArray(result.paths) ? result.paths : [];
     state.registryStatus = result.catalogStatus;
+    BOOT.libraries = state.registry;
     if (state.unregisterPlan && !state.registry.some((library) => library.projectPath === state.unregisterPlan.entry?.projectPath)) state.unregisterPlan = null;
     loadLibraries(state.registry);
+    return true;
+  };
+  const applyRegistryListing = async (result) => {
+    if (!syncRegistrySnapshot(result)) return false;
     const selected = result.selected ?? null;
-    const epoch = Number.isSafeInteger(result.epoch) ? result.epoch : result.servedTarget?.epoch ?? BOOT.epoch;
+    const observedEpoch = Number.isSafeInteger(result.epoch) ? result.epoch : result.servedTarget?.epoch ?? BOOT.epoch;
+    const epoch = Math.max(Number.isSafeInteger(BOOT.epoch) ? BOOT.epoch : 0, observedEpoch);
     if (selected === null && BOOT.library !== null) {
       state.libraryEpoch = (state.libraryEpoch || 0) + 1;
       state.settingsRead = (state.settingsRead || 0) + 1;
@@ -7545,7 +7565,7 @@ const BOOT = __PORTAL_BOOT__;
       resetCollections();
       renderWorkspaceLabel(); $("#workspace-label").title = "";
       applyRailIdentity(); renderDashboard(); renderSettings(); renderCollections(); renderModelPolicy(); renderVariables(); renderProseDirectory(); renderPending(); renderLibraryView();
-      return;
+      return true;
     }
     if (selected !== null && !sameTarget(selected)) {
       if (BOOT.library === null) {
@@ -7560,10 +7580,14 @@ const BOOT = __PORTAL_BOOT__;
           chainRole: selected.chain?.role ?? null,
         });
       }
-      return;
+      return true;
     }
-    if (Number.isSafeInteger(epoch) && epoch > BOOT.epoch) BOOT.epoch = epoch;
+    Object.assign(BOOT, { epoch, ...(selected === null ? {} : { library: selected, workspace: selected.libraryPath, libraryName: selected.name ?? null }) });
     renderLibraryView();
+    return true;
+  };
+  const refreshRegistry = async () => {
+    return applyRegistryListing(await readRegistryListing());
   };
   $("#chain-declare-form").addEventListener("change", (event) => { if (event.target.matches("[data-chain-role]")) fillCoordinationChoices(); });
   $("#chain-declare-form").addEventListener("submit", (event) => {
@@ -7589,15 +7613,11 @@ const BOOT = __PORTAL_BOOT__;
     state.chainDeclarePending = null;
     $('[data-ui="chain-declare-confirm"]').hidden = true;
     if (result.ok && result.library) {
-      BOOT.library = result.library;
-      if (result.catalogStatus?.ok !== false && Array.isArray(result.libraries)) {
-        registryReadSequence += 1;
-        BOOT.libraries = result.libraries;
-        state.registry = result.libraries;
-        state.registryStatus = result.catalogStatus ?? state.registryStatus;
-        loadLibraries(BOOT.libraries);
-      }
-      await refresh();
+      const listing = await readRegistryListing({ anyTarget: true });
+      if (listing === null) return;
+      const selectedCurrent = listing.registryReadSequence === registryReadSequence && sameConfirmedSelection(listing, result.library);
+      const applied = await applyRegistryListing(listing);
+      if (applied && selectedCurrent && BOOT.library !== null && sameTarget(listing.selected)) await refresh();
     }
     renderLibraryView();
   });
@@ -7932,13 +7952,22 @@ const BOOT = __PORTAL_BOOT__;
       if (!library.ok) { showReceipt(library); await refresh(); return; }
       let chosen = library;
       if ((library.library.configurationProjectId ?? null) !== (wanted.configurationProjectId ?? null)) {
-        BOOT.epoch = library.epoch; BOOT.library = library.library;
-        const scoped = await api("/api/configuration-scope", { method: "POST", body: JSON.stringify({ projectId: wanted.configurationProjectId ?? null }) });
+        const target = {
+          epoch: library.epoch,
+          libraryId: library.library.libraryId,
+          projectPath: library.library.projectPath,
+          projectId: library.library.configurationProjectId ?? library.library.projectId ?? null,
+        };
+        const scoped = await api("/api/configuration-scope", { method: "POST", target, body: JSON.stringify({ projectId: wanted.configurationProjectId ?? null }) });
         if (scoped.ok) chosen = scoped; else showReceipt(scoped);
       }
-      BOOT.proseRoot = chosen.proseRoot;
-      const listing = await readRegistryListing();
-      await adoptSelection({ library: chosen.library, epoch: chosen.epoch, libraries: listing?.libraries ?? null });
+      const listing = await readRegistryListing({ anyTarget: true });
+      if (listing === null) return;
+      if (listing.registryReadSequence === registryReadSequence && sameConfirmedSelection(listing, chosen.library)) {
+        if (!syncRegistrySnapshot(listing)) return;
+        BOOT.proseRoot = chosen.proseRoot;
+        await adoptSelection({ library: listing.selected, epoch: Math.max(BOOT.epoch, listing.epoch), libraries: listing.libraries });
+      } else await applyRegistryListing(listing);
     } finally { finishSelectionSwitch(); loadLibraries(); }
   };
   // Follow: take the selection the server holds now, and read everything for it.
@@ -7948,10 +7977,11 @@ const BOOT = __PORTAL_BOOT__;
     leaveTarget(); setSettingWritesBusy(true);
     try {
       const listing = await readRegistryListing();
-      if (!listing) return;
-      if (!listing.selected || !Number.isSafeInteger(listing.servedTarget?.epoch)) { showReceipt(listing); return; }
+      if (!listing || listing.registryReadSequence !== registryReadSequence) return;
+      if (!listing.selected || !Number.isSafeInteger(listing.epoch)) { await applyRegistryListing(listing); return; }
+      if (!syncRegistrySnapshot(listing)) return;
       BOOT.proseRoot = null;
-      await adoptSelection({ library: listing.selected, epoch: listing.servedTarget.epoch, libraries: listing.libraries });
+      await adoptSelection({ library: listing.selected, epoch: Math.max(BOOT.epoch, listing.epoch), libraries: listing.libraries });
     } finally { finishSelectionSwitch(); loadLibraries(); }
   };
   $("#configuration-project-select").addEventListener("change", async (event) => {
@@ -7963,8 +7993,16 @@ const BOOT = __PORTAL_BOOT__;
     state.promptLanguageDraft = null; resetCollections(); clearTransientTarget(); leaveTarget(); setSettingWritesBusy(true);
     try {
       const selected = await api("/api/configuration-scope", { method: "POST", body: JSON.stringify({ projectId: event.target.value || null }) });
-      if (selected.ok) { BOOT.epoch = selected.epoch; BOOT.library = selected.library; BOOT.proseRoot = selected.proseRoot; state.settings = selected.settings; await refresh(); await refreshGates(); await loadAgents(); }
-      else { showReceipt(selected); await refresh(); }
+      if (selected.ok) {
+        const listing = await readRegistryListing({ anyTarget: true });
+        if (listing === null) return;
+        if (listing.registryReadSequence === registryReadSequence && sameConfirmedSelection(listing, selected.library)) {
+          if (!syncRegistrySnapshot(listing)) return;
+          BOOT.proseRoot = selected.proseRoot;
+          state.settings = selected.settings;
+          await adoptSelection({ library: listing.selected, epoch: Math.max(BOOT.epoch, listing.epoch), libraries: listing.libraries });
+        } else await applyRegistryListing(listing);
+      } else { showReceipt(selected); await refresh(); }
     } finally { finishSelectionSwitch(); }
   });
   $("#library-select").addEventListener("change", async (event) => {
@@ -7981,9 +8019,13 @@ const BOOT = __PORTAL_BOOT__;
     try {
       const selected = await api("/api/library", { method: "POST", body: JSON.stringify({ library: requested }) });
       if (selected.ok) {
-        BOOT.epoch = selected.epoch; BOOT.library = selected.library; BOOT.workspace = selected.workspace; BOOT.libraryName = selected.libraryName; BOOT.proseRoot = selected.proseRoot;
         const listing = await readRegistryListing({ anyTarget: true });
-        await adoptSelection({ library: selected.library, epoch: BOOT.epoch, libraries: listing?.libraries ?? null });
+        if (listing === null) return;
+        if (listing.registryReadSequence === registryReadSequence && sameConfirmedSelection(listing, selected.library)) {
+          if (!syncRegistrySnapshot(listing)) return;
+          BOOT.proseRoot = selected.proseRoot;
+          await adoptSelection({ library: listing.selected, epoch: Math.max(BOOT.epoch, listing.epoch), libraries: listing.libraries });
+        } else await applyRegistryListing(listing);
       } else { loadLibraries(); showReceipt(selected); await refresh(); }
     } catch (error) {
       loadLibraries(); showReceipt({ ok: false, reasonCode: "PORTAL_LIBRARY_SELECT_FAILED", error: String(error?.message ?? error) }); await refresh();
