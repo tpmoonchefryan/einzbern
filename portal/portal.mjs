@@ -192,7 +192,7 @@ async function refreshLibraryCatalog() {
     // finishes later. This includes a formerly positive answer arriving after an empty registry.
     if (readSequence !== libraryCatalogReadSequence) {
       syncRequestContextToSelection();
-      return libraryCatalog;
+      return { entries: libraryCatalog, current: false };
     }
     libraryCatalog = next;
     libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
@@ -211,7 +211,7 @@ async function refreshLibraryCatalog() {
   } catch (error) {
     if (readSequence !== libraryCatalogReadSequence) {
       syncRequestContextToSelection();
-      return libraryCatalog;
+      return { entries: libraryCatalog, current: false };
     }
     libraryCatalogStatus = {
       ok: false,
@@ -220,7 +220,7 @@ async function refreshLibraryCatalog() {
     // A failed read keeps the last confirmed catalog and selection. The status accompanies it so
     // Atelier can distinguish this snapshot from a successful current read.
   }
-  return libraryCatalog;
+  return { entries: libraryCatalog, current: true };
 }
 
 // A library's id, its path, or its registered project's path. Paths are compared as the registry
@@ -1080,7 +1080,8 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     const pathname = apiAlias(url.pathname);
     if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       const html = await readFile(join(portalRoot, "index.html"), "utf8");
-      const libraries = await refreshLibraryCatalog();
+      const catalogRead = await refreshLibraryCatalog();
+      const libraries = catalogRead.entries;
       const library = currentLibrary();
       const boot = JSON.stringify({
         token: TOKEN,
@@ -1090,7 +1091,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         epoch: requestContext.getStore().epoch,
         libraryName: libraryName(library),
         libraries: libraries.map(publicLibrary),
-        registryStatus: libraryCatalogStatus,
+        registryStatus: catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" },
         proseRoot: library === null ? null : currentProseRoot(),
         actor: ACTOR,
         proseFiles: PROSE_FILES,
@@ -1221,7 +1222,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     if (request.method === "GET" && pathname === "/api/project-targets") {
       // A target carries the project's own name or null, never an English stand-in: the page names an
       // unnamed project in the reader's language (TCRN-CROSS-INIT-053 R45 U14).
-      const entries = await refreshLibraryCatalog();
+      const { entries } = await refreshLibraryCatalog();
       const targets = [...new Map(entries.filter(entry => entry.projectId && entry.chain?.role === "project").map(entry => [JSON.stringify([entry.libraryId, entry.projectId]), { libraryId: entry.libraryId, projectId: entry.projectId, name: entry.name ?? null }])).values()];
       send(response, 200, { targets }); return;
     }
@@ -1442,11 +1443,13 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       return;
     }
     if (request.method === "GET" && pathname === "/api/libraries") {
-      const libraries = await refreshLibraryCatalog();
+      const catalogRead = await refreshLibraryCatalog();
+      const libraries = catalogRead.entries;
+      const catalogStatus = catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" };
       send(response, 200, {
         ok: true,
-        reasonCode: libraryCatalogStatus.ok ? "PORTAL_LIBRARIES_READY" : "PORTAL_LIBRARY_CATALOG_STALE",
-        catalogStatus: libraryCatalogStatus,
+        reasonCode: catalogStatus.ok ? "PORTAL_LIBRARIES_READY" : "PORTAL_LIBRARY_CATALOG_STALE",
+        catalogStatus,
         libraries: libraries.map(publicLibrary),
         selected: currentLibrary() === null ? null : publicLibrary(currentLibrary()),
         epoch: selectionEpoch,
@@ -1465,8 +1468,12 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const confirmed = body.confirm === true;
       if (projectPath === currentLibrary().projectPath) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_UNREGISTER_SELECTED", projectPath }); return; }
       const result = await cliResult(["library-unregister", "--project", projectPath, "--at", nextOccurredAt(), ...(confirmed ? ["--yes", "true"] : [])], ATELIER_SURFACE);
-      const libraries = result.ok && confirmed ? await refreshLibraryCatalog() : libraryCatalog;
-      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, confirmed, catalogStatus: libraryCatalogStatus, libraries: libraries.map(publicLibrary), paths: await registryPaths(libraries) });
+      const catalogRead = result.ok && confirmed ? await refreshLibraryCatalog() : null;
+      const libraries = catalogRead?.entries ?? libraryCatalog;
+      const catalogStatus = catalogRead !== null && !catalogRead.current
+        ? { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" }
+        : libraryCatalogStatus;
+      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, confirmed, catalogStatus, libraries: libraries.map(publicLibrary), paths: await registryPaths(libraries) });
       return;
     }
     // TCRN-CROSS-STORY-541 GWT2 (MIN-258 D3; TCRN-CROSS-SUB-513): the Library tab declares the selected library's
@@ -1478,13 +1485,17 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const body = await readJsonBody(request);
       const result = await governedWrite((common) => ["chain-declare", ...common, "--role", String(body.role ?? ""), "--coordination-library-id", String(body.coordinationLibraryId ?? "")], ATELIER_SURFACE, { ...selected, configurationProjectId: null });
       if (!result.ok) { send(response, 409, { ...result.body, ok: false }); return; }
-      const declared = (await refreshLibraryCatalog()).find((entry) => entry.libraryId === selected.libraryId && entry.projectPath === selected.projectPath);
+      const catalogRead = await refreshLibraryCatalog();
+      const declared = catalogRead.current
+        ? catalogRead.entries.find((entry) => entry.libraryId === selected.libraryId && entry.projectPath === selected.projectPath)
+        : undefined;
       if (declared !== undefined && selectedLibrary.libraryId === selected.libraryId && selectedLibrary.projectPath === selected.projectPath) {
         selectedLibrary = { ...selectedLibrary, chain: declared.chain };
         const context = requestContext.getStore();
         context.library = { ...context.library, chain: declared.chain };
       }
-      send(response, 200, { ...result.body, ok: true, library: publicLibrary(currentLibrary()), libraries: libraryCatalog.map(publicLibrary) });
+      const catalogStatus = catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" };
+      send(response, 200, { ...result.body, ok: true, catalogStatus, library: publicLibrary(currentLibrary()), libraries: libraryCatalog.map(publicLibrary) });
       return;
     }
     // TCRN-CROSS-STORY-541 GWT2 (MIN-258 D3; TCRN-CROSS-SUB-513): the Gates page lists the gates a migration
@@ -1517,7 +1528,12 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       selectionEpoch += 1;
       const body = await readJsonBody(request);
       const requested = String(body.library ?? body.projectPath ?? "");
-      const catalog = await refreshLibraryCatalog();
+      const catalogRead = await refreshLibraryCatalog();
+      const catalog = catalogRead.entries;
+      if (!catalogRead.current) {
+        send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested });
+        return;
+      }
       if (!libraryCatalogStatus.ok) {
         send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested });
         return;

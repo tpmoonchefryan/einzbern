@@ -181,6 +181,74 @@ process.stdout.write(actual.stdout ?? ""); process.stderr.write(actual.stderr ??
   assert.equal(delayed.body.selected, null);
 });
 
+test("a superseded selection read cannot select from the last positive catalog", async t => {
+  const fixture = await scratch("catalog-stale-selection-", "CATALOG-STALE-SELECTION");
+  const server = await portalFixture(t, "catalog-stale-selection-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const raceMode = join(server.base, "catalog-race-mode");
+  const countPath = join(server.base, "catalog-race-count");
+  const firstStarted = join(server.base, "catalog-first-held");
+  const secondStarted = join(server.base, "catalog-second-held");
+  const releaseFirst = join(server.base, "catalog-release-first");
+  const releaseSecond = join(server.base, "catalog-release-second");
+  const wrapper = join(server.base, "catalog-selection-race-wrapper.mjs");
+  await writeFile(wrapper, `import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const run = spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...args], { encoding: "utf8" });
+if (args[0] === "library-list" && existsSync(process.env.CATALOG_RACE_MODE)) {
+  const count = existsSync(process.env.CATALOG_RACE_COUNT) ? Number(readFileSync(process.env.CATALOG_RACE_COUNT, "utf8")) + 1 : 1;
+  writeFileSync(process.env.CATALOG_RACE_COUNT, String(count));
+  if (count === 1 || count === 2) {
+    const started = count === 1 ? process.env.CATALOG_FIRST_STARTED : process.env.CATALOG_SECOND_STARTED;
+    const release = count === 1 ? process.env.CATALOG_RELEASE_FIRST : process.env.CATALOG_RELEASE_SECOND;
+    writeFileSync(started, "held\\n");
+    while (!existsSync(release)) await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+process.stdout.write(run.stdout ?? ""); process.stderr.write(run.stderr ?? ""); process.exitCode = run.status ?? 1;
+`);
+  const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: {
+    ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: wrapper,
+    CATALOG_RACE_MODE: raceMode, CATALOG_RACE_COUNT: countPath,
+    CATALOG_FIRST_STARTED: firstStarted, CATALOG_SECOND_STARTED: secondStarted,
+    CATALOG_RELEASE_FIRST: releaseFirst, CATALOG_RELEASE_SECOND: releaseSecond,
+  } });
+  const { boot } = await readBoot(url);
+  const oldLibrary = (await request(url, "/api/libraries", readOptions(boot.token))).body.selected;
+
+  for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
+    const removed = await cli(["library-unregister", "--project", projectPath, "--at", new Date(Date.parse(at) + (index + 30) * 1000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+  }
+
+  await writeFile(raceMode, "start\\n");
+  const stalePost = request(url, "/api/library", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-portal-token": boot.token },
+    body: JSON.stringify({ library: oldLibrary.projectPath }),
+  });
+  await waitForFile(firstStarted);
+  const laterGet = request(url, "/api/libraries", readOptions(boot.token));
+  await waitForFile(secondStarted);
+
+  await writeFile(releaseFirst, "release\\n");
+  const refused = await stalePost;
+  assert.deepEqual([refused.response.status, refused.body.reasonCode], [409, "PORTAL_LIBRARY_CATALOG_SUPERSEDED"]);
+
+  await writeFile(releaseSecond, "release\\n");
+  const empty = await laterGet;
+  assert.deepEqual(empty.body.libraries, []);
+  assert.equal(empty.body.selected, null);
+  assert.deepEqual(empty.body.catalogStatus, { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" });
+  const oldSelection = await request(url, "/api/library", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-portal-token": boot.token },
+    body: JSON.stringify({ library: oldLibrary.projectPath }),
+  });
+  assert.deepEqual([oldSelection.response.status, oldSelection.body.reasonCode], [404, "PORTAL_LIBRARY_UNKNOWN"]);
+});
+
 test("a library switch succeeds on its first request after the selected registration was removed", async t => {
   const fixture = await scratch("catalog-switch-after-remove-", "CATALOG-SWITCH-AFTER-REMOVE");
   const server = await portalFixture(t, "catalog-switch-after-remove-server-");

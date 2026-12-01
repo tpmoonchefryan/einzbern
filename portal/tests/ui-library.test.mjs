@@ -351,6 +351,65 @@ if (!MUTATION) test("INIT-113 REGISTRY: an empty registry clears the library swi
 });
 
 
+if (!MUTATION) test("INIT-113 REGISTRY: a late positive registry response cannot restore removed libraries", async () => {
+  const fixture = await scratch("tcrn-init113-registry-late-positive-");
+  const page = await loadExecutedDom(fixture);
+  let releaseLate;
+  try {
+    await page.waitForSettled();
+    let captureNext = false;
+    let capturedBody = null;
+    let captureResolve;
+    const captured = new Promise((resolve) => { captureResolve = resolve; });
+    const lateGate = new Promise((resolve) => { releaseLate = resolve; });
+    const nativeFetch = page.window.fetch;
+    page.window.fetch = (path, options = {}) => {
+      const responsePromise = nativeFetch(path, options);
+      if (!captureNext || String(path) !== "/api/libraries") return responsePromise;
+      captureNext = false;
+      return responsePromise.then(async (response) => {
+        const body = await response.json();
+        if (Array.isArray(body.libraries) && body.libraries.length > 0) {
+          capturedBody = body;
+          captureResolve();
+          await lateGate;
+        }
+        return { status: response.status, headers: response.headers, json: async () => body };
+      });
+    };
+
+    page.document.querySelector('[data-page-target="settings"]')?.click();
+    page.document.querySelector('[data-setting-group="atelier"]')?.click();
+    const theme = page.document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    captureNext = true;
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await waitFor(() => capturedBody !== null, "the positive library-list response to arrive and wait at the page boundary");
+
+    for (const projectPath of [fixture.proseRoot, fixture.second.project]) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    const selector = page.document.querySelector("#library-select");
+    selector.value = fixture.second.project;
+    selector.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await waitFor(() => selector.querySelectorAll("option").length === 0 && page.document.querySelector("#rail-workspace-label").textContent === "", "the current empty registry to clear the switcher and rail");
+    assert.ok(page.document.querySelector("#library-registry-list [data-registry-empty]"));
+
+    releaseLate();
+    releaseLate = null;
+    await page.waitForSettled();
+    assert.equal(capturedBody.libraries.length, 2, "the delayed answer really was a formerly positive snapshot");
+    assert.equal(selector.querySelectorAll("option").length, 0, "the delayed snapshot cannot restore removed options");
+    assert.equal(page.document.querySelector("#rail-workspace-label").textContent, "", "the delayed snapshot cannot restore the removed library name");
+    assert.ok(page.document.querySelector("#library-registry-list [data-registry-empty]"));
+  } finally {
+    releaseLate?.();
+    await closePage(page, fixture);
+  }
+});
+
+
 if (!MUTATION) test("INIT-113 FILTER: delayed and failed knowledge reads cannot restore cards from another filter", async () => {
   const fixture = await scratch("tcrn-init113-filter-race-");
   await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
@@ -402,6 +461,54 @@ if (!MUTATION) test("INIT-113 FILTER: delayed and failed knowledge reads cannot 
     await page.waitForSettled();
     assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]')?.value, "removed");
     assert.equal(document.querySelector("#knowledge-view-content [data-knowledge-id]"), null, "the stale all response cannot replace the failed current read");
+  } finally { await closePage(page, fixture); }
+});
+
+
+if (!MUTATION) test("INIT-113 FILTER: a pending library switch disables and ignores the old library's status filter", async () => {
+  const fixture = await scratch("tcrn-init113-filter-switch-");
+  const makeCard = async (workspace, externalKey, subject) => cli([
+    "knowledge-init", "--workspace", workspace, "--acknowledge-disposable", "true",
+  ], fixture.deviceEnv).then(() => cli([
+    "knowledge-create", "--workspace", workspace, "--at", nextAt(), "--external-key", externalKey,
+    "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "lesson",
+    "--subject", subject, "--summary", "A card used to verify library-switch filtering.", "--snippet", "library switch filter",
+    "--accountable-owner-id", "owner:portal", "--source-references", `evidence://fixture/${externalKey.toLowerCase()}`, "--retrieval", "default", "--freshness", "fresh",
+    "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card belongs to one library only.",
+  ], fixture.deviceEnv));
+  const first = await makeCard(fixture.workspace, "INIT113-FILTER-SWITCH-A", "First library filter card");
+  const second = await makeCard(fixture.second.library, "INIT113-FILTER-SWITCH-B", "Second library filter card");
+  assert.equal(first.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  assert.equal(second.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  const page = await loadExecutedDom(fixture);
+  try {
+    const { document, window } = page;
+    document.querySelector('[data-page-target="dashboard"]')?.click();
+    document.querySelector('[data-workspace-tab="knowledge"]')?.click();
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${first.id}"]`), "the first library's knowledge card");
+
+    page.hold((path) => path === "/api/library");
+    const selector = document.querySelector("#library-select");
+    selector.value = fixture.second.project;
+    selector.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 1, "the pending switch to the second library");
+
+    const status = document.querySelector('[data-ui="knowledge-status-filter"]');
+    assert.equal(status.disabled, true, "status filter controls are disabled while the selected library is unresolved");
+    const readsBefore = page.requests.filter((path) => path.startsWith("/api/knowledge?")).length;
+    status.value = "all";
+    status.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await page.waitForSettled();
+    assert.equal(status.value, "valid", "a programmatic stale-filter change is restored to the active filter");
+    assert.equal(page.requests.filter((path) => path.startsWith("/api/knowledge?")).length, readsBefore, "the old library cannot start another knowledge read during the switch");
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${first.id}"]`), null, "the first library's card remains cleared during the switch");
+
+    assert.equal(page.release({ where: (path) => path === "/api/library" }), 1);
+    await waitFor(() => document.querySelector("#rail-workspace-label").textContent === "TCRN-INC148-DOM-SECOND", "the second library selection");
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${second.id}"]`), "the second library's knowledge card");
+    await page.waitForSettled();
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${first.id}"]`), null, "the first library's card never returns");
+    assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]').disabled, false, "the filter becomes available after the new selection settles");
   } finally { await closePage(page, fixture); }
 });
 

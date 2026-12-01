@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from 'node:crypto';
-import { lstat, mkdir, readlink, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, readlink, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, sep, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -84,11 +84,26 @@ async function files(directory) {
 }
 
 const options = parse(process.argv.slice(2));
-if (options.output !== undefined && isWithin(await realpath(skillRoot), await outputRealPath(options.output))) {
-  fail('ARCHIVE_OUTPUT_INSIDE_TREE');
+const realSkillRoot = await realpath(skillRoot);
+const outputPath = options.output === undefined ? undefined : await outputRealPath(options.output);
+if (outputPath !== undefined && isWithin(realSkillRoot, outputPath)) fail('ARCHIVE_OUTPUT_INSIDE_TREE');
+const sourceFiles = await files(skillRoot);
+if (outputPath !== undefined) {
+  let outputStat;
+  try {
+    outputStat = await stat(outputPath, { bigint: true });
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+  }
+  if (outputStat?.isFile()) {
+    for (const file of sourceFiles) {
+      const sourceStat = await stat(file, { bigint: true });
+      if (sourceStat.dev === outputStat.dev && sourceStat.ino === outputStat.ino) fail('ARCHIVE_OUTPUT_INSIDE_TREE');
+    }
+  }
 }
 const entries = [];
-for (const file of await files(skillRoot)) {
+for (const file of sourceFiles) {
   const content = await readFile(file);
   entries.push({
     contentBase64: content.toString('base64'),
@@ -101,7 +116,13 @@ entries.sort((one, two) => one.path < two.path ? -1 : one.path > two.path ? 1 : 
 if (!entries.some(entry => entry.path === 'SKILL.md')) fail('ARCHIVE_SKILL_MISSING');
 const archive = canonical({ entries, schemaVersion: 'einzbern.mana-orchestrate.archive.v1' });
 if (!options.check) {
-  await mkdir(dirname(options.output), { recursive: true });
-  await writeFile(options.output, archive, { mode: 0o600 });
+  await mkdir(dirname(outputPath), { recursive: true });
+  const temporary = resolve(dirname(outputPath), `.${basename(outputPath)}.${process.pid}.${randomUUID()}.tmp`);
+  await writeFile(temporary, archive, { flag: 'wx', mode: 0o600 });
+  try {
+    await rename(temporary, outputPath);
+  } finally {
+    await unlink(temporary).catch(error => { if (error?.code !== 'ENOENT') throw error; });
+  }
 }
 console.log(sha256(archive));

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,6 +41,19 @@ test("INIT113 ARCHIVE: external output is stable and output inside the skill tre
   assert.equal(second.status, 0, second.stderr);
   assert.deepEqual(await readFile(outsideArchive), firstBytes, "an outside archive is byte stable across repeat generation");
   assert.equal(second.stdout.trim(), first.stdout.trim());
+
+  const hardlinkInside = join(skillRoot, "prior-archive-hardlink.json");
+  await link(outsideArchive, hardlinkInside);
+  const linkedBytes = await readFile(hardlinkInside);
+  const refusedHardlink = outsideRun();
+  assert.equal(refusedHardlink.status, 1);
+  assert.match(refusedHardlink.stderr, /ARCHIVE_OUTPUT_INSIDE_TREE/u);
+  assert.deepEqual(await readFile(hardlinkInside), linkedBytes, "a refused external hardlink write leaves the in-tree alias unchanged");
+  assert.deepEqual(await readFile(outsideArchive), linkedBytes, "a refused external hardlink write leaves the requested output unchanged");
+  await unlink(hardlinkInside);
+  const afterHardlink = outsideRun();
+  assert.equal(afterHardlink.status, 0, afterHardlink.stderr);
+  assert.deepEqual(await readFile(outsideArchive), firstBytes, "removing the in-tree hardlink restores a byte-stable outside rerun");
 
   const existingInside = join(skillRoot, "prior-archive.json");
   const priorBytes = Buffer.from("prior archive must survive\n");

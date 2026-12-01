@@ -2199,7 +2199,7 @@
     "scripts/story-rule-conservation.mjs": "0bab61a160cf66b16e626f29467c887e900bc8ce30fad5efc28bb67a3939b156",
     "scripts/task.mjs": "4179156bead4e025c59ea5688fd2b9cc971cce086bf2f33595b3f55afd6b9002",
     "scripts/templates/helper/ci.yml": "d8f8000b0a61f797a5dd4785e08ac9a5d6108326200d9fa184bbed27e3740cdb",
-    "scripts/templates/helper/create-skill-archive.mjs": "3f9a935e8e8c92f30fbea9017fdc11fdb8f924005ec14d65e5bb8f78defc794f",
+    "scripts/templates/helper/create-skill-archive.mjs": "b7278b6e00ddc2bf9cc072137a0e278f78738ea2b70d1d26b655c1fc202cb061",
     "scripts/test-controller-bootstrap.mjs": "4c1fbcc397396bacc6c5a6d7acf70fabd49270b59737a36c38a7c52d9ffa3907",
     "scripts/test-controller-child-bootstrap.mjs": "abb25c05f2da234389a616843369be48af81aadb68b5f95ad03a8004f2a4c8c8",
     "scripts/test-controller-child-policy.mjs": "853d6cbc995074fe3169d8db77d6f12f79e8ab99282275cec5026e9c4576a75e",
