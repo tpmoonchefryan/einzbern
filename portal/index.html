@@ -6525,6 +6525,7 @@ const BOOT = __PORTAL_BOOT__;
     return `<div class="tcrn-search-result-list__item" role="listitem" data-knowledge-id="${esc(record.id)}" data-knowledge-status="removed"><div class="tcrn-document-canvas__section"><strong>${esc(record.subject || record.externalKey || record.id)}</strong><span class="tcrn-text">${esc(t("knowledge.removalBasis"))}: ${esc(removal.basis ?? "—")}</span><span class="tcrn-label-set"><code>${esc(record.id)}</code>${statusBadge(t("knowledge.statusRemoved"), "danger")}<span class="tcrn-text">${esc(removalReasonLabel(removal.reason))}</span><span class="tcrn-text">${esc(removedBy)}</span></span>${successor}</div></div>`;
   };
   const renderKnowledgeView = () => {
+    const libraryUnavailable = typeof BOOT !== "undefined" && BOOT.library === null;
     const focus = rememberFocus($("#knowledge-view-content"));
     const data = state.knowledge;
     const records = Array.isArray(data?.records) ? data.records : [];
@@ -6542,7 +6543,7 @@ const BOOT = __PORTAL_BOOT__;
           : `<article class="tcrn-surface" data-ui="knowledge-body-reader" role="alert"><div class="tcrn-surface__head"><h3>${esc(t("knowledge.bodyTitle"))}</h3></div><div class="tcrn-state-surface">${esc(t("knowledge.bodyUnavailable"))}</div></article>`;
     const statusOptions = [["valid", t("knowledge.statusValid")], ["removed", t("knowledge.statusRemoved")], ["all", t("knowledge.statusAll")]]
       .map(([value, label]) => `<option value="${value}"${state.knowledgeStatus === value ? " selected" : ""}>${esc(label)}</option>`).join("");
-    const filterDisabled = state.librarySwitching || BOOT.library === null ? " disabled" : "";
+    const filterDisabled = state.librarySwitching || libraryUnavailable ? " disabled" : "";
     const statusField = `<label class="tcrn-field" for="knowledge-status"><span class="tcrn-field__label">${esc(t("knowledge.status"))}</span><select class="tcrn-select" id="knowledge-status" data-ui="knowledge-status-filter"${filterDisabled}>${statusOptions}</select></label>${state.knowledgeStatus === "valid" ? "" : `<p class="tcrn-text">${esc(t("knowledge.removedNote"))}</p>`}`;
     const filterField = `${statusField}<label class="tcrn-field"><span class="tcrn-field__label">${esc(t("knowledge.search"))}</span><input class="tcrn-input" id="knowledge-filter" type="search" value="${esc(state.knowledgeQuery)}" placeholder="${esc(t("knowledge.searchPlaceholder"))}" autocomplete="off"${filterDisabled}></label>`;
     // TCRN-CROSS-INIT-053 R46 (I09; I04): a library whose knowledge store was never created answers an
@@ -6574,7 +6575,7 @@ const BOOT = __PORTAL_BOOT__;
       renderKnowledgeView();
     });
     $("#knowledge-status")?.addEventListener("change", async (event) => {
-      if (state.librarySwitching || BOOT.library === null) { event.target.value = state.knowledgeStatus; return; }
+      if (state.librarySwitching || libraryUnavailable) { event.target.value = state.knowledgeStatus; return; }
       state.knowledgeStatus = ["valid", "removed", "all"].includes(event.target.value) ? event.target.value : "valid";
       const read = beginKnowledgeRead(state.knowledgeStatus);
       state.knowledgeBody = null;
