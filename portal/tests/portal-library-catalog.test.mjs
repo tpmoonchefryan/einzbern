@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CLI, cli, scratch, rm, readBoot, readOptions, rawRequest, request } from "./portal-support.mjs";
 import { portalFixture } from "./helpers/portal-fixture.mjs";
+import { loadExecutedDom } from "./ui-presence-support.mjs";
 import { execFileSync } from "node:child_process";
 
 async function waitForFile(path) {
@@ -204,6 +205,81 @@ syncBuiltinESMExports();
   } finally {
     await writeFile(release, "release\n");
     await pendingBoot.catch(() => {});
+  }
+});
+
+test("an HTML boot waits for device preferences before taking its registry snapshot", async t => {
+  const fixture = await scratch("catalog-preference-boot-", "CATALOG-PREFERENCE-BOOT");
+  const server = await portalFixture(t, "catalog-preference-boot-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const hold = join(server.base, "hold-preferences");
+  const reached = join(server.base, "preferences-held");
+  const release = join(server.base, "release-preferences");
+  const preload = join(server.base, "hold-preferences.mjs");
+  await writeFile(preload, `
+import { existsSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CATALOG_PREFERENCE_HOLD)) {
+  writeFileSync(process.env.CATALOG_PREFERENCE_REACHED, "held");
+  const deadline = Date.now() + 30000;
+  while (!existsSync(process.env.CATALOG_PREFERENCE_RELEASE)) {
+    if (Date.now() >= deadline) throw Error("machine preference read timed out");
+    await delay(10);
+  }
+}
+`);
+  const env = {
+    ...process.env,
+    ...fixture.deviceEnv,
+    TCRN_PORTAL_ACTOR: "agent:test-catalog",
+    TCRN_WORKFLOW_CLI: CLI,
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(preload).href}`.trim(),
+    CATALOG_PREFERENCE_HOLD: hold,
+    CATALOG_PREFERENCE_REACHED: reached,
+    CATALOG_PREFERENCE_RELEASE: release,
+  };
+  const { child, url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env });
+  const { boot } = await readBoot(url);
+  assert.equal(boot.libraries.length, 2);
+
+  await writeFile(hold, "hold\n");
+  const pagePromise = loadExecutedDom(fixture, {}, { portal: { child, url }, hold: path => path === "/api/libraries" });
+  try {
+    await waitForFile(reached);
+    for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", new Date(Date.parse(at) + (index + 10) * 1000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    const current = (await request(url, "/api/libraries", readOptions(boot.token))).body;
+    assert.deepEqual(current.libraries, []);
+    assert.equal(current.selected, null);
+    assert.equal(current.epoch, boot.epoch + 1);
+    assert.equal(current.catalogStatus.ok, true);
+
+    await writeFile(release, "release\n");
+    const page = await pagePromise;
+    const late = JSON.parse(page.source.match(/const BOOT = (\{[^\n]*\});/u)[1]);
+    const select = page.document.querySelector("#library-select");
+    const beforeFirstCatalogResponse = {
+      options: [...select.querySelectorAll("option")].map(option => option.textContent),
+      value: select.value || null,
+      disabled: select.disabled,
+    };
+    assert.ok(page.held() > 0, "the first browser catalog response is still held");
+    assert.deepEqual(late.libraries, current.libraries);
+    assert.equal(late.library, current.selected);
+    assert.equal(late.epoch, current.epoch);
+    assert.deepEqual(late.registryStatus, { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" });
+    assert.deepEqual(beforeFirstCatalogResponse, { options: [], value: null, disabled: true });
+
+    page.release();
+    await page.waitForSettled();
+    assert.deepEqual([...select.querySelectorAll("option")].map(option => option.textContent), []);
+    assert.equal(select.value, "");
+    assert.equal(select.disabled, true);
+  } finally {
+    await writeFile(release, "release\n");
+    await pagePromise.catch(() => {});
   }
 });
 

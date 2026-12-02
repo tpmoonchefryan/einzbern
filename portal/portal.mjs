@@ -1082,6 +1082,12 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     const pathname = apiAlias(url.pathname);
     if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       const html = await readFile(join(portalRoot, "index.html"), "utf8");
+      // Preferences may take time to read. Refresh the directory after those awaits so the
+      // HTML snapshot cannot pair an old selection/epoch with a newer registry observed meanwhile.
+      const [locale, theme] = await Promise.all([
+        machineValue("portal.defaultLocale"),
+        machineValue("portal.defaultTheme"),
+      ]);
       const catalogRead = await refreshLibraryCatalog();
       const libraries = catalogRead.entries;
       const library = currentLibrary();
@@ -1097,10 +1103,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         proseRoot: library === null ? null : currentProseRoot(),
         actor: ACTOR,
         proseFiles: PROSE_FILES,
-        machineDefaults: {
-          locale: await machineValue("portal.defaultLocale"),
-          theme: await machineValue("portal.defaultTheme"),
-        },
+        machineDefaults: { locale, theme },
         ...LOCALE_CONTRACT,
       });
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
