@@ -265,3 +265,62 @@ test("a library switch succeeds on its first request after the selected registra
   assert.deepEqual([selected.response.status, selected.body.reasonCode], [200, "PORTAL_LIBRARY_SELECTED"]);
   assert.equal(selected.body.library.projectPath, fixture.second.project);
 });
+
+test("a delayed path match cannot select a registration removed by a confirmed catalog refresh", async t => {
+  const fixture = await scratch("catalog-match-removed-", "CATALOG-MATCH-REMOVED");
+  const server = await portalFixture(t, "catalog-match-removed-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const hold = join(server.base, "match-hold"), ready = join(server.base, "match-ready"), release = join(server.base, "match-release");
+  const hook = join(server.base, "pause-realpath.mjs");
+  await writeFile(hook, `import { syncBuiltinESMExports } from "node:module";
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+const realpath = fs.realpath;
+fs.realpath = async function (path, ...args) {
+  const value = await realpath.call(this, path, ...args);
+  if (path === process.env.CATALOG_MATCH_PATH && existsSync(process.env.CATALOG_MATCH_HOLD)
+      && !existsSync(process.env.CATALOG_MATCH_READY)) {
+    await fs.writeFile(process.env.CATALOG_MATCH_READY, "held");
+    const deadline = Date.now() + 15000;
+    while (!existsSync(process.env.CATALOG_MATCH_RELEASE)) {
+      if (Date.now() >= deadline) throw Error("test gate timed out");
+      await delay(10);
+    }
+  }
+  return value;
+};
+syncBuiltinESMExports();
+`);
+  const { url } = await server.start(["--import", hook, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+    ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog",
+    CATALOG_MATCH_PATH: fixture.second.project, CATALOG_MATCH_HOLD: hold, CATALOG_MATCH_READY: ready, CATALOG_MATCH_RELEASE: release,
+  } });
+  const { boot } = await readBoot(url);
+  const before = (await request(url, "/api/libraries", readOptions(boot.token))).body;
+  assert.equal(before.libraries.length, 2);
+  assert.equal(before.selected.projectPath, fixture.proseRoot);
+  await writeFile(hold, "hold");
+  const pending = request(url, "/api/library", {
+    method: "POST",
+    headers: { ...readOptions(boot.token).headers, "content-type": "application/json" },
+    body: JSON.stringify({ library: fixture.second.project }),
+  });
+  try {
+    await waitForFile(ready);
+    const removed = await cli(["library-unregister", "--project", fixture.second.project, "--at", new Date(Date.parse(at) + 60_000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    const confirmed = (await request(url, "/api/libraries", readOptions(boot.token))).body;
+    assert.deepEqual(confirmed.libraries.map(entry => entry.projectPath), [fixture.proseRoot]);
+    assert.equal(confirmed.selected.projectPath, fixture.proseRoot);
+    await writeFile(release, "release");
+    const late = await pending;
+    assert.deepEqual([late.response.status, late.body.reasonCode], [409, "PORTAL_LIBRARY_CATALOG_SUPERSEDED"]);
+    const knowledge = await request(url, "/api/knowledge", readOptions(boot.token));
+    assert.equal(knowledge.response.status, 200);
+    assert.equal(JSON.parse(knowledge.response.headers.get("x-portal-served-target")).projectPath, fixture.proseRoot);
+  } finally {
+    await writeFile(release, "release");
+    await pending.catch(() => {});
+  }
+});

@@ -1538,9 +1538,17 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested });
         return;
       }
+      const matched = await matchLibrary(catalog, requested);
+      if (!matched) { send(response, 404, { ok: false, reasonCode: "PORTAL_LIBRARY_UNKNOWN", requestedLibrary: requested }); return; }
+      // Path matching may await realpath while another request confirms a newer registry snapshot.
+      // Resolve the matched registration against that current snapshot before making it selectable.
+      const confirmedCatalog = await refreshLibraryCatalog();
+      if (!confirmedCatalog.current) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested }); return; }
+      if (!libraryCatalogStatus.ok) { send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested }); return; }
+      const next = confirmedCatalog.entries.find((entry) => entry.libraryId === matched.libraryId && entry.libraryPath === matched.libraryPath
+        && entry.projectPath === matched.projectPath && (entry.projectId ?? null) === (matched.projectId ?? null));
+      if (!next) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested }); return; }
       const catalogEpoch = selectionEpoch;
-      const next = await matchLibrary(catalog, requested);
-      if (!next) { send(response, 404, { ok: false, reasonCode: "PORTAL_LIBRARY_UNKNOWN", requestedLibrary: requested }); return; }
       try { if (next.chain?.role !== "coordination") proseRootFor(next); } catch (error) {
         send(response, 409, { ok: false, reasonCode: error.reasonCode, ...error.detail });
         return;

@@ -4609,7 +4609,7 @@ const BOOT = __PORTAL_BOOT__;
   // moved to; the page says so above its pages and offers to switch back or to follow, and shows nothing
   // of the other target meanwhile. A write's answer always reaches its receipt.
   const api = async (path, options = {}) => {
-    const { anyTarget = false, retried = false, readOnly = false, target = pageTarget(), ...request } = options;
+    const { anyTarget = false, retried = false, readOnly = false, target = pageTarget(), responseIsCurrent, ...request } = options;
     const read = readOnly || (request.method ?? "GET") === "GET";
     if (path === "/api/settings" && request.method === "POST") {
       if (state.librarySwitching) return { ok: false, reasonCode: "PORTAL_LIBRARY_CHANGED" };
@@ -4633,6 +4633,8 @@ const BOOT = __PORTAL_BOOT__;
     const dropped = () => answered({ ok: false, reasonCode: "PORTAL_ANSWER_DISCARDED", discarded: true, httpStatus: response.status }, served);
     const moved = response.status === 409 && body?.reasonCode === "PORTAL_CONFIGURATION_TARGET_CHANGED" && body.target !== null && typeof body.target === "object" ? body.target : null;
     if (moved !== null && !anyTarget) {
+      const requestStillCurrent = Number.isSafeInteger(target?.epoch) && target.epoch === BOOT.epoch && sameTarget(target);
+      if (!requestStillCurrent || (typeof responseIsCurrent === "function" && !responseIsCurrent())) return dropped();
       if (sameTarget(moved)) {
         if (Number.isSafeInteger(moved.epoch) && moved.epoch > BOOT.epoch) BOOT.epoch = moved.epoch;
         if (read && !retried) return api(path, { ...options, retried: true });
@@ -6589,7 +6591,7 @@ const BOOT = __PORTAL_BOOT__;
       state.knowledge = { ok: false, reasonCode: "PORTAL_KNOWLEDGE_READ_PENDING", records: [], status: read.status };
       renderKnowledgeView();
       try {
-        const knowledge = await api(knowledgePath(read.status), { target: read.target });
+        const knowledge = await api(knowledgePath(read.status), { target: read.target, responseIsCurrent: () => knowledgeReadIsCurrent(read) });
         if (!knowledgeReadIsCurrent(read) || unkept(knowledge)) return;
         state.knowledge = knowledge;
       } catch (error) {
@@ -7400,7 +7402,7 @@ const BOOT = __PORTAL_BOOT__;
     refreshWork();
     refreshRegistry();
     try {
-      const [settings, vocabularyResult, status, commandsResult, machine, modelPolicy, knowledge, variables] = await Promise.all([api("/api/settings"), api("/api/vocabulary"), api("/api/status"), api("/api/commands"), api("/api/machine-settings"), api(`/api/model-policy?host=${encodeURIComponent(policyTarget.host)}`, { anyTarget: true }), api(knowledgePath(knowledgeRead.status), { target: knowledgeRead.target }), api("/api/variables")]);
+      const [settings, vocabularyResult, status, commandsResult, machine, modelPolicy, knowledge, variables] = await Promise.all([api("/api/settings"), api("/api/vocabulary"), api("/api/status"), api("/api/commands"), api("/api/machine-settings"), api(`/api/model-policy?host=${encodeURIComponent(policyTarget.host)}`, { anyTarget: true }), api(knowledgePath(knowledgeRead.status), { target: knowledgeRead.target, responseIsCurrent: () => knowledgeReadIsCurrent(knowledgeRead) }), api("/api/variables")]);
       if ((state.libraryEpoch || 0) !== epoch || state.settingsRead !== read) return;
       if (modelPolicyReadCurrent(policyTarget)) acceptModelPolicyRead(policyTarget, modelPolicy);
       if (unkept(settings, vocabularyResult, status, commandsResult, machine, variables)) return;

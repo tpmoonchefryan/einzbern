@@ -250,6 +250,67 @@ if (!MUTATION) test("R46 I10: another tab's switch is named on this page, which 
   }
 });
 
+if (!MUTATION) test("R46 I10: a delayed target-change answer cannot restore a removed library notice after the registry empties", async () => {
+  const fixture = await scratch("tcrn-r46-i10-empty-late-notice-");
+  const page = await loadExecutedDom(fixture);
+  const pending = Promise.withResolvers();
+  try {
+    const { document } = page;
+    const boot = JSON.parse(page.source.match(/const BOOT = (\{[^\n]*\});/u)[1]);
+    const otherTab = await page.serverRequest("/api/library", {
+      method: "POST",
+      headers: { "x-portal-token": boot.token, "content-type": "application/json" },
+      body: JSON.stringify({ library: fixture.second.project }),
+    });
+    assert.equal((await otherTab.json()).reasonCode, "PORTAL_LIBRARY_SELECTED");
+    const oldFetch = page.window.fetch;
+    let held;
+    page.window.fetch = async (path, options = {}) => {
+      const response = await oldFetch(path, options);
+      if (String(path) !== "/api/knowledge?status=all" || held !== undefined) return response;
+      held = { status: response.status, body: await response.json() };
+      await pending.promise;
+      return { status: response.status, headers: response.headers, json: async () => held.body };
+    };
+    const filter = document.querySelector('[data-ui="knowledge-status-filter"]');
+    filter.value = "all";
+    filter.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await waitFor(() => held?.body, "the delayed target-change response");
+    assert.equal(held.status, 409);
+    assert.equal(held.body.reasonCode, "PORTAL_CONFIGURATION_TARGET_CHANGED");
+    assert.equal(held.body.target.projectPath, fixture.second.project);
+    for (const project of [fixture.proseRoot, fixture.second.project]) {
+      const removed = await cli(["library-unregister", "--project", project, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    const targetNotice = () => document.querySelector("#target-notice");
+    const selection = () => ({
+      optionCount: document.querySelector("#library-select").querySelectorAll("option").length,
+      tooltip: document.querySelector("#library-select").title,
+      label: document.querySelector("#rail-workspace-label").textContent,
+      notice: targetNotice().textContent,
+      hidden: targetNotice().hidden,
+    });
+    await waitFor(() => selection().optionCount === 0 && selection().label === "", "the empty registry to clear the switcher");
+    await page.waitForSettled();
+    const cleared = selection();
+    assert.equal(cleared.hidden, true);
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    await page.waitForSettled();
+    const after = selection();
+    assert.deepEqual(after, cleared, "a delayed target-change response cannot restore an action or label for a removed library");
+  } finally {
+    pending.resolve();
+    await closePage(page, fixture);
+  }
+});
+
 
 
 // TCRN-CROSS-INIT-053 R46 (I10): an answer that comes back after the page has left its library is dropped,
