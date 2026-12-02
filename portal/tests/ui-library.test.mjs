@@ -799,6 +799,66 @@ if (!MUTATION) test("INIT-113 FILTER: delayed and failed knowledge reads cannot 
 });
 
 
+if (!MUTATION) test("INIT-113 FILTER: a current knowledge read retries a reselected library with its confirmed epoch", async () => {
+  const fixture = await scratch("tcrn-init113-filter-same-epoch-");
+  await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+  const record = await cli([
+    "knowledge-create", "--workspace", fixture.workspace, "--at", nextAt(), "--external-key", "INIT113-FILTER-SAME-EPOCH",
+    "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "lesson",
+    "--subject", "Current filter after same-library reselect", "--summary", "A card remains visible after the server confirms a new selection epoch.", "--snippet", "epoch retry",
+    "--accountable-owner-id", "owner:portal", "--source-references", "evidence://fixture/init113-filter-same-epoch", "--retrieval", "default", "--freshness", "fresh",
+    "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card remains valid after reselecting the same library.",
+  ], fixture.deviceEnv);
+  assert.equal(record.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  const page = await loadExecutedDom(fixture);
+  try {
+    const { document, window } = page;
+    document.querySelector('[data-page-target="dashboard"]')?.click();
+    document.querySelector('[data-workspace-tab="knowledge"]')?.click();
+    const card = () => document.querySelector(`#knowledge-view-content [data-knowledge-id="${record.id}"]`);
+    await waitFor(card, "the valid card before the same-library reselect");
+    const boot = JSON.parse(page.source.match(/const BOOT = (\{[^\n]*\});/u)[1]);
+    const before = { epoch: boot.epoch, libraryId: boot.library.libraryId, projectPath: boot.library.projectPath, projectId: boot.library.configurationProjectId };
+    const reselected = await page.serverRequest("/api/library", {
+      method: "POST",
+      headers: { "x-portal-token": boot.token, "content-type": "application/json" },
+      body: JSON.stringify({ library: boot.library.projectPath }),
+    });
+    assert.equal(reselected.status, 200);
+    const moved = await reselected.json();
+    assert(moved.epoch > before.epoch);
+    assert.deepEqual([moved.library.libraryId, moved.library.projectPath, moved.library.configurationProjectId],
+      [before.libraryId, before.projectPath, before.projectId]);
+
+    const originalFetch = window.fetch;
+    const requests = [];
+    window.fetch = async (path, options = {}) => {
+      const response = await originalFetch(path, options);
+      if (String(path) === "/api/knowledge?status=all") {
+        const body = await response.clone().json();
+        requests.push({ sentEpoch: JSON.parse(options.headers["x-configuration-target"]).epoch, status: response.status, containsCard: body.records?.some((entry) => entry.id === record.id) ?? false });
+      }
+      return response;
+    };
+    const filter = document.querySelector('[data-ui="knowledge-status-filter"]');
+    filter.value = "all";
+    filter.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => requests.length === 2, "the same-target request and epoch refresh retry");
+    await page.waitForSettled();
+    const current = await page.serverRequest("/api/knowledge?status=all", {
+      headers: { "x-portal-token": boot.token, "x-configuration-target": JSON.stringify({ ...before, epoch: moved.epoch }) },
+    });
+    const currentBody = await current.json();
+    assert.equal(current.status, 200);
+    assert(currentBody.records.some((entry) => entry.id === record.id), "the current API result contains the card");
+    assert.deepEqual(requests.map(({ sentEpoch, status }) => [sentEpoch, status]), [[before.epoch, 409], [moved.epoch, 200]]);
+    assert.equal(requests[1].containsCard, true);
+    assert.equal(filter.value, "all");
+    assert.ok(card(), "the current All filter renders the valid card");
+  } finally { await closePage(page, fixture); }
+});
+
+
 if (!MUTATION) test("INIT-113 FILTER: a pending library switch disables and ignores the old library's status filter", async () => {
   const fixture = await scratch("tcrn-init113-filter-switch-");
   const makeCard = async (workspace, externalKey, subject) => cli([

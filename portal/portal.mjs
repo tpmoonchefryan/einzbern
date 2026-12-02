@@ -206,8 +206,10 @@ async function refreshLibraryCatalog() {
         selectedConfigurationProjectId = selectedLibrary?.projectId ?? null;
         selectionEpoch += 1;
       }
-      syncRequestContextToSelection();
     }
+    // A successful empty registry is current too. Even if this request captured an old
+    // selection, its boot/read context must follow the confirmed null selection.
+    syncRequestContextToSelection();
   } catch (error) {
     if (readSequence !== libraryCatalogReadSequence) {
       syncRequestContextToSelection();

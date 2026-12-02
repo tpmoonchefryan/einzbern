@@ -4607,7 +4607,8 @@ const BOOT = __PORTAL_BOOT__;
   // switch elsewhere came back or was refused (PC-3): the page takes the epoch, and a refused read is
   // asked again once without a notice. A selection another tab moved is refused (409) with the target it
   // moved to; the page says so above its pages and offers to switch back or to follow, and shows nothing
-  // of the other target meanwhile. A write's answer always reaches its receipt.
+  // of the other target meanwhile. A refused same-target read retries once with its captured
+  // registration and the epoch just confirmed by the server. A write's answer always reaches its receipt.
   const api = async (path, options = {}) => {
     const { anyTarget = false, retried = false, readOnly = false, target = pageTarget(), responseIsCurrent, ...request } = options;
     const read = readOnly || (request.method ?? "GET") === "GET";
@@ -4639,7 +4640,7 @@ const BOOT = __PORTAL_BOOT__;
       if (!requestStillCurrent || !movedEpochIsCurrent) return dropped();
       if (sameTarget(moved)) {
         if (Number.isSafeInteger(moved.epoch) && moved.epoch > BOOT.epoch) BOOT.epoch = moved.epoch;
-        if (read && !retried) return api(path, { ...options, retried: true });
+        if (read && !retried) return api(path, { ...options, target: { ...target, epoch: BOOT.epoch }, retried: true });
       } else {
         showTargetNotice(moved);
         return answered({ ...body, httpStatus: response.status, selectionMoved: true }, served);

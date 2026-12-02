@@ -142,6 +142,70 @@ test("a successful empty registry clears Atelier selection and refuses old selec
   assert.equal((await cli(["library-list"], fixture.deviceEnv)).entries.length, 0, "the refused write leaves the directory empty");
 });
 
+test("a pending HTML boot follows a later confirmed empty registry", async t => {
+  const fixture = await scratch("catalog-empty-boot-race-", "CATALOG-EMPTY-BOOT-RACE");
+  const server = await portalFixture(t, "catalog-empty-boot-race-server-");
+  t.after(async () => { await server.cleanup(); await rm(fixture.base, { recursive: true, force: true }); });
+  const ready = join(server.base, "html-held"), hold = join(server.base, "hold-html"), release = join(server.base, "release-html");
+  const hook = join(server.base, "hold-html.mjs");
+  const html = fileURLToPath(new URL("../index.html", import.meta.url));
+  await writeFile(hook, `
+import { syncBuiltinESMExports } from "node:module";
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+const original = fs.readFile;
+fs.readFile = async function (path, ...args) {
+  const value = await original.call(this, path, ...args);
+  if (path === process.env.CATALOG_BOOT_HTML && existsSync(process.env.CATALOG_BOOT_HOLD) && !existsSync(process.env.CATALOG_BOOT_READY)) {
+    await fs.writeFile(process.env.CATALOG_BOOT_READY, "held");
+    const deadline = Date.now() + 12000;
+    while (!existsSync(process.env.CATALOG_BOOT_RELEASE)) {
+      if (Date.now() >= deadline) throw Error("HTML boot gate timed out");
+      await delay(10);
+    }
+  }
+  return value;
+};
+syncBuiltinESMExports();
+`);
+  const { url } = await server.start(["--import", hook, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+    ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: CLI,
+    CATALOG_BOOT_HTML: html, CATALOG_BOOT_READY: ready, CATALOG_BOOT_HOLD: hold, CATALOG_BOOT_RELEASE: release,
+  } });
+  const { boot } = await readBoot(url);
+  assert.equal(boot.library.projectPath, fixture.proseRoot);
+  await writeFile(hold, "hold\n");
+  const pendingBoot = (async () => {
+    const htmlPage = await (await fetch(url)).text();
+    assert.ok(!htmlPage.includes("__PORTAL_BOOT__"));
+    return JSON.parse(htmlPage.match(/const BOOT = (\{.*\});/u)[1]);
+  })();
+  try {
+    await waitForFile(ready);
+    for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
+      const removed = await cli(["library-unregister", "--project", projectPath, "--at", new Date(Date.parse(at) + (index + 10) * 1000).toISOString(), "--yes", "true"], fixture.deviceEnv);
+      assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+    }
+    const current = (await request(url, "/api/libraries", readOptions(boot.token))).body;
+    assert.deepEqual(current.libraries, []);
+    assert.equal(current.selected, null);
+    assert.equal(current.catalogStatus.ok, true);
+
+    await writeFile(release, "release\n");
+    const late = await pendingBoot;
+    assert.deepEqual(late.libraries, []);
+    assert.deepEqual(late.registryStatus, { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" });
+    assert.equal(late.library, null);
+    assert.equal(late.libraryName, null);
+    assert.equal(late.workspace, null);
+    assert.equal(late.epoch, current.epoch);
+  } finally {
+    await writeFile(release, "release\n");
+    await pendingBoot.catch(() => {});
+  }
+});
+
 test("a delayed positive catalog read cannot restore registrations after a newer empty read", async t => {
   const fixture = await scratch("catalog-stale-positive-", "CATALOG-STALE-POSITIVE");
   const server = await portalFixture(t, "catalog-stale-positive-server-");
