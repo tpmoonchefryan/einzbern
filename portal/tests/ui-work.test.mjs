@@ -253,7 +253,7 @@ if (!MUTATION) {
   // starts first and does not await; that read renders the work view and nothing else.
   test("SUB-416 (STORY-510): refresh's shared wait leaves /api/work out, and the work view reads it on its own", async () => {
     const source = await readFile(join(portalRoot, "index.html"), "utf8");
-    const refresh = source.match(/\n {2}const refresh = async \(\) => \{\n([\s\S]*?)\n {2}\};\n/u)?.[1] ?? "";
+    const refresh = source.match(/\n {2}const refresh = async \(\{ allowDuringSwitch = false \} = \{\}\) => \{\n([\s\S]*?)\n {2}\};\n/u)?.[1] ?? "";
     assert.match(refresh, /refreshWork\(\);[\s\S]*await Promise\.all\(\[/u, "refresh starts the work read, then waits for the other views' reads together");
     assert.doesNotMatch(refresh, /\/api\/work|await refreshWork/u, "neither /api/work nor the work read is in that wait");
     assert.equal(source.split('api("/api/work")').length - 1, 1, "the page asks for /api/work in one place");

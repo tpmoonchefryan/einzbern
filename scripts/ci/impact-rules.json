@@ -2024,7 +2024,7 @@
     "portal/tests/ui-library.test.mjs": "e61de8a9411bcb6bace1bdcd9448a5580b4d1588c9577373b0e2ce26290c4978",
     "portal/tests/ui-presence-support.mjs": "1fcbb4f719ba2a9ece3b940ee85f64e89f5191a5359c9da224f41fc518de83ed",
     "portal/tests/ui-presence.test.mjs": "52d5de5a8a29626be64fb30fe251c8da8b8ae4a04cc1d98021814e05c65a7f7d",
-    "portal/tests/ui-work.test.mjs": "252fc0dbac8f0956c1f7a26f2ad3766ecad67b676dfa3b8d4b95e98c5f919f77",
+    "portal/tests/ui-work.test.mjs": "01b0302da6ae8935e2a49c1324b9b1007a3874d3776552254c6261f26ebb699c",
     "portal/tokens.css": "118c6e45b8698a45a551226deb865d5bee71f64d0f787550751489aae2c891c9",
     "schemas/actor-attestation-v1.schema.json": "ca4dca32ecad5eca1cfdc5a969c67f3ec2ba50120648f49472158b4042bf473c",
     "schemas/assignment-v1.schema.json": "b99e3d9a426dc0006b22b63fa4920c0ac72cab8d1fd8d68d20994ef12f66af26",
