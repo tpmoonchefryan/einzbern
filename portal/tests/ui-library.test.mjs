@@ -348,9 +348,43 @@ if (!MUTATION) test("INIT-113 REGISTRY: an empty registry clears the library swi
     await waitFor(() => selector.querySelectorAll("option").length === 0, "the switcher to clear after the empty registry is confirmed");
     await page.waitForSettled();
     assert.equal(selector.value, "");
+    assert.equal(selector.title, "");
     assert.equal(page.document.querySelector("#rail-workspace-label").textContent, "");
     assert.ok(page.document.querySelector("#library-registry-list [data-registry-empty]"));
     assert.equal(page.document.querySelector("#library-registry-list [data-registry-refresh-status]"), null);
+  } finally { await closePage(page, fixture); }
+});
+
+
+if (!MUTATION) test("INIT-113 REGISTRY: an externally removed selected library is not kept as the page target", async () => {
+  const fixture = await scratch("tcrn-init113-registry-selected-removed-");
+  const page = await loadExecutedDom(fixture);
+  try {
+    await page.waitForSettled();
+    const selector = page.document.querySelector("#library-select");
+    const previousLabel = page.document.querySelector("#rail-workspace-label").textContent;
+    assert.notEqual(previousLabel, "");
+    const removed = await cli(["library-unregister", "--project", fixture.proseRoot, "--at", nextAt(), "--yes", "true"], fixture.deviceEnv);
+    assert.equal(removed.reasonCode, "LIBRARY_UNREGISTERED");
+
+    page.document.querySelector('[data-page-target="settings"]').click();
+    page.document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = page.document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    await waitFor(() => selector.querySelectorAll("option").length > 0 && page.document.querySelector("#rail-workspace-label").textContent !== previousLabel, "the removed selection to be replaced by the current registered selection");
+    await page.waitForSettled();
+    assert.ok([...selector.querySelectorAll("option")].some((option) => option.value === fixture.second.project));
+    assert.notEqual(selector.value, fixture.proseRoot);
+    assert.notEqual(selector.title, previousLabel);
+    assert.notEqual(page.document.querySelector("#rail-workspace-label").textContent, previousLabel);
+    if (selector.value === "") {
+      assert.equal(selector.disabled, false, "the remaining library can be selected when the server has no registered selection");
+      assert.equal(page.document.querySelector("#library-registry-list [data-registry-selected]"), null);
+    } else {
+      assert.equal(selector.value, fixture.second.project);
+      assert.ok(page.document.querySelector("#library-registry-list [data-registry-selected]"));
+    }
   } finally { await closePage(page, fixture); }
 });
 
@@ -529,7 +563,9 @@ if (!MUTATION) test("INIT-113 REGISTRY: a late selection receipt cannot restore 
     }
 
     themeGate.resolve();
-    await waitFor(() => snapshot().options === 0 && snapshot().label === "", "the current empty registry to clear the switcher and rail");
+    await waitFor(() => snapshot().options === 0, "the current empty registry to clear the switcher");
+    await page.waitForSettled();
+    assert.equal(snapshot().label, "", "the current empty registry clears the rail");
     selectionGate.resolve();
     await page.waitForSettled();
     assert.deepEqual(snapshot(), { rows: 0, options: 0, label: "" }, "the old successful selection cannot restore a removed library");
@@ -749,6 +785,74 @@ if (!MUTATION) test("INIT-113 FILTER: a pending library switch disables and igno
   } finally { await closePage(page, fixture); }
 });
 
+
+
+if (!MUTATION) test("INIT-113 FILTER: an ordinary settings refresh during a pending switch cannot restore the old library's cards", async () => {
+  const fixture = await scratch("tcrn-init113-filter-refresh-switch-");
+  const makeCard = async (workspace, externalKey, subject) => {
+    await cli(["knowledge-init", "--workspace", workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+    return cli([
+      "knowledge-create", "--workspace", workspace, "--at", nextAt(), "--external-key", externalKey,
+      "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "review",
+      "--subject", subject, "--summary", "A card used to verify overlapping settings refresh and library selection.", "--snippet", "settings refresh library switch",
+      "--accountable-owner-id", "owner:portal", "--source-references", `evidence://fixture/${externalKey.toLowerCase()}`, "--retrieval", "default", "--freshness", "fresh",
+      "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card belongs to one registered library.",
+    ], fixture.deviceEnv);
+  };
+  const first = await makeCard(fixture.workspace, "INIT113-FILTER-REFRESH-A", "First library overlap card");
+  const second = await makeCard(fixture.second.library, "INIT113-FILTER-REFRESH-B", "Second library overlap card");
+  assert.equal(first.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  assert.equal(second.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+  const page = await loadExecutedDom(fixture);
+  let releaseWrite;
+  const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+  try {
+    const { document, window } = page;
+    document.querySelector('[data-page-target="dashboard"]')?.click();
+    document.querySelector('[data-workspace-tab="knowledge"]')?.click();
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${first.id}"]`), "the first library's card");
+
+    document.querySelector('[data-page-target="settings"]').click();
+    document.querySelector('[data-setting-group="atelier"]').click();
+    const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+    const nativeFetch = window.fetch;
+    let themeBody;
+    window.fetch = async (path, options = {}) => {
+      const response = await nativeFetch(path, options);
+      if (path !== "/api/machine-settings" || options.method !== "POST") return response;
+      themeBody = await response.json();
+      await writeGate;
+      return { status: response.status, headers: response.headers, json: async () => themeBody };
+    };
+    theme.value = theme.value === "dark" ? "light" : "dark";
+    theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => themeBody !== undefined, "the completed machine-theme write response");
+
+    page.hold((path) => path === "/api/library");
+    const selector = document.querySelector("#library-select");
+    selector.value = fixture.second.project;
+    selector.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => page.held() === 1, "the pending selection of the second library");
+    assert.deepEqual([...document.querySelectorAll("#knowledge-view-content [data-knowledge-id]")], []);
+
+    const requestOffset = page.requests.length;
+    releaseWrite();
+    await page.waitForSettled();
+    const during = [...document.querySelectorAll("#knowledge-view-content [data-knowledge-id]")].map((row) => row.dataset.knowledgeId);
+    assert.deepEqual(during, [], "the ordinary refresh cannot put the first library's card back while the second selection is pending");
+    assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]').disabled, true);
+    assert.equal(page.requests.slice(requestOffset).some((path) => path.startsWith("/api/knowledge")), false, "the refresh is deferred instead of reading the old target");
+
+    assert.equal(page.release({ where: (path) => path === "/api/library" }), 1);
+    await waitFor(() => document.querySelector(`#knowledge-view-content [data-knowledge-id="${second.id}"]`), "the second library's card after selection settles");
+    await page.waitForSettled();
+    assert.equal(document.querySelector(`#knowledge-view-content [data-knowledge-id="${first.id}"]`), null);
+  } finally {
+    releaseWrite();
+    page.release();
+    await closePage(page, fixture);
+  }
+});
 
 
 // TCRN-CROSS-INIT-053 R45 (U15): the desktop rail has the published SideNavCollapseButton beside the

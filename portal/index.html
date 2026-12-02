@@ -4451,7 +4451,7 @@ const BOOT = __PORTAL_BOOT__;
   const systemTheme = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   let followSystemTheme = storedTheme === null && machineTheme === "system";
   if (storedTheme === null && machineTheme !== null) document.documentElement.dataset.tcrnTheme = machineTheme === "system" ? (systemTheme?.matches ? "dark" : "light") : machineTheme;
-  const state = { locale: storedLocale ?? (Object.keys(LOCALES).includes(BOOT.machineDefaults?.locale) ? BOOT.machineDefaults.locale : null) ?? BOOT.defaultLocale ?? "en", theme: document.documentElement.dataset.tcrnTheme, page: "dashboard", dashboardTab: "overview", settingGroup: "general", customRuleEditing: "", collections: { "models.category": { draft: null, dirty: false, findings: [], refusal: null }, "models.tiers": { draft: null, dirty: false, findings: [], refusal: null } }, collectionFocus: null, transientTargetTimer: null, settings: null, machineSettings: null, configBackups: null, modelPolicy: null, modelPolicyHost: "codex", modelPolicyDrafts: new Map(), modelPolicyWrites: new Map(), modelPolicyRead: 0, modelPolicyReadTarget: null, modelPolicyReadPending: false, modelPolicyLibraryId: BOOT.library?.libraryId ?? null, variables: null, vocabulary: null, status: null, work: null, workRead: { library: 0, readingFor: null, again: false }, knowledge: null, knowledgeRead: 0, knowledgeQuery: "", knowledgeStatus: "valid", knowledgeBody: null, registryStatus: BOOT.registryStatus ?? { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" }, gates: [], gateResponse: null, lastGateRun: null, commands: [], selectedVocabulary: "conferenceTypes", receipt: null, operationDetailsOpen: false, agentsText: "", reconciliation: null, rules: null, pendingSection: "", searchIndex: [], searchResults: [], searchSelection: 0 };
+  const state = { locale: storedLocale ?? (Object.keys(LOCALES).includes(BOOT.machineDefaults?.locale) ? BOOT.machineDefaults.locale : null) ?? BOOT.defaultLocale ?? "en", theme: document.documentElement.dataset.tcrnTheme, page: "dashboard", dashboardTab: "overview", settingGroup: "general", customRuleEditing: "", collections: { "models.category": { draft: null, dirty: false, findings: [], refusal: null }, "models.tiers": { draft: null, dirty: false, findings: [], refusal: null } }, collectionFocus: null, transientTargetTimer: null, settings: null, machineSettings: null, configBackups: null, modelPolicy: null, modelPolicyHost: "codex", modelPolicyDrafts: new Map(), modelPolicyWrites: new Map(), modelPolicyRead: 0, modelPolicyReadTarget: null, modelPolicyReadPending: false, modelPolicyLibraryId: BOOT.library?.libraryId ?? null, variables: null, vocabulary: null, status: null, work: null, workRead: { library: 0, readingFor: null, again: false }, knowledge: null, knowledgeRead: 0, knowledgeQuery: "", knowledgeStatus: "valid", knowledgeBody: null, librarySwitching: false, refreshAfterSwitch: false, registryStatus: BOOT.registryStatus ?? { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" }, gates: [], gateResponse: null, lastGateRun: null, commands: [], selectedVocabulary: "conferenceTypes", receipt: null, operationDetailsOpen: false, agentsText: "", reconciliation: null, rules: null, pendingSection: "", searchIndex: [], searchResults: [], searchSelection: 0 };
   let registryReadSequence = 0;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -7275,13 +7275,17 @@ const BOOT = __PORTAL_BOOT__;
     }).join("");
     select.value = selected; select.disabled = state.librarySwitching || state.settingsWritePending;
   };
-  const loadLibraries = (libraries = BOOT.libraries || []) => {
+  const loadLibraries = (libraries = BOOT.libraries || [], selected = BOOT.library) => {
     BOOT.libraries = libraries;
     const select = $("#library-select");
-    const current = BOOT.library?.projectPath;
-    select.innerHTML = libraries.map((library) => `<option value="${esc(library.projectPath)}" title="${esc(libraryLabel(library))}" ${library.projectPath === current ? "selected" : ""}>${esc(libraryLabel(library))}</option>`).join("");
-    select.disabled = libraries.length < 2;
-    select.title = BOOT.library ? libraryLabel(BOOT.library) : "";
+    const currentLibrary = selected && libraries.find((library) => sameLibraryRegistration(library, selected));
+    const current = currentLibrary?.projectPath ?? "";
+    const emptySelection = !current && libraries.length > 0 ? '<option value="" selected hidden></option>' : "";
+    select.innerHTML = emptySelection + libraries.map((library) => `<option value="${esc(library.projectPath)}" title="${esc(libraryLabel(library))}" ${library.projectPath === current ? "selected" : ""}>${esc(libraryLabel(library))}</option>`).join("");
+    if (current) select.value = current;
+    else select.value = "";
+    select.disabled = libraries.length === 0 || (libraries.length < 2 && Boolean(currentLibrary));
+    select.title = currentLibrary ? libraryLabel(currentLibrary) : "";
   };
   // TCRN-CROSS-SUB-416 (TCRN-CROSS-STORY-510): the work view reads on its own. A large library's
   // /api/work takes as long as its pages do, and no other view waits for it: status, settings, the
@@ -7378,14 +7382,19 @@ const BOOT = __PORTAL_BOOT__;
     showReceipt(result);
     await refreshWork();
   });
-  const refresh = async () => {
+  const refresh = async ({ allowDuringSwitch = false } = {}) => {
+    if (state.librarySwitching && !allowDuringSwitch) {
+      state.refreshAfterSwitch = true;
+      void refreshRegistry();
+      return;
+    }
     clearTransientTarget();
     state.promptLanguageDraft = null;
     const epoch = state.libraryEpoch || 0;
     void loadConfigBackups();
     const read = (state.settingsRead || 0) + 1;
     state.settingsRead = read;
-    const knowledgeRead = beginKnowledgeRead(state.knowledgeStatus, true);
+    const knowledgeRead = beginKnowledgeRead(state.knowledgeStatus, allowDuringSwitch);
     const policyTarget = beginModelPolicyRead();
     renderModelPolicy(); renderModelCategories(); renderModelTiers();
     refreshWork();
@@ -7541,14 +7550,24 @@ const BOOT = __PORTAL_BOOT__;
     state.registryStatus = result.catalogStatus;
     BOOT.libraries = state.registry;
     if (state.unregisterPlan && !state.registry.some((library) => library.projectPath === state.unregisterPlan.entry?.projectPath)) state.unregisterPlan = null;
-    loadLibraries(state.registry);
+    const current = BOOT.library && state.registry.some((library) => sameLibraryRegistration(library, BOOT.library)) ? BOOT.library : null;
+    loadLibraries(state.registry, current);
     return true;
   };
   const applyRegistryListing = async (result) => {
     if (!syncRegistrySnapshot(result)) return false;
-    const selected = result.selected ?? null;
+    const candidate = result.selected ?? null;
+    const selected = candidate && state.registry.some((library) => sameLibraryRegistration(library, candidate)) ? candidate : null;
     const observedEpoch = Number.isSafeInteger(result.epoch) ? result.epoch : result.servedTarget?.epoch ?? BOOT.epoch;
     const epoch = Math.max(Number.isSafeInteger(BOOT.epoch) ? BOOT.epoch : 0, observedEpoch);
+    const currentRegistered = BOOT.library !== null && state.registry.some((library) => sameLibraryRegistration(library, BOOT.library));
+    if (BOOT.library !== null && !currentRegistered && selected !== null) {
+      state.libraryEpoch = (state.libraryEpoch || 0) + 1;
+      state.settingsRead = (state.settingsRead || 0) + 1;
+      state.knowledgeRead += 1;
+      await adoptSelection({ library: selected, epoch, libraries: state.registry });
+      return true;
+    }
     if (selected === null && BOOT.library !== null) {
       state.libraryEpoch = (state.libraryEpoch || 0) + 1;
       state.settingsRead = (state.settingsRead || 0) + 1;
@@ -7908,7 +7927,7 @@ const BOOT = __PORTAL_BOOT__;
     loadLibraries(Array.isArray(libraries) ? libraries : BOOT.libraries);
     state.workspaceLabelPage = null; renderWorkspaceLabel(); $("#workspace-label").title = BOOT.workspace;
     applyRailIdentity(); resetCollections(); leaveWork();
-    await refresh(); await refreshGates(); await loadAgents();
+    await refresh({ allowDuringSwitch: true }); await refreshGates(); await loadAgents();
   };
   // Another Atelier tab moved the selection this page shows: the notice names both, and the page shows
   // nothing of the other target until the reader switches back or follows it.
@@ -7940,6 +7959,10 @@ const BOOT = __PORTAL_BOOT__;
     renderConfigurationTargets();
     renderKnowledgeView();
     renderModelPolicy(); renderModelCategories(); renderModelTiers();
+    if (state.refreshAfterSwitch) {
+      state.refreshAfterSwitch = false;
+      void refresh();
+    }
   };
   // Switch back: select this page's registration again, and its configuration target when it was another.
   const switchBack = async () => {
