@@ -4633,8 +4633,10 @@ const BOOT = __PORTAL_BOOT__;
     const dropped = () => answered({ ok: false, reasonCode: "PORTAL_ANSWER_DISCARDED", discarded: true, httpStatus: response.status }, served);
     const moved = response.status === 409 && body?.reasonCode === "PORTAL_CONFIGURATION_TARGET_CHANGED" && body.target !== null && typeof body.target === "object" ? body.target : null;
     if (moved !== null && !anyTarget) {
-      const requestStillCurrent = Number.isSafeInteger(target?.epoch) && target.epoch === BOOT.epoch && sameTarget(target);
-      if (!requestStillCurrent || (typeof responseIsCurrent === "function" && !responseIsCurrent())) return dropped();
+      const requestStillCurrent = sameTarget(target) && (typeof responseIsCurrent !== "function" || responseIsCurrent());
+      const movedEpochIsCurrent = Number.isSafeInteger(moved.epoch) && Number.isSafeInteger(BOOT.epoch)
+        && (sameTarget(moved) ? moved.epoch >= BOOT.epoch : moved.epoch > BOOT.epoch);
+      if (!requestStillCurrent || !movedEpochIsCurrent) return dropped();
       if (sameTarget(moved)) {
         if (Number.isSafeInteger(moved.epoch) && moved.epoch > BOOT.epoch) BOOT.epoch = moved.epoch;
         if (read && !retried) return api(path, { ...options, retried: true });
