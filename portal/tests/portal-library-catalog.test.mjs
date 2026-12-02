@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CLI, cli, scratch, rm, readBoot, readOptions, request } from "./portal-support.mjs";
+import { CLI, cli, scratch, rm, readBoot, readOptions, rawRequest, request } from "./portal-support.mjs";
 import { portalFixture } from "./helpers/portal-fixture.mjs";
 import { execFileSync } from "node:child_process";
 
@@ -177,7 +177,8 @@ syncBuiltinESMExports();
   assert.equal(boot.library.projectPath, fixture.proseRoot);
   await writeFile(hold, "hold\n");
   const pendingBoot = (async () => {
-    const htmlPage = await (await fetch(url)).text();
+    const htmlPage = (await rawRequest(url, "/")).body;
+    assert.equal(typeof htmlPage, "string");
     assert.ok(!htmlPage.includes("__PORTAL_BOOT__"));
     return JSON.parse(htmlPage.match(/const BOOT = (\{.*\});/u)[1]);
   })();
