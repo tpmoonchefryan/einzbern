@@ -40,8 +40,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
   "currentSources": [
     {
       "path": "portal/index.html",
-      "bytes": 547225,
-      "sha256": "7bdc074e849d9a19453f63eda5c70ceca4efa14cb0b57889656285d89c0a5a7e"
+      "bytes": 548756,
+      "sha256": "5c6f32d90627d5d6f8280dd91c9c55e91108e0938eab4209a8cae7faaedbf84e"
     },
     {
       "path": "portal/locales.js",
@@ -100,8 +100,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-work.test.mjs",
-      "bytes": 71825,
-      "sha256": "252fc0dbac8f0956c1f7a26f2ad3766ecad67b676dfa3b8d4b95e98c5f919f77"
+      "bytes": 71863,
+      "sha256": "01b0302da6ae8935e2a49c1324b9b1007a3874d3776552254c6261f26ebb699c"
     },
     {
       "path": "portal/tests/ui-configuration.test.mjs",
@@ -110,8 +110,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-library.test.mjs",
-      "bytes": 65228,
-      "sha256": "c3883458f763d22f62ffbb90d8f7a63d41c6e0914072ecfdac605675486ba3d7"
+      "bytes": 71942,
+      "sha256": "e61de8a9411bcb6bace1bdcd9448a5580b4d1588c9577373b0e2ce26290c4978"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",
@@ -189,7 +189,7 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
       "const modelPolicyPendingFor = (host) => state.modelPolicyReadPending === true && state.modelPolicyReadTarget?.host === host && modelPolicyReadCurrent(state.modelPolicyReadTarget);",
       "const readiness = state.modelPolicy?.selectedHost === host ? state.modelPolicy.peerReadiness : null;",
       "const registered = (BOOT.libraries || []).filter((library) => library.chain?.role === \"coordination\" && library.libraryId !== own).map((library) => library.libraryId);",
-      "const state = { locale: storedLocale ?? (Object.keys(LOCALES).includes(BOOT.machineDefaults?.locale) ? BOOT.machineDefaults.locale : null) ?? BOOT.defaultLocale ?? \"en\", theme: document.documentElement.dataset.tcrnTheme, page: \"dashboard\", dashboardTab: \"overview\", settingGroup: \"general\", customRuleEditing: \"\", collections: { \"models.category\": { draft: null, dirty: false, findings: [], refusal: null }, \"models.tiers\": { draft: null, dirty: false, findings: [], refusal: null } }, collectionFocus: null, transientTargetTimer: null, settings: null, machineSettings: null, configBackups: null, modelPolicy: null, modelPolicyHost: \"codex\", modelPolicyDrafts: new Map(), modelPolicyWrites: new Map(), modelPolicyRead: 0, modelPolicyReadTarget: null, modelPolicyReadPending: false, modelPolicyLibraryId: BOOT.library?.libraryId ?? null, variables: null, vocabulary: null, status: null, work: null, workRead: { library: 0, readingFor: null, again: false }, knowledge: null, knowledgeRead: 0, knowledgeQuery: \"\", knowledgeStatus: \"valid\", knowledgeBody: null, registryStatus: BOOT.registryStatus ?? { ok: true, reasonCode: \"PORTAL_LIBRARY_CATALOG_CURRENT\" }, gates: [], gateResponse: null, lastGateRun: null, commands: [], selectedVocabulary: \"conferenceTypes\", receipt: null, operationDetailsOpen: false, agentsText: \"\", reconciliation: null, rules: null, pendingSection: \"\", searchIndex: [], searchResults: [], searchSelection: 0 };",
+      "const state = { locale: storedLocale ?? (Object.keys(LOCALES).includes(BOOT.machineDefaults?.locale) ? BOOT.machineDefaults.locale : null) ?? BOOT.defaultLocale ?? \"en\", theme: document.documentElement.dataset.tcrnTheme, page: \"dashboard\", dashboardTab: \"overview\", settingGroup: \"general\", customRuleEditing: \"\", collections: { \"models.category\": { draft: null, dirty: false, findings: [], refusal: null }, \"models.tiers\": { draft: null, dirty: false, findings: [], refusal: null } }, collectionFocus: null, transientTargetTimer: null, settings: null, machineSettings: null, configBackups: null, modelPolicy: null, modelPolicyHost: \"codex\", modelPolicyDrafts: new Map(), modelPolicyWrites: new Map(), modelPolicyRead: 0, modelPolicyReadTarget: null, modelPolicyReadPending: false, modelPolicyLibraryId: BOOT.library?.libraryId ?? null, variables: null, vocabulary: null, status: null, work: null, workRead: { library: 0, readingFor: null, again: false }, knowledge: null, knowledgeRead: 0, knowledgeQuery: \"\", knowledgeStatus: \"valid\", knowledgeBody: null, librarySwitching: false, refreshAfterSwitch: false, registryStatus: BOOT.registryStatus ?? { ok: true, reasonCode: \"PORTAL_LIBRARY_CATALOG_CURRENT\" }, gates: [], gateResponse: null, lastGateRun: null, commands: [], selectedVocabulary: \"conferenceTypes\", receipt: null, operationDetailsOpen: false, agentsText: \"\", reconciliation: null, rules: null, pendingSection: \"\", searchIndex: [], searchResults: [], searchSelection: 0 };",
       "const template = state.modelPolicy?.selectedHost === host ? state.modelPolicy.onboarding : null;",
       "host.hidden = !designAuthorityUrl() || state.settings?.chain?.role === \"coordination\" || state.settingGroup !== settingGroup(\"design.authority\");",
       "if (!state.chainDeclarePending) $(\"[data-chain-role]\", form).value = identity?.role === \"coordination\" ? \"coordination\" : \"project\";",
