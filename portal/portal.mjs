@@ -176,6 +176,7 @@ function syncRequestContextToSelection() {
 let libraryCatalog;
 let libraryCatalogReadSequence = 0;
 let libraryCatalogConfirmedSequence = 0;
+const libraryCatalogRefreshes = new Map();
 let libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
 try { libraryCatalog = await readLibraryCatalog(); } catch (error) { failStartup(error); }
 if (libraryCatalog.length === 0) {
@@ -206,50 +207,73 @@ function catalogSnapshot(current, status = libraryCatalogStatus) {
 // The switcher is the portal's whole answer to "which libraries exist", so it asks the registry on
 // every read rather than remembering the one it saw at boot. A successful empty answer is a real
 // registry state; only a failed read keeps the last confirmed snapshot.
-async function refreshLibraryCatalog() {
-  const readSequence = ++libraryCatalogReadSequence;
-  try {
-    const next = await readLibraryCatalog();
-    // A read that began before a newer registry read cannot replace its confirmed snapshot when it
-    // finishes later. This includes a formerly positive answer arriving after an empty registry.
-    if (readSequence !== libraryCatalogReadSequence) {
-      syncRequestContextToSelection();
-      const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
-      const unchanged = latestConfirmed && sameCatalogRegistrations(next, libraryCatalog);
-      return catalogSnapshot(unchanged, unchanged ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
-    }
-    libraryCatalog = next;
-    libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
-    libraryCatalogConfirmedSequence = readSequence;
-    if (selectedLibrary !== null) {
-      const selected = next.find((entry) => entry.libraryId === selectedLibrary.libraryId && entry.projectPath === selectedLibrary.projectPath &&
-        (entry.projectId ?? null) === (selectedLibrary.projectId ?? null));
-      if (selected !== undefined) {
-        selectedLibrary = selected;
-      } else {
-        selectedLibrary = next[0] ?? null;
-        selectedConfigurationProjectId = selectedLibrary?.projectId ?? null;
-        selectionEpoch += 1;
-      }
-    }
-    // A successful empty registry is current too. Even if this request captured an old
-    // selection, its boot/read context must follow the confirmed null selection.
-    syncRequestContextToSelection();
-  } catch (error) {
-    if (readSequence !== libraryCatalogReadSequence) {
-      syncRequestContextToSelection();
-      const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
-      return catalogSnapshot(latestConfirmed, latestConfirmed ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
-    }
-    libraryCatalogStatus = {
-      ok: false,
-      reasonCode: typeof error?.reasonCode === "string" ? error.reasonCode : "PORTAL_LIBRARY_LIST_FAILED",
-    };
-    // A failed read keeps the last confirmed catalog and selection. The status accompanies it so
-    // Atelier can distinguish this snapshot from a successful current read.
-    syncRequestContextToSelection();
+async function waitForLaterLibraryCatalogReads(readSequence) {
+  // A stale answer is not superseded merely because a newer worker has started. Wait for the
+  // overlapping reads to settle so an unchanged, successful confirmation can validate this result.
+  // Reads only wait for greater sequence numbers, so this cannot form a wait cycle.
+  while (true) {
+    const later = [...libraryCatalogRefreshes.entries()]
+      .filter(([sequence]) => sequence > readSequence)
+      .map(([, refresh]) => refresh);
+    if (later.length === 0) return;
+    await Promise.allSettled(later);
   }
-  return catalogSnapshot(true, libraryCatalogStatus);
+}
+
+function refreshLibraryCatalog() {
+  const readSequence = ++libraryCatalogReadSequence;
+  const refresh = Promise.resolve().then(async () => {
+    try {
+      const next = await readLibraryCatalog();
+      // A read that began before a newer registry read cannot replace its confirmed snapshot when it
+      // finishes later. It can use that snapshot only after every overlapping later read confirms
+      // that the registrations are still identical.
+      if (readSequence !== libraryCatalogReadSequence) {
+        await waitForLaterLibraryCatalogReads(readSequence);
+        syncRequestContextToSelection();
+        const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
+        const unchanged = latestConfirmed && sameCatalogRegistrations(next, libraryCatalog);
+        return catalogSnapshot(unchanged, unchanged ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
+      }
+      libraryCatalog = next;
+      libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
+      libraryCatalogConfirmedSequence = readSequence;
+      if (selectedLibrary !== null) {
+        const selected = next.find((entry) => entry.libraryId === selectedLibrary.libraryId && entry.projectPath === selectedLibrary.projectPath &&
+          (entry.projectId ?? null) === (selectedLibrary.projectId ?? null));
+        if (selected !== undefined) {
+          selectedLibrary = selected;
+        } else {
+          selectedLibrary = next[0] ?? null;
+          selectedConfigurationProjectId = selectedLibrary?.projectId ?? null;
+          selectionEpoch += 1;
+        }
+      }
+      // A successful empty registry is current too. Even if this request captured an old
+      // selection, its boot/read context must follow the confirmed null selection.
+      syncRequestContextToSelection();
+      return catalogSnapshot(true);
+    } catch (error) {
+      if (readSequence !== libraryCatalogReadSequence) {
+        await waitForLaterLibraryCatalogReads(readSequence);
+        syncRequestContextToSelection();
+        const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
+        return catalogSnapshot(latestConfirmed, latestConfirmed ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
+      }
+      libraryCatalogStatus = {
+        ok: false,
+        reasonCode: typeof error?.reasonCode === "string" ? error.reasonCode : "PORTAL_LIBRARY_LIST_FAILED",
+      };
+      // A failed read keeps the last confirmed catalog and selection. The status accompanies it so
+      // Atelier can distinguish this snapshot from a successful current read.
+      syncRequestContextToSelection();
+      return catalogSnapshot(true, libraryCatalogStatus);
+    } finally {
+      libraryCatalogRefreshes.delete(readSequence);
+    }
+  });
+  libraryCatalogRefreshes.set(readSequence, refresh);
+  return refresh;
 }
 
 // A library's id, its path, or its registered project's path. Paths are compared as the registry

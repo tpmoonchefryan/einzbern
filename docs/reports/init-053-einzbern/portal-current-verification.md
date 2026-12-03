@@ -50,8 +50,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/portal.mjs",
-      "bytes": 106136,
-      "sha256": "54b350996aa8974bd0b0d835c878443333c47c4f8cd012df5f42e2bd34d6016a"
+      "bytes": 107259,
+      "sha256": "9a4e85c6b80c28a596592c0b963f5c9a45278de15e0b266d2201182db6cd9138"
     },
     {
       "path": "portal/scripts/i18n-proof.mjs",
@@ -100,8 +100,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/portal-library-catalog.test.mjs",
-      "bytes": 34550,
-      "sha256": "ec5df8873fdfed2944d1c50125b024568727e66a477adcfc7415f7f15c08ac41"
+      "bytes": 35082,
+      "sha256": "6fa26544276b2c83a4aa80469a1338cae5b3dd909a0ed717fe5caca9bbbe12d1"
     },
     {
       "path": "portal/tests/ui-work.test.mjs",
@@ -115,8 +115,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-library.test.mjs",
-      "bytes": 79266,
-      "sha256": "8746585b8c85488062fc3e1263c04b0d41bf9f44556f5813ac57063bc9de5759"
+      "bytes": 91219,
+      "sha256": "fda64c497f2496c51be72db6e6d75e4aea49ca7e18b1cd21241fdff40bd44b23"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",

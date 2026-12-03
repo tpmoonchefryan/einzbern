@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { COMPLETE_ID, GHOST_TARGET, MUTATION, assert, cli, closePage, expectedTargetLabels, fixtureProjectIds, join, keydown, loadExecutedDom, localeTable, nextAt, openWorkEditor, preparePage, projectChainFixture, receiptText, rm, scratch, test, waitFor, writeScratch } from "./ui-presence-support.mjs";
+import { portalFixture } from "./helpers/portal-fixture.mjs";
 
+const sourcePortal = fileURLToPath(new URL("../portal.mjs", import.meta.url));
 
 
 
@@ -1104,4 +1110,183 @@ if (!MUTATION) {
       assert.deepEqual(healthReasons(), firstDoctor.checks.map((check) => [check.check, check.reasonCode ?? "—"]));
     } finally { await closePage(page, fixture); }
   });
+}
+
+for (const selectionPhase of ["initial", "confirmation"]) {
+  for (const finishOrder of ["directory-first", "selection-first"]) {
+    if (!MUTATION) test("INIT-113 FILTER: " + selectionPhase + " selection read with " + finishOrder + " directory completion keeps the requested library", async t => {
+      const fixture = await scratch("tcrn-init113-filter-read-order-");
+      const makeCard = async (workspace, externalKey, subject) => {
+        await cli(["knowledge-init", "--workspace", workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+        return cli([
+          "knowledge-create", "--workspace", workspace, "--at", nextAt(), "--external-key", externalKey,
+          "--scope", "workspace", "--project-id", "-", "--role-scopes", "-", "--category", "workflow", "--kind", "fact", "--tags", "review",
+          "--subject", subject, "--summary", "A card used to verify catalog read ordering during a library selection.", "--snippet", "catalog read order",
+          "--accountable-owner-id", "owner:portal", "--source-references", "evidence://fixture/" + externalKey.toLowerCase(), "--retrieval", "default", "--freshness", "fresh",
+          "--last-verified", "-", "--stale-days", "-", "--export", "metadata-only", "--body", "This card belongs to one registered library.",
+        ], fixture.deviceEnv);
+      };
+      const tag = selectionPhase.toUpperCase() + "-" + finishOrder.toUpperCase();
+      const first = await makeCard(fixture.workspace, "INIT113-READ-A-" + tag, "First library order card");
+      const second = await makeCard(fixture.second.library, "INIT113-READ-B-" + tag, "Second library order card");
+      assert.equal(first.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+      assert.equal(second.reasonCode, "KNOWLEDGE_UNIT_CREATED");
+      const server = await portalFixture(t, "init113-read-order-server-");
+      const launchEnv = { ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-portal" };
+      const arms = [1, 2].map(index => join(server.base, "arm-" + index));
+      const starts = [1, 2].map(index => join(server.base, "start-" + index));
+      const finishes = [1, 2].map(index => join(server.base, "finish-" + index));
+      const releases = [1, 2].map(index => join(server.base, "release-" + index));
+      const skip = join(server.base, "skip-the-first-selection-read");
+      const skipped = join(server.base, "first-selection-read-begun");
+      const preload = join(server.base, "order-catalog-reads.mjs");
+      const barriers = arms.map((arm, index) => ({ arm, start: starts[index], finish: finishes[index], release: releases[index] }));
+      await writeFile(preload, [
+        "import { renameSync, existsSync, writeFileSync } from 'node:fs';",
+        "import { setTimeout as delay } from 'node:timers/promises';",
+        "if (process.argv[1]?.endsWith('/library-catalog-worker.mjs')) {",
+        "  let skipThisWorker = false;",
+        "  try { renameSync(process.env.REVIEW_SKIP, process.env.REVIEW_SKIPPED); skipThisWorker = true; }",
+        "  catch (error) { if (error.code !== 'ENOENT') throw error; }",
+        "  for (const barrier of skipThisWorker ? [] : JSON.parse(process.env.REVIEW_CATALOG_BARRIERS)) {",
+        "    try { renameSync(barrier.arm, barrier.start); }",
+        "    catch (error) { if (error.code === 'ENOENT') continue; throw error; }",
+        "    process.on('exit', () => writeFileSync(barrier.finish, String(process.pid)));",
+        "    const end = Date.now() + 45000;",
+        "    while (!existsSync(barrier.release)) {",
+        "      if (Date.now() > end) throw Error('test synchronization expired');",
+        "      await delay(10);",
+        "    }",
+        "    break;",
+        "  }",
+        "}",
+        "",
+      ].join("\n"));
+      Object.assign(launchEnv, {
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=" + pathToFileURL(preload).href].filter(Boolean).join(" "),
+        REVIEW_CATALOG_BARRIERS: JSON.stringify(barriers),
+        REVIEW_SKIP: skip,
+        REVIEW_SKIPPED: skipped,
+      });
+      delete launchEnv.TCRN_WORKFLOW_CLI;
+      const portalProcess = await server.start([sourcePortal, "--library", fixture.workspace, "--port", "0"], { env: launchEnv });
+      const page = await loadExecutedDom(fixture, {}, { portal: portalProcess });
+      const events = [];
+      let deliverSelection;
+      const delivery = new Promise(resolveDelivery => { deliverSelection = resolveDelivery; });
+      let releaseWrite;
+      const writeGate = new Promise(resolveWrite => { releaseWrite = resolveWrite; });
+      try {
+        const { document, window } = page;
+        document.querySelector('[data-page-target="dashboard"]')?.click();
+        document.querySelector('[data-workspace-tab="knowledge"]')?.click();
+        await waitFor(() => document.querySelector('#knowledge-view-content [data-knowledge-id="' + first.id + '"]'), "the first library's card");
+
+        document.querySelector('[data-page-target="settings"]').click();
+        document.querySelector('[data-setting-group="atelier"]').click();
+        const theme = document.querySelector('[data-machine-control="portal.defaultTheme"]');
+        const nativeFetch = window.fetch;
+        let themeBody;
+        window.fetch = async (path, options = {}) => {
+          const response = await nativeFetch(path, options);
+          if (path === "/api/library" || path === "/api/libraries" || path.startsWith("/api/knowledge")) {
+            return { status: response.status, headers: response.headers, json: async () => {
+              const data = await response.json();
+              events.push({ path, method: options.method ?? "GET", status: response.status, reasonCode: data.reasonCode,
+                library: data.library?.name ?? data.selected?.name, epoch: data.epoch,
+                requested: path === "/api/library" ? JSON.parse(options.body).library : undefined });
+              if (path === "/api/library" && options.method === "POST") await delivery;
+              return data;
+            }};
+          }
+          if (path !== "/api/machine-settings" || options.method !== "POST") return response;
+          themeBody = await response.json();
+          await writeGate;
+          return { status: response.status, headers: response.headers, json: async () => themeBody };
+        };
+        theme.value = theme.value === "dark" ? "light" : "dark";
+        theme.dispatchEvent(new window.Event("change", { bubbles: true }));
+        await waitFor(() => themeBody !== undefined, "the completed machine-theme write response");
+
+        page.hold(path => path === "/api/library");
+        const selector = document.querySelector("#library-select");
+        selector.value = fixture.second.project;
+        selector.dispatchEvent(new window.Event("change", { bubbles: true }));
+        await waitFor(() => page.held() === 1, "the pending selection of the second library");
+        assert.deepEqual([...document.querySelectorAll("#knowledge-view-content [data-knowledge-id]")], []);
+
+        const requestOffset = page.requests.length;
+        releaseWrite();
+        await page.waitForSettled();
+        const during = [...document.querySelectorAll("#knowledge-view-content [data-knowledge-id]")].map(row => row.dataset.knowledgeId);
+        assert.deepEqual(during, [], "the ordinary refresh cannot put the first library's card back while the second selection is pending");
+        assert.equal(document.querySelector('[data-ui="knowledge-status-filter"]').disabled, true);
+        assert.equal(page.requests.slice(requestOffset).some(path => path.startsWith("/api/knowledge")), false,
+          "the refresh is deferred instead of reading the old target");
+
+        const boot = JSON.parse(page.source.match(/const BOOT = (\{[^\n]*\});/u)[1]);
+        const getDirectory = async () => (await page.serverRequest("/api/libraries", { headers: { "x-portal-token": boot.token } })).json();
+        if (selectionPhase === "confirmation") await writeFile(skip, "let the initial read finish");
+        await writeFile(arms[0], "hold the selection read");
+        assert.equal(page.release({ where: path => path === "/api/library" }), 1);
+        page.hold(() => true);
+        await waitFor(() => existsSync(starts[0]), "the selection's " + selectionPhase + " read reached its worker");
+        assert.equal(existsSync(skipped), selectionPhase === "confirmation");
+        await writeFile(arms[1], "read from another client");
+        const secondRequest = getDirectory();
+        let selectionResponseDuringSecondRead;
+        let concurrent;
+        try {
+          await waitFor(() => existsSync(starts[1]), "the other client's directory read started");
+          if (finishOrder === "directory-first") {
+            await writeFile(releases[1], "finish the ordinary read first");
+            concurrent = await secondRequest;
+            assert.equal(existsSync(finishes[0]), false, "the selection read remains held");
+          } else {
+            await writeFile(releases[0], "finish the selection read first");
+            await waitFor(() => existsSync(finishes[0]), "selection read worker completed");
+            await delay(1000);
+            assert.equal(existsSync(finishes[1]), false, "the ordinary read remains held");
+            selectionResponseDuringSecondRead = events.find(event => event.method === "POST" && event.path === "/api/library") ?? null;
+          }
+        } finally {
+          await Promise.all(releases.map(file => writeFile(file, "continue")));
+          concurrent = await secondRequest;
+          deliverSelection();
+          page.release();
+        }
+        assert.equal(concurrent.catalogStatus.ok, true, "the ordinary directory read actually succeeded");
+        assert.deepEqual(concurrent.libraries.map(entry => entry.projectPath).sort(), boot.libraries.map(entry => entry.projectPath).sort());
+        await waitFor(() => events.some(event => event.method === "POST" && event.path === "/api/library"), "the library selection response", 30000);
+        await page.waitForSettled();
+        const current = await getDirectory();
+        const returned = events.find(event => event.method === "POST" && event.path === "/api/library");
+        const observation = {
+          selectionPhase,
+          finishOrder,
+          selectionResponseDuringSecondRead,
+          secondTabKeptBothRegistrations: true,
+          secondRead: { reasonCode: concurrent.reasonCode, catalogStatus: concurrent.catalogStatus, epoch: concurrent.epoch },
+          selectionResponse: returned,
+          expectedTarget: fixture.second.project,
+          confirmedTarget: current.selected?.projectPath,
+          oldCardRendered: Boolean(document.querySelector('#knowledge-view-content [data-knowledge-id="' + first.id + '"]')),
+          newCardRendered: Boolean(document.querySelector('#knowledge-view-content [data-knowledge-id="' + second.id + '"]')),
+        };
+        t.diagnostic(JSON.stringify(observation));
+        assert.deepEqual(
+          { status: returned.status, selected: observation.confirmedTarget, oldCard: observation.oldCardRendered, newCard: observation.newCardRendered },
+          { status: 200, selected: fixture.second.project, oldCard: false, newCard: true },
+          "an unchanged-directory read lets the requested selection complete and shows its cards",
+        );
+      } finally {
+        await Promise.all(releases.map(file => writeFile(file, "finish")));
+        deliverSelection();
+        releaseWrite();
+        page.release();
+        await closePage(page, fixture);
+        await server.cleanup();
+      }
+    });
+  }
 }

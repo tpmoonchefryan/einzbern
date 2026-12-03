@@ -394,6 +394,7 @@ test("a superseded selection read cannot select from the last positive catalog",
   const raceMode = join(server.base, "catalog-race-mode");
   const countPath = join(server.base, "catalog-race-count");
   const firstStarted = join(server.base, "catalog-first-held");
+  const firstFinished = join(server.base, "catalog-first-finished");
   const secondStarted = join(server.base, "catalog-second-held");
   const releaseFirst = join(server.base, "catalog-release-first");
   const releaseSecond = join(server.base, "catalog-release-second");
@@ -410,6 +411,7 @@ if (args[0] === "library-list" && existsSync(process.env.CATALOG_RACE_MODE)) {
     const release = count === 1 ? process.env.CATALOG_RELEASE_FIRST : process.env.CATALOG_RELEASE_SECOND;
     writeFileSync(started, "held\\n");
     while (!existsSync(release)) await new Promise(resolve => setTimeout(resolve, 10));
+    if (count === 1) writeFileSync(process.env.CATALOG_FIRST_FINISHED, "finished\\n");
   }
 }
 process.stdout.write(run.stdout ?? ""); process.stderr.write(run.stderr ?? ""); process.exitCode = run.status ?? 1;
@@ -417,7 +419,7 @@ process.stdout.write(run.stdout ?? ""); process.stderr.write(run.stderr ?? ""); 
   const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: {
     ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: wrapper,
     CATALOG_RACE_MODE: raceMode, CATALOG_RACE_COUNT: countPath,
-    CATALOG_FIRST_STARTED: firstStarted, CATALOG_SECOND_STARTED: secondStarted,
+    CATALOG_FIRST_STARTED: firstStarted, CATALOG_FIRST_FINISHED: firstFinished, CATALOG_SECOND_STARTED: secondStarted,
     CATALOG_RELEASE_FIRST: releaseFirst, CATALOG_RELEASE_SECOND: releaseSecond,
   } });
   const { boot } = await readBoot(url);
@@ -439,10 +441,16 @@ process.stdout.write(run.stdout ?? ""); process.stderr.write(run.stderr ?? ""); 
   await waitForFile(secondStarted);
 
   await writeFile(releaseFirst, "release\\n");
-  const refused = await stalePost;
-  assert.deepEqual([refused.response.status, refused.body.reasonCode], [409, "PORTAL_LIBRARY_CATALOG_SUPERSEDED"]);
-
+  await waitForFile(firstFinished);
+  const returnedBeforeConfirmation = await Promise.race([
+    stalePost.then(() => true),
+    new Promise(resolve => setTimeout(() => resolve(false), 100)),
+  ]);
+  assert.equal(returnedBeforeConfirmation, false, "selection waits for the overlapping directory confirmation before rejecting the removed target");
   await writeFile(releaseSecond, "release\\n");
+  const refused = await stalePost;
+  assert.deepEqual([refused.response.status, refused.body.reasonCode], [404, "PORTAL_LIBRARY_UNKNOWN"]);
+
   const empty = await laterGet;
   assert.deepEqual(empty.body.libraries, []);
   assert.equal(empty.body.selected, null);
