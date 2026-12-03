@@ -5,6 +5,25 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### CLI and project recall
+
+- Running recall from a registered project or one of its subdirectories now uses that project's library and defaults. Explicit scope selections still take precedence.
+- Concurrent CLI writes return the IDs of the records each command committed. Work drafts show the newest matching examples first.
+
+### Installation and distribution
+
+- After installation to a custom device directory, the suggested next command uses that same directory, including when the path needs shell quoting.
+- Repeated Mana Orchestrate archive builds produce identical bytes for the same source. The archiver rejects destinations inside the source tree before writing.
+- Fresh installation and migration now share the same setup steps for device and library registration. Upgrading an existing library preserves its records.
+
+### Atelier library and knowledge views
+
+- An empty registered-library list clears the previous selection. While reads or library switches overlap, the current selection and its knowledge cards follow the latest confirmed choice. An empty filter result stays empty, and a failed catalog read retains the last confirmed state.
+
+### Engineering verification
+
+- Recall tests now check both native source reuse and the full-read fallback on the filesystem under test. The engineering guide covers asynchronous responses, public examples and when an architectural exception needs justification.
+
 ## 5.9.0
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.9.0.
