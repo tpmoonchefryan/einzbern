@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.9.1
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.9.1.
+
 ### CLI and project recall
 
 - Running recall from a registered project or one of its subdirectories now uses that project's library and defaults. Explicit scope selections still take precedence.
