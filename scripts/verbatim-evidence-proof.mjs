@@ -81,6 +81,7 @@ const CURRENT_PORTAL_PROOF_FILES = [
   "portal/tests/portal-work.test.mjs",
   "portal/tests/portal-configuration.test.mjs",
   "portal/tests/portal-library.test.mjs",
+  "portal/tests/portal-library-catalog.test.mjs",
   "portal/tests/ui-work.test.mjs",
   "portal/tests/ui-configuration.test.mjs",
   "portal/tests/ui-library.test.mjs",

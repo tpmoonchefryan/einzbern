@@ -50,8 +50,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/portal.mjs",
-      "bytes": 104746,
-      "sha256": "814f5e828c3cde37c10aea64cf4b72d2349723156cfd68abfa4f8451f7d5b767"
+      "bytes": 106136,
+      "sha256": "54b350996aa8974bd0b0d835c878443333c47c4f8cd012df5f42e2bd34d6016a"
     },
     {
       "path": "portal/scripts/i18n-proof.mjs",
@@ -97,6 +97,11 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
       "path": "portal/tests/portal-library.test.mjs",
       "bytes": 32036,
       "sha256": "fbdc7de507d2bcf8a2db75ec6601b8a79395cdc9d07accc479fcae4d94cb9d04"
+    },
+    {
+      "path": "portal/tests/portal-library-catalog.test.mjs",
+      "bytes": 34550,
+      "sha256": "ec5df8873fdfed2944d1c50125b024568727e66a477adcfc7415f7f15c08ac41"
     },
     {
       "path": "portal/tests/ui-work.test.mjs",
@@ -170,8 +175,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "scripts/verbatim-evidence-proof.mjs",
-      "bytes": 29018,
-      "sha256": "b0aa4f0e24ecfcd29012a83adc4b90331f34bb15f0810c70031ea80458a2efd3"
+      "bytes": 29068,
+      "sha256": "9cf653ac48af7d92e25a8b733652bf6b20ce64da6b06d90b96c7a9cd265586de"
     }
   ],
   "hostRoleScan": {

@@ -175,10 +175,32 @@ function syncRequestContextToSelection() {
 
 let libraryCatalog;
 let libraryCatalogReadSequence = 0;
+let libraryCatalogConfirmedSequence = 0;
 let libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
 try { libraryCatalog = await readLibraryCatalog(); } catch (error) { failStartup(error); }
 if (libraryCatalog.length === 0) {
   failStartup(startupError("PORTAL_LIBRARY_REGISTRY_EMPTY", { remedy: "library-register" }, "this device has no registered library; register one with library-register"));
+}
+
+function sameCatalogRegistrations(left, right) {
+  const identity = (entry) => JSON.stringify([
+    entry.projectPath,
+    entry.libraryPath,
+    entry.libraryId,
+    entry.projectId ?? null,
+  ]);
+  const ordered = (entries) => entries.map(identity).sort();
+  return JSON.stringify(ordered(left)) === JSON.stringify(ordered(right));
+}
+
+function catalogSnapshot(current, status = libraryCatalogStatus) {
+  return {
+    entries: libraryCatalog.map((entry) => ({ ...entry })),
+    selected: selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId },
+    epoch: selectionEpoch,
+    status: { ...status },
+    current,
+  };
 }
 
 // The switcher is the portal's whole answer to "which libraries exist", so it asks the registry on
@@ -192,10 +214,13 @@ async function refreshLibraryCatalog() {
     // finishes later. This includes a formerly positive answer arriving after an empty registry.
     if (readSequence !== libraryCatalogReadSequence) {
       syncRequestContextToSelection();
-      return { entries: libraryCatalog, current: false };
+      const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
+      const unchanged = latestConfirmed && sameCatalogRegistrations(next, libraryCatalog);
+      return catalogSnapshot(unchanged, unchanged ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
     }
     libraryCatalog = next;
     libraryCatalogStatus = { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" };
+    libraryCatalogConfirmedSequence = readSequence;
     if (selectedLibrary !== null) {
       const selected = next.find((entry) => entry.libraryId === selectedLibrary.libraryId && entry.projectPath === selectedLibrary.projectPath &&
         (entry.projectId ?? null) === (selectedLibrary.projectId ?? null));
@@ -213,7 +238,8 @@ async function refreshLibraryCatalog() {
   } catch (error) {
     if (readSequence !== libraryCatalogReadSequence) {
       syncRequestContextToSelection();
-      return { entries: libraryCatalog, current: false };
+      const latestConfirmed = libraryCatalogConfirmedSequence === libraryCatalogReadSequence && libraryCatalogStatus.ok;
+      return catalogSnapshot(latestConfirmed, latestConfirmed ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" });
     }
     libraryCatalogStatus = {
       ok: false,
@@ -221,8 +247,9 @@ async function refreshLibraryCatalog() {
     };
     // A failed read keeps the last confirmed catalog and selection. The status accompanies it so
     // Atelier can distinguish this snapshot from a successful current read.
+    syncRequestContextToSelection();
   }
-  return { entries: libraryCatalog, current: true };
+  return catalogSnapshot(true, libraryCatalogStatus);
 }
 
 // A library's id, its path, or its registered project's path. Paths are compared as the registry
@@ -292,9 +319,9 @@ const scopeArguments = (library = currentLibrary()) => library.configurationProj
 // registrations. The registration's own project is that registration; another project of the same
 // library is that project's one registration. Several registrations of it are ambiguous: none is
 // taken, and their project paths are named.
-function registrationBinding(library) {
+function registrationBinding(library, catalog = libraryCatalog) {
   const own = (library.configurationProjectId ?? null) === (library.projectId ?? null);
-  const candidates = libraryCatalog.filter((entry) => entry.libraryId === library.libraryId && (entry.projectId ?? null) === (library.configurationProjectId ?? null) &&
+  const candidates = catalog.filter((entry) => entry.libraryId === library.libraryId && (entry.projectId ?? null) === (library.configurationProjectId ?? null) &&
     (!own || entry.projectPath === library.projectPath));
   if (candidates.length === 1) return { status: "bound", entry: candidates[0], candidates: [] };
   return { status: candidates.length === 0 ? "unconfigured" : "ambiguous", entry: null, candidates: candidates.map((entry) => entry.projectPath) };
@@ -307,16 +334,16 @@ function registrationBinding(library) {
 // it or an old chain container, has none: the engine then records a rule change alone and refuses a render
 // (MANAGED_SECTION_OUTPUT_UNREGISTERED), and the Rules page says so.
 const UNCONFIGURED_BINDING = Object.freeze({ status: "unconfigured", entry: null, candidates: [] });
-function proseBinding(library = currentLibrary()) {
+function proseBinding(library = currentLibrary(), catalog = libraryCatalog) {
   if (library === null) return UNCONFIGURED_BINDING;
-  if (library.chain?.role !== "coordination") return library.configurationProjectId == null ? UNCONFIGURED_BINDING : registrationBinding(library);
-  const binding = registrationBinding(library);
+  if (library.chain?.role !== "coordination") return library.configurationProjectId == null ? UNCONFIGURED_BINDING : registrationBinding(library, catalog);
+  const binding = registrationBinding(library, catalog);
   if (binding.entry === null) return binding;
   try { proseRootFor(binding.entry); } catch { return UNCONFIGURED_BINDING; }
   return binding;
 }
-const boundProseLibrary = (library = currentLibrary()) => proseBinding(library).entry;
-const currentProseRoot = () => { const bound = boundProseLibrary(); return bound === null ? null : proseRootFor(bound); };
+const boundProseLibrary = (library = currentLibrary(), catalog = libraryCatalog) => proseBinding(library, catalog).entry;
+const currentProseRoot = (library = currentLibrary(), catalog = libraryCatalog) => { const bound = boundProseLibrary(library, catalog); return bound === null ? null : proseRootFor(bound); };
 const AMBIGUOUS_BINDING = "PORTAL_PROJECT_BINDING_AMBIGUOUS";
 const bindingRefusal = (binding, library) => binding.status === "ambiguous"
   ? { ok: false, reasonCode: AMBIGUOUS_BINDING, outputBindingStatus: "ambiguous", candidates: binding.candidates, projectId: library.configurationProjectId ?? null }
@@ -1090,17 +1117,17 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       ]);
       const catalogRead = await refreshLibraryCatalog();
       const libraries = catalogRead.entries;
-      const library = currentLibrary();
+      const library = catalogRead.selected;
       const boot = JSON.stringify({
         token: TOKEN,
         workspace: library?.libraryPath ?? null,
         library: library === null ? null : publicLibrary(library),
         // The epoch of the selection this page is served, which the library beside it belongs to.
-        epoch: requestContext.getStore().epoch,
+        epoch: catalogRead.epoch,
         libraryName: libraryName(library),
         libraries: libraries.map(publicLibrary),
-        registryStatus: catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" },
-        proseRoot: library === null ? null : currentProseRoot(),
+        registryStatus: catalogRead.status,
+        proseRoot: library === null ? null : currentProseRoot(library, libraries),
         actor: ACTOR,
         proseFiles: PROSE_FILES,
         machineDefaults: { locale, theme },
@@ -1450,14 +1477,14 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     if (request.method === "GET" && pathname === "/api/libraries") {
       const catalogRead = await refreshLibraryCatalog();
       const libraries = catalogRead.entries;
-      const catalogStatus = catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" };
+      const catalogStatus = catalogRead.status;
       send(response, 200, {
         ok: true,
         reasonCode: catalogStatus.ok ? "PORTAL_LIBRARIES_READY" : "PORTAL_LIBRARY_CATALOG_STALE",
         catalogStatus,
         libraries: libraries.map(publicLibrary),
-        selected: currentLibrary() === null ? null : publicLibrary(currentLibrary()),
-        epoch: selectionEpoch,
+        selected: catalogRead.selected === null ? null : publicLibrary(catalogRead.selected),
+        epoch: catalogRead.epoch,
         paths: await registryPaths(libraries),
       });
       return;
@@ -1475,9 +1502,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const result = await cliResult(["library-unregister", "--project", projectPath, "--at", nextOccurredAt(), ...(confirmed ? ["--yes", "true"] : [])], ATELIER_SURFACE);
       const catalogRead = result.ok && confirmed ? await refreshLibraryCatalog() : null;
       const libraries = catalogRead?.entries ?? libraryCatalog;
-      const catalogStatus = catalogRead !== null && !catalogRead.current
-        ? { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" }
-        : libraryCatalogStatus;
+      const catalogStatus = catalogRead?.status ?? libraryCatalogStatus;
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, confirmed, catalogStatus, libraries: libraries.map(publicLibrary), paths: await registryPaths(libraries) });
       return;
     }
@@ -1491,7 +1516,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const result = await governedWrite((common) => ["chain-declare", ...common, "--role", String(body.role ?? ""), "--coordination-library-id", String(body.coordinationLibraryId ?? "")], ATELIER_SURFACE, { ...selected, configurationProjectId: null });
       if (!result.ok) { send(response, 409, { ...result.body, ok: false }); return; }
       const catalogRead = await refreshLibraryCatalog();
-      const declared = catalogRead.current
+      const declared = catalogRead.current && catalogRead.status.ok
         ? catalogRead.entries.find((entry) => entry.libraryId === selected.libraryId && entry.projectPath === selected.projectPath)
         : undefined;
       if (declared !== undefined && selectedLibrary.libraryId === selected.libraryId && selectedLibrary.projectPath === selected.projectPath) {
@@ -1499,8 +1524,8 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         const context = requestContext.getStore();
         context.library = { ...context.library, chain: declared.chain };
       }
-      const catalogStatus = catalogRead.current ? libraryCatalogStatus : { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED" };
-      send(response, 200, { ...result.body, ok: true, catalogStatus, library: publicLibrary(currentLibrary()), libraries: libraryCatalog.map(publicLibrary) });
+      const catalogStatus = catalogRead.status;
+      send(response, 200, { ...result.body, ok: true, catalogStatus, library: publicLibrary(currentLibrary()), libraries: catalogRead.entries.map(publicLibrary) });
       return;
     }
     // TCRN-CROSS-STORY-541 GWT2 (MIN-258 D3; TCRN-CROSS-SUB-513): the Gates page lists the gates a migration
@@ -1539,8 +1564,8 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested });
         return;
       }
-      if (!libraryCatalogStatus.ok) {
-        send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested });
+      if (!catalogRead.status.ok) {
+        send(response, 502, { ok: false, reasonCode: catalogRead.status.reasonCode, requestedLibrary: requested });
         return;
       }
       const matched = await matchLibrary(catalog, requested);
@@ -1549,7 +1574,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       // Resolve the matched registration against that current snapshot before making it selectable.
       const confirmedCatalog = await refreshLibraryCatalog();
       if (!confirmedCatalog.current) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested }); return; }
-      if (!libraryCatalogStatus.ok) { send(response, 502, { ok: false, reasonCode: libraryCatalogStatus.reasonCode, requestedLibrary: requested }); return; }
+      if (!confirmedCatalog.status.ok) { send(response, 502, { ok: false, reasonCode: confirmedCatalog.status.reasonCode, requestedLibrary: requested }); return; }
       const next = confirmedCatalog.entries.find((entry) => entry.libraryId === matched.libraryId && entry.libraryPath === matched.libraryPath
         && entry.projectPath === matched.projectPath && (entry.projectId ?? null) === (matched.projectId ?? null));
       if (!next) { send(response, 409, { ok: false, reasonCode: "PORTAL_LIBRARY_CATALOG_SUPERSEDED", requestedLibrary: requested }); return; }
