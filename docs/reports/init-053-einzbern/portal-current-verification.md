@@ -115,8 +115,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-library.test.mjs",
-      "bytes": 91219,
-      "sha256": "fda64c497f2496c51be72db6e6d75e4aea49ca7e18b1cd21241fdff40bd44b23"
+      "bytes": 91511,
+      "sha256": "046e05dc417f9760add292c8fb3ea1102225eea9ff49b169eab3ea712cc7573e"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",

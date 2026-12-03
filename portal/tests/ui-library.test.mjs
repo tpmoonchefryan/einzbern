@@ -1188,18 +1188,20 @@ for (const selectionPhase of ["initial", "confirmation"]) {
         const nativeFetch = window.fetch;
         let themeBody;
         window.fetch = async (path, options = {}) => {
+          const requestUrl = new URL(path?.url ?? path, page.url);
+          const requestPath = requestUrl.pathname + requestUrl.search;
           const response = await nativeFetch(path, options);
-          if (path === "/api/library" || path === "/api/libraries" || path.startsWith("/api/knowledge")) {
+          if (requestPath === "/api/library" || requestPath === "/api/libraries" || requestPath.startsWith("/api/knowledge")) {
             return { status: response.status, headers: response.headers, json: async () => {
               const data = await response.json();
-              events.push({ path, method: options.method ?? "GET", status: response.status, reasonCode: data.reasonCode,
+              events.push({ path: requestPath, method: options.method ?? path?.method ?? "GET", status: response.status, reasonCode: data.reasonCode,
                 library: data.library?.name ?? data.selected?.name, epoch: data.epoch,
-                requested: path === "/api/library" ? JSON.parse(options.body).library : undefined });
-              if (path === "/api/library" && options.method === "POST") await delivery;
+                requested: requestPath === "/api/library" && (options.method ?? path?.method) === "POST" ? JSON.parse(options.body).library : undefined });
+              if (requestPath === "/api/library" && (options.method ?? path?.method) === "POST") await delivery;
               return data;
             }};
           }
-          if (path !== "/api/machine-settings" || options.method !== "POST") return response;
+          if (requestPath !== "/api/machine-settings" || (options.method ?? path?.method) !== "POST") return response;
           themeBody = await response.json();
           await writeGate;
           return { status: response.status, headers: response.headers, json: async () => themeBody };
