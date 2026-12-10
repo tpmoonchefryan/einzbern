@@ -238,8 +238,8 @@ function pendingProposal(state: Pick<WorkspaceState, "configRecords">, key: stri
 }
 
 /** How an approval is recorded (Q5): from Atelier, citing the proposal in this library. */
-function approvalAuthorization(state: Pick<WorkspaceState, "metadata">, key: string, proposedAt: string): WriteAuthorization {
-  return { surface: "atelier", decidedIn: proposalDecision(key, proposedAt), decidedInLibraryId: state.metadata.workspaceId };
+function approvalAuthorization(state: Pick<WorkspaceState, "metadata">, key: string, proposedAt: string, authorization?: WriteAuthorization): WriteAuthorization {
+  return authorization ?? { surface: "atelier", decidedIn: proposalDecision(key, proposedAt), decidedInLibraryId: state.metadata.workspaceId };
 }
 
 const scopeOf = (projectId: string | undefined): { readonly projectId?: string } => (projectId === undefined ? {} : { projectId });
@@ -290,6 +290,7 @@ export interface ProposalSettleInput {
   readonly key: string;
   readonly proposedAt: string;
   readonly projectId?: string;
+  readonly authorization?: WriteAuthorization;
 }
 
 /**
@@ -314,7 +315,7 @@ export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: 
 function settleDelta(input: ProposalSettleInput): (state: WorkspaceState) => MutationDelta {
   return (state) => {
     pendingProposal(state, input.key, input.projectId, input.proposedAt);
-    return removeConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt) })(state);
+    return removeConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt, input.authorization) })(state);
   };
 }
 
@@ -345,7 +346,7 @@ export function approveDeltas(input: ProposalSettleInput): readonly ((state: Wor
   return [
     (state) => {
       const proposal = pendingProposal(state, input.key, input.projectId, input.proposedAt);
-      const target = { name: named.target, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt) };
+      const target = { name: named.target, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt, input.authorization) };
       return (proposal.action === "set" ? setGateDelta({ ...target, gate: proposal.payload }) : removeGateDelta(target))(state);
     },
     settleDelta(input),
@@ -425,7 +426,7 @@ export async function approveProposal(input: ProposalApprovalInput): Promise<Pro
     ...(input.crashAt === undefined ? {} : { crashAt: input.crashAt }),
     ...(input.viewBudgetBytes === undefined ? {} : { viewBudgetBytes: input.viewBudgetBytes }),
   };
-  const settle: ProposalSettleInput = { key: input.key, proposedAt: input.proposedAt, ...scopeOf(projectId) };
+  const settle: ProposalSettleInput = { key: input.key, proposedAt: input.proposedAt, ...scopeOf(projectId), ...(input.authorization === undefined ? {} : { authorization: input.authorization }) };
   // A library the append would refuse (an old layout, or one moved away) is refused before it is read,
   // as when the whole approval held the lock.
   await assertLibraryWritable(input.libraryRoot);
@@ -456,7 +457,7 @@ export async function approveProposal(input: ProposalApprovalInput): Promise<Pro
     id: named.target,
     ...(projectId === undefined ? {} : { configurationProjectId: projectId }),
     // The library's id, which the state the append is built on holds as well.
-    authorization: approvalAuthorization(native, input.key, input.proposedAt),
+    authorization: approvalAuthorization(native, input.key, input.proposedAt, input.authorization),
     alongside: [settleReadDelta(settle, proposal)],
     ...(input.backupRoot === undefined ? {} : { backupRoot: input.backupRoot }),
     ...(input.catalog === undefined ? {} : { catalog: input.catalog }),
