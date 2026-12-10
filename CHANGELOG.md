@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.9.3
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.9.3.
+
 ### Work planning and acceptance
 
 - Define when an Initiative, Epic, or Story is warranted. Keep development and acceptance repairs in the originating Initiative and reuse the responsible work item first.
