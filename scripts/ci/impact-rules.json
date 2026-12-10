@@ -2325,7 +2325,7 @@
     "scripts/ci/baseline-evidence.mjs": "117a13f01cfaa381fbbd9fc9ef73f0c3b43e3fddd39b1603a52c63f7b80fab32",
     "scripts/ci/bootstrap-prerequisites.mjs": "6cf0372602f2d756ea16988d01238c5185b3012c1aa349c7e3c026cd34071c1c",
     "scripts/ci/git-source-blobs.mjs": "89eb62107e49dde3b16609b68967b6fec074e43304d3075077cb291e6d7dedda",
-    "scripts/ci/impact-plan.mjs": "0fd2d58e5f092360b7b2542dfd5cff1472546225a9d0ab704d229d0813c546df",
+    "scripts/ci/impact-plan.mjs": "7b09871c9ea224f5924f601031d96ffd139b4082e50a17bc66863baccbb7c4b4",
     "scripts/ci/light-roster.mjs": "82058b563dd750552650d8e8598acb637532decfbb5b393248edbae965558906",
     "scripts/ci/light-runner.mjs": "550ab83f2239d685ff03081b5129d0f14ca4bfe02baeb20dfca3f7bf4c4ae585",
     "scripts/ci/p1-evidence.py": "706f20988c62b3129f84ea8b586edd053b8b61e9700ec8ada2f722c4cdf9e9c3",

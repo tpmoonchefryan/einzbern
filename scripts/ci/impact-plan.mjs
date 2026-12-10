@@ -231,11 +231,23 @@ export function sourceDependencyGraph(texts, inputAudit) {
   const graph = new Map();
   graph.unresolved = [];
   const known = new Set(texts.keys());
+  const descendants = new Map();
+  for (const path of known) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      const directory = path.slice(0, slash);
+      if (!descendants.has(directory)) descendants.set(directory, []);
+      descendants.get(directory).push(path);
+    }
+  }
   const addKnown = (set, value, source, relative = false, directory = false) => {
     const path = rootValue(value, source, relative);
     if (path === null) return;
     const built = (path.startsWith("dist/build/") ? path.slice(11) : path).replace(/^(packages\/.*)\.js$/u, "$1.ts");
-    for (const candidate of known) if (candidate === path || candidate === built || (directory && path && candidate.startsWith(path.replace(/\/$/u, "") + "/"))) set.add(candidate);
+    if (known.has(path)) set.add(path);
+    if (known.has(built)) set.add(built);
+    if (directory && path) {
+      for (const child of descendants.get(path.replace(/\/$/u, "")) ?? []) set.add(child);
+    }
     // Documents are intentionally absent from reader sources, but are graph
     // inputs. Do not reduce them to basenames or share all documents' readers.
     if (/\.(?:md)$/iu.test(path) || path === "docs/wiki" || path === "docs/wiki/") set.add(path.replace(/\/$/u, ""));
