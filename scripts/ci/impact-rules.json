@@ -2458,7 +2458,7 @@
     "scripts/test-file-progress-reporter.mjs": "d267121b200dbaf3c92132ce1d1bf462eb7fe3366ed3249b5f36bc40b33f727b",
     "scripts/test-wiring-proof.mjs": "90ec2e31b723a068c86c0e0c838a50ad45ba6e0161da6cef854d9e2dc81e2cd2",
     "scripts/token-attribution.mjs": "47931731e34bf3df6abac9cc555649cd8754d18bb218d414f02eb226a1c83a81",
-    "scripts/verbatim-evidence-meta-proof.mjs": "41ed592413e7f7c77adef496e436c86ab66f05b68ddaabcfbc14505fa10c7c7e",
+    "scripts/verbatim-evidence-meta-proof.mjs": "4bf8d3bf6ea41f1d2200e95c966daec5d1a432a3113bb82ae8d3527364ba2da3",
     "scripts/verbatim-evidence-proof.mjs": "065f50ba1d5b0f50f6408beed81b76805586e133c4904d5468cfeb66eb52502f",
     "scripts/verify-helper-generated.mjs": "1040b7e3b20bba36cb54c244e66d97f4ea53115bfa8ce38f10f067c2cfdbdfa3",
     "scripts/verify-otel-privacy.mjs": "dfb0d88dbbe4f168b810415c09bc4e1099c16a4557292a93fcc3f85782ae49a8",
