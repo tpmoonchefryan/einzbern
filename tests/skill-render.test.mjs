@@ -92,7 +92,7 @@ test("479-AC1: every verb the navigation table names is a verb of the current co
   // each involved project's own configuration (work-project-context).
   assert.deepEqual(SKILL_NAVIGATION.map((entry) => [...entry.verbs]), [
     ["recall", "recall-read", "rule-list"],
-    ["work-draft"],
+    ["work-list", "work-draft"],
     ["work-show", "work-content-context", "minutes-show", "work-project-context", "execution-prepare", "execution-record", "execution-evidence"],
     ["execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence", "execution-codex-peer-record", "execution-codex-peer-evidence", "execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"],
     ["shared-submit-plan", "shared-submit-evidence", "shared-submit-advisory-read", "shared-submit-advisory-write"],
@@ -369,7 +369,7 @@ test("MIN358 installed Skill navigates actual enabled rules without hard-coding 
 
 test("INIT068 R05/R08/R12–14: generated navigation uses typed native content and version-bound segmented reads", () => {
   const body = render();
-  for (const clause of ["work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "inherited constraints", "not a second acceptance copy", "Dot/local consumption separately", "unavailable remains unverified", "original source, behavior and assertions", "structure is not semantic acceptance", "privacy-publication", "specs/dot-rules-v1.md"]) assert.ok(body.includes(clause), clause);
+  for (const clause of ["work-list", "work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "Dot/local consumption separately", "unavailable remains unverified", "original source, behavior and assertions", "structure is not semantic acceptance", "privacy-publication", "specs/dot-rules-v1.md"]) assert.ok(body.includes(clause), clause);
   for (const name of ["work-draft", "work-content-context"]) assert.throws(() => render({ catalogNames: catalogNames.filter(entry => entry !== name) }), refusal("SKILL_NAVIGATION_VERB_UNKNOWN"));
 });
 

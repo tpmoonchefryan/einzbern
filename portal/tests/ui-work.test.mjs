@@ -21,6 +21,34 @@ async function loadChromium() {
 const chromium = await loadChromium();
 const EVIDENCE_DIRECTORY = process.env.TCRN_GATE_CONSISTENCY_EVIDENCE_DIR ?? null;
 
+test("INIT068: the rebuilt Work page shows the engine's opening guidance without enabling the policy", {
+  skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
+}, async (t) => {
+  const fixture = await scratch("tcrn-opening-rules-ui-", "OPENING-RULES-UI");
+  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const draft = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", "Initiative"], fixture.deviceEnv);
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
+      child.kill();
+      await exited;
+    }
+  });
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en-US" });
+  await page.goto(`${url}#/work`);
+  await page.getByRole("button", { name: "Draft work", exact: true }).click();
+  const guidance = page.locator("[data-work-opening]");
+  await guidance.waitFor();
+  const { reuseFirst, purpose, openWhen } = draft.openingGuidance;
+  assert.equal(await guidance.textContent(), [reuseFirst.en, purpose.en, openWhen.en].join(" "));
+  await page.getByText("Typed work is not enabled for this project.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Save", exact: true }).count(), 0);
+});
+
 function captureReleaseTraffic(page) {
   const rows = [];
   const pending = [];

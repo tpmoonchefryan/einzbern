@@ -352,6 +352,60 @@ function arrangedWork(all, selected, flat, collapsed) {
   return visit(null, 0);
 }
 
+const draftParentKinds = { Epic: "Initiative", Story: "Epic" };
+
+function WorkDraft({ ctx, projectId, records, close }) {
+  const { api, version, t, locale } = ctx;
+  const [kind, setKind] = useState("Initiative");
+  const [selectedParent, setParent] = useState("");
+  const [variant, setVariant] = useState("standard");
+  const parentKind = draftParentKinds[kind];
+  const parents = parentKind ? records.filter((record) => record.projectId === projectId && record.kind === parentKind
+    && !["done", "cancelled"].includes(record.status)) : [];
+  const parentId = parents.some((record) => record.id === selectedParent) ? selectedParent : "";
+  const read = useRead(api, queryPath("/api/work/draft", { projectId, kind, parentId, variant }), version);
+
+  const save = (draft, trigger) => ctx.ask({
+    title: t("workDraft"),
+    fields: [
+      { name: "externalKey", label: t("workDraftExternalKey"), required: true },
+      { name: "title", label: t("title"), required: true },
+      { name: "content", label: t("content"), type: "textarea", rows: 10, required: true, value: JSON.stringify(draft.content, null, 2) },
+    ],
+    submit: async (form) => {
+      const result = await ctx.save("/api/work/content", {
+        projectId, kind, parentId, externalKey: form.get("externalKey").trim(), title: form.get("title").trim(),
+        content: JSON.parse(form.get("content")),
+      });
+      if (result?.record?.id) ctx.open("work", result.record.id);
+      return result;
+    },
+  }, trigger);
+
+  return h(Section, { title: t("workDraft"), aside: h(Button, { size: "sm", variant: "quiet", onClick: close }, t("close")) },
+    h(SearchToolbar, null,
+      h(Options, { label: t("kind"), value: kind, choices: ["Initiative", "Epic", "Story"].map((type) => [type, type]),
+        onChange: (value) => { setKind(value); setParent(""); setVariant("standard"); } }),
+      parentKind && h(Options, { label: t("workDraftParent"), value: parentId, onChange: setParent,
+        choices: [["", t("workDraftParent")], ...parents.map((record) => [record.id, record.externalKey + " · " + record.title])] }),
+      kind === "Story" && h(Options, { label: t("detail"), value: variant, onChange: setVariant,
+        choices: [["standard", t("work")], ["defect", t("workDraftDefect")]] })),
+    h(ReadState, { result: read, t }, (draft) => {
+      const language = locale === "zh-CN" ? "zh" : "en";
+      const guidance = draft.openingGuidance;
+      const enabled = draft.contentPolicy && draft.contentTemplate && draft.contentRolloutReadiness?.ready;
+      return h("div", { className: "atelier-prose" },
+        guidance && h("p", { lang: language, "data-work-opening": "" },
+          [guidance.reuseFirst[language], guidance.purpose[language], guidance.openWhen[language]].join(" ")),
+        h("details", null, h("summary", null, t("workDraftTemplate")), h(TextOrJson, { value: {
+          template: draft.contentTemplate, inherited: draft.inheritedContext, missing: draft.missing, rollout: draft.contentRolloutReadiness,
+        } })),
+        enabled ? h(Button, { size: "sm", variant: "primary", disabled: Boolean(parentKind && !parentId),
+          disabledReason: t("workDraftParent"), onClick: (event) => save(draft, event.currentTarget) }, t("save"))
+          : h(InlineAlert, { tone: "neutral" }, t("workDraftNotReady")));
+    }));
+}
+
 function reviewCriteria(data) {
   const acceptance = rowsOf(data?.content?.acceptance);
   const evidence = rowsOf(data?.content?.evidence);
@@ -377,6 +431,8 @@ export function Work({ ctx, primary }) {
   const { api, version, t, locale, recordId, open, library, layout, ask } = ctx;
   const scopeKey = JSON.stringify([library?.libraryId ?? library?.id ?? null, library?.configurationProjectId ?? null]);
   const [lastWork, setLastWork] = useState(null);
+  const [draftScope, setDraftScope] = useState(null);
+  const draftProject = library?.configurationProjectId ?? library?.projectId;
   useEffect(() => {
     if (primary.data) setLastWork({ scopeKey, data: primary.data });
   }, [primary.data, scopeKey]);
@@ -504,7 +560,9 @@ export function Work({ ctx, primary }) {
   }, h(Split, { aside: detail },
     h(SearchToolbar, null,
       h(Search, { value: filter, onChange: setFilter, label: t("searchTitle") }),
-      h(Options, { label: t("kind"), value: kind, onChange: setKind, choices: [["", t("all")], ["Initiative", "Initiative"], ["Epic", "Epic"], ["Story", "Story"], ["Subtask", "Subtask"]] })),
+      h(Options, { label: t("kind"), value: kind, onChange: setKind, choices: [["", t("all")], ["Initiative", "Initiative"], ["Epic", "Epic"], ["Story", "Story"], ["Subtask", "Subtask"]] }),
+      draftProject && draftScope !== scopeKey && h(Button, { size: "sm", variant: "secondary", onClick: () => setDraftScope(scopeKey) }, t("workDraft"))),
+    draftProject && draftScope === scopeKey && h(WorkDraft, { key: scopeKey, ctx, projectId: draftProject, records: all, close: () => setDraftScope(null) }),
     h(ReadState, { result: visiblePrimary, t, keepPrevious: true },
     h(ClickableGrid, { label: t("work"), t, columns: [["name", "work", "minmax(16rem, 1fr)"], ["stage", "stage", "7rem"], ["scope", "project", "9rem"], ["lease", "lease", "7.5rem"], ["updated", "updated", "8rem"]],
       rows: rows.map(({ record: entry, depth, branch, expanded }) => ({

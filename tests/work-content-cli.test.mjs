@@ -8,11 +8,21 @@ import { cli, instant, workspaceFixture } from "./helpers/workspace-fixture.mjs"
 
 test("INIT068 CLI typed drafts cover four kinds and defect without invented completion", async t => {
   const f = await workspaceFixture(t, { externalKey: "CONTENT-DRAFT" });
+  const openingConditions = {
+    Initiative: /independent acceptance and no existing Initiative/,
+    Epic: /deliverables, interfaces and dependencies and no existing Epic/,
+    Story: /implementation boundary and acceptance criterion/,
+  };
   for (const [kind, variant] of [["Initiative", "standard"], ["Epic", "standard"], ["Story", "standard"], ["Subtask", "standard"], ["Story", "defect"]]) {
     const draft = await cli(["work-draft", "--workspace", f.workspace, "--project-id", f.projectId, "--kind", kind, "--variant", variant]);
     assert.equal(draft.content.kind, kind); assert.equal(draft.content.variant, variant);
     assert.equal(draft.content.completion, undefined); assert.ok(draft.missing.includes("goal"));
     assert.equal(draft.inheritedContext, null);
+    if (openingConditions[kind]) {
+      assert.match(draft.openingGuidance.openWhen.en, openingConditions[kind]);
+      assert.match(draft.openingGuidance.reuseFirst.zh, /原 INIT 内完成，优先补充能承接的现有工单/);
+      assert.equal(typeof draft.openingGuidance.purpose.en, "string");
+    }
     if (variant === "defect") assert.ok(Object.hasOwn(draft.content.details, "reproduction"));
   }
   await assert.rejects(cli(["work-draft", "--workspace", f.workspace, "--project-id", f.projectId, "--kind", "Epic", "--variant", "defect"]));
@@ -135,8 +145,8 @@ test("acceptance planning separates public evidence from development at the norm
   const child = await create("DEV-EPIC", "Epic", {}, delivery);
   await assert.rejects(create("INVALID-DECISION", "Story", { ...observed, decisionStage: "development" }, child), /evidence-after-decision/);
   await assert.rejects(create("INVALID-PARENT", "Story", observed, child), /later-than-parent/);
-  const followUp = await create("PUBLIC-INIT", "Initiative", observed);
-  const publicEpic = await create("PUBLIC-EPIC", "Epic", {}, followUp);
+  const lifecycle = await create("PUBLIC-INIT", "Initiative", observed);
+  const publicEpic = await create("PUBLIC-EPIC", "Epic", {}, lifecycle);
   const leaf = await create("PUBLIC-STORY", "Story", observed, publicEpic);
   const plannedDev = await create("DEV-STORY", "Story", development, child);
   await assert.rejects(run("work-annotate", "--id", plannedDev, "--blocked-by", leaf), /later-blocker/);
@@ -145,9 +155,11 @@ test("acceptance planning separates public evidence from development at the norm
   await run("work-annotate", "--id", plannedDev, "--blocked-by", upstream);
   const upstreamDraft = (await run("work-show", "--id", upstream)).content;
   await assert.rejects(run("work-annotate", "--id", upstream, "--content", JSON.stringify({ ...upstreamDraft, details: { ...upstreamDraft.details, ...observed } })), /earlier-dependent/);
-  const before = await run("work-show", "--id", followUp);
-  await assert.rejects(run("work-annotate", "--id", followUp, "--content", JSON.stringify({ ...before.content, details: { ...before.content.details, ...development } })), /later-child/);
+  const before = await run("work-show", "--id", lifecycle);
+  await assert.rejects(run("work-annotate", "--id", lifecycle, "--content", JSON.stringify({ ...before.content, details: { ...before.content.details, ...development } })), /later-child/);
   const planned = await run("work-show", "--id", leaf);
   assert.equal(planned.record.status, "planned");
-  assert.deepEqual((await run("work-draft", "--kind", "Story", "--project-id", f.projectId)).acceptancePlanning.stages, ["development", "release", "post-release"]);
+  const planning = (await run("work-draft", "--kind", "Story", "--project-id", f.projectId)).acceptancePlanning;
+  assert.deepEqual(planning.stages, ["development", "release", "post-release"]);
+  assert.match(planning.postRelease, /same Initiative when its final acceptance can occur after release/);
 });
