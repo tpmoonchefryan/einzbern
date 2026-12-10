@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.9.2
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.9.2.
+
 ### Atelier navigation and design
 
 - Rebuild Atelier with the published design system and its tokens, fonts, and components. The shell puts work, memory, and administration views in dedicated routes, with navigation and pinning for desktop and mobile.
