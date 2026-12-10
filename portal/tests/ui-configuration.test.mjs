@@ -22,6 +22,18 @@ async function loadChromium() {
 const chromium = await loadChromium();
 const PLAYWRIGHT_SKIP = !chromium ? "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools." : false;
 const LEGACY_ENGINE_CLI = process.env.TCRN_LEGACY_ENGINE_CLI ?? null;
+
+async function readPortalRoute(portal, route) {
+  const incoming = route.request();
+  const url = new URL(incoming.url());
+  assert.equal(url.origin, new URL(portal.url).origin);
+  const { response, body } = await request(portal.url, url.pathname + url.search, {
+    method: incoming.method(), headers: incoming.headers(), body: incoming.postData() ?? undefined,
+  });
+  const target = response.headers.get("x-portal-served-target");
+  return { status: response.status, headers: target ? { "x-portal-served-target": target } : {}, json: body };
+}
+
 const EVIDENCE_DIRECTORY = process.env.TCRN_MODEL_HOSTS_EVIDENCE_DIR ?? null;
 const RULE_ORDER_EVIDENCE_DIRECTORY = process.env.TCRN_RULES_ORDER_EVIDENCE_DIR ?? null;
 const FIXTURE_TIME = "2026-12-01T12:00:00Z";
@@ -124,29 +136,32 @@ async function capturePage(page, name) {
   };
 }
 
-async function seedFixture(fixture, hosts = ["dsh", "codex", "kiro", "audit-host"]) {
-  const decision = await cli([
+async function seedFixture(fixture, hosts = ["dsh", "codex", "kiro", "audit-host"], cliPath) {
+  const invoke = (args) => cli(args, fixture.deviceEnv, cliPath);
+  const decision = await invoke([
     "minutes-record", "--workspace", fixture.workspace, "--project-id", fixture.projectId,
     "--at", FIXTURE_TIME, "--external-key", "STORY-045-HOST-POLICY-AUTH",
     "--title", "Authorize model policy fixture", "--summary", "Authorize isolated host policy fixtures.",
     "--decisions", "Set models.engine-policy for the audited hosts in this isolated device.",
     "--decided-by", "owner:governance", "--actor", TEST_ACTOR,
-  ], fixture.deviceEnv);
+  ]);
   for (const host of hosts) {
-    const saved = await cli([
+    const saved = await invoke([
       "engine-model-policy-set", "--workspace", fixture.workspace, "--host", host,
       "--policy", JSON.stringify(policyFor(host)), "--at", FIXTURE_TIME,
       "--actor", TEST_ACTOR, "--decided-in", `${decision.id}#D1`,
-    ], fixture.deviceEnv);
+    ]);
     if (saved.reasonCode !== "ENGINE_MODEL_POLICY_WRITE_COMMITTED") throw new Error(`Unable to seed ${host}: ${saved.reasonCode}`);
   }
-  await cli(["machine-settings-set", "--key", "portal.port", "--value", "9014", "--at", FIXTURE_TIME], fixture.deviceEnv);
+  await invoke(["machine-settings-set", "--key", "portal.port", "--value", "9014", "--at", FIXTURE_TIME]);
   return decision.id;
 }
 
 async function openSeededPortal(t, browser, label, { legacyEngineCli = null, locale = "en-US", hosts, prepare } = {}) {
-  const fixture = await scratch(`tcrn-atelier-config-${label}-`, `TCRN-ATELIER-CONFIG-${label.toUpperCase()}`);
-  const decisionId = await seedFixture(fixture, hosts);
+  // The previous engine must write its own fixture format floor before testing its Portal contract.
+  const cliPath = legacyEngineCli ?? undefined;
+  const fixture = await scratch(`tcrn-atelier-config-${label}-`, `TCRN-ATELIER-CONFIG-${label.toUpperCase()}`, cliPath);
+  const decisionId = await seedFixture(fixture, hosts, cliPath);
   const portalOptions = await prepare?.(fixture);
   const portal = await startPortal({ ...fixture, ...portalOptions, env: legacyEngineCli ? { TCRN_WORKFLOW_CLI: legacyEngineCli } : {} });
   t.after(async () => {
@@ -944,12 +959,10 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
     const gate = heldGate;
     if (!gate) return route.continue();
     heldGate = null;
-    const response = await route.fetch();
-    const responseText = await response.text();
-    const responseBody = JSON.parse(responseText);
-    gate.resolveObserved({ status: response.status(), body: responseBody, request: route.request().postDataJSON() });
+    const response = await readPortalRoute(portal, route);
+    gate.resolveObserved({ status: response.status, body: response.json, request: route.request().postDataJSON() });
     await gate.released;
-    await route.fulfill({ response, body: responseText });
+    await route.fulfill(response);
     activeGate = null;
   });
   await page.goto(`${portal.url}#/rules`);
@@ -1113,8 +1126,7 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
     if (requestEvent.method() === "GET" && target?.projectId === otherProject.record.id) {
       observeOtherRulesReadRequest(requestEvent);
       await otherRulesReadRelease;
-      const response = await route.fetch();
-      await route.fulfill({ response });
+      await route.fulfill(await readPortalRoute(portal, route));
       return;
     }
     await route.fallback();

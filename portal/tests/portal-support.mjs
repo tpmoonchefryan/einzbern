@@ -42,8 +42,8 @@ const RETIRED_ROUTES = Object.freeze({
   hostProbe: ["", "api", ["host", "probe"].join("-")].join("/"),
 });
 
-async function cli(args, env = {}) {
-  const { stdout } = await execFileAsync(process.execPath, [CLI, ...args], { encoding: "utf8", maxBuffer: 32e6, env: { ...process.env, ...env } });
+async function cli(args, env = {}, cliPath = CLI) {
+  const { stdout } = await execFileAsync(process.execPath, [cliPath, ...args], { encoding: "utf8", maxBuffer: 32e6, env: { ...process.env, ...env } });
   return JSON.parse(stdout);
 }
 
@@ -63,7 +63,7 @@ async function registeredLibrary(deviceEnv, project, library, externalKey, at) {
   return (await registerLibraries([{ project, library, externalKey, projectKey: `${externalKey}-PROJECT`, times: [at, at, at] }], deviceEnv))[0];
 }
 
-async function scratch(prefix, externalKey) {
+async function scratch(prefix, externalKey, cliPath) {
   const base = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   const home = await scratchHome(base);
   const deviceEnv = { EINZBERN_HOME: join(base, "device", "einzbern"), HOME: home, USERPROFILE: home };
@@ -75,7 +75,7 @@ async function scratch(prefix, externalKey) {
     [projectId, second.projectId] = await registerLibraries([
       { project: proseRoot, library: workspace, externalKey, projectKey: `${externalKey}-PROJECT`, times: Array(3).fill("2026-08-11T15:00:00Z") },
       { ...second, externalKey: `${externalKey}-SECOND`, projectKey: `${externalKey}-SECOND-PROJECT`, times: Array(3).fill("2026-08-11T15:00:01Z") },
-    ], deviceEnv);
+    ], deviceEnv, cliPath);
   } catch (error) {
     await rm(base, { recursive: true, force: true });
     throw error;
