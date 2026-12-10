@@ -91,10 +91,10 @@ export interface WriteAuthorization {
 
 const LIBRARY_ID = /^(library|workspace):[a-f0-9]{24}$/u;
 
-// TCRN-CROSS-STORY-527 (Q5; Issue #55): a proposal settlement cites the proposal itself,
-// proposal:<key of the proposal record>@<the instant it was proposed> (config-proposals.ts), in this
-// library. Atelier records surface atelier; a model records surface cli only after a separately
-// verified owner:governance minutes decision authorizes the target.
+// TCRN-CROSS-STORY-527 (Q5; TCRN-CROSS-SUB-477): the decision Atelier's approval of a pending proposal
+// cites is the proposal itself, proposal:<key of the proposal record>@<the instant it was proposed>
+// (config-proposals.ts), in this library and from surface atelier. An engine that predates the value
+// rejects such an event on replay and skips it.
 const PROPOSAL_DECISION = /^proposal:((?:gate|rule):[^\s@]+)@([^\s@]+)$/u;
 
 /** The decidedIn of the approval of the proposal recorded under `key` at `proposedAt`. */
@@ -130,8 +130,8 @@ export function writeAuthorizationExtras(authorization: WriteAuthorization | und
  * surface is cli or atelier, decidedIn is a decision number and decidedInLibraryId a library id, and
  * the last two come together. The write path and replay ask the same question.
  *
- * TCRN-CROSS-STORY-527 (Q5; Issue #55): decidedIn may also name a settled proposal,
- * proposal:<key>@<proposedAt>, recorded with surface atelier or a separately authorized CLI settlement.
+ * TCRN-CROSS-STORY-527 (Q5): decidedIn may also name a proposal Atelier approved,
+ * proposal:<key>@<proposedAt>, which is recorded with surface atelier.
  */
 export function writeAuthorizationProblem(fields: Readonly<Record<string, unknown>>): string | null {
   const present = (key: string): boolean => Object.hasOwn(fields, key);
@@ -141,7 +141,7 @@ export function writeAuthorizationProblem(fields: Readonly<Record<string, unknow
   if (present("decidedIn") && proposal === null && parseDecisionAddress(fields.decidedIn) === null) {
     return "decidedIn is a decision number, minutes:<id>#D<n>, or an approved proposal, proposal:<key>@<proposedAt>";
   }
-  if (proposal !== null && fields.surface !== "atelier" && fields.surface !== "cli") return "a proposal's settlement is recorded with surface atelier or cli";
+  if (proposal !== null && fields.surface !== "atelier") return "a proposal's approval is recorded with surface atelier";
   if (present("decidedInLibraryId") && (typeof fields.decidedInLibraryId !== "string" || !LIBRARY_ID.test(fields.decidedInLibraryId))) {
     return "decidedInLibraryId is a library id";
   }
