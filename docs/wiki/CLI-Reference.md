@@ -1453,6 +1453,7 @@
 | `--project` | 可选 | `string` |
 | `--actor` | 必填 | `string` |
 | `--project-id` | 可选 | `string` |
+| `--decided-in` | 可选 | `string` | `minutes:<id>#D<n>` |
 | `--timeout-ms` | 可选 | `integer` |
 
 ## `proposal-reject`
@@ -1469,6 +1470,7 @@
 | `--project` | 可选 | `string` |
 | `--actor` | 必填 | `string` |
 | `--project-id` | 可选 | `string` |
+| `--decided-in` | 可选 | `string` | `minutes:<id>#D<n>` |
 | `--timeout-ms` | 可选 | `integer` |
 
 ## `recall`
