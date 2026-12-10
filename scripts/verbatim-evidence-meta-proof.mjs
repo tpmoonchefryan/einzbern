@@ -14,11 +14,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const evidencePath = "docs/reports/init-028-design/evidence/INC-140-ci-portal-train.md";
+const evidencePath = "docs/reports/init-053-einzbern/portal-current-verification.md";
 const historicalEvidencePath = "docs/reports/init-028-design/evidence/INC-153-restore-and-docs.md";
-const label = evidencePath;
 
-async function runChecker(phase, file, fileLabel = label) {
+async function runChecker(phase, file, fileLabel = evidencePath) {
   const started = performance.now();
   const env = { ...process.env, npm_config_offline: "true", EINZBERN_EVIDENCE_PHASE: phase };
   if (file) {
@@ -46,16 +45,14 @@ async function runChecker(phase, file, fileLabel = label) {
 const directory = await mkdtemp(join(tmpdir(), "tcrn-inc156-verbatim-"));
 try {
   const source = await readFile(join(ROOT, evidencePath), "utf8");
-  // The number to mutate is read out of the evidence rather than written in here.
-  // A literal anchor goes missing the moment a leg is added, and a meta-proof that
-  // cannot find its anchor stops testing the checker instead of reporting on it —
-  // it fails loudly here, but only after the fact and for the wrong reason.
-  const anchor = source.match(/"legCount": (\d+)/u);
+  // Change the live Atelier copy count so the checker runs the current proof and
+  // reports the differing offset. Historical evidence is checked separately below.
+  const anchor = source.match(/"keys": (\d+)/u);
   if (anchor === null) throw new Error("INC156_NUMBER_MUTATION_ANCHOR_MISSING");
-  const changed = `legCount ${anchor[1]} → ${Number(anchor[1]) + 1}`;
-  const mutated = source.replace(anchor[0], `"legCount": ${Number(anchor[1]) + 1}`);
+  const changed = `keys ${anchor[1]} → ${Number(anchor[1]) + 1}`;
+  const mutated = source.replace(anchor[0], `"keys": ${Number(anchor[1]) + 1}`);
   if (mutated === source) throw new Error("INC156_NUMBER_MUTATION_NO_CHANGE");
-  const mutatedPath = join(directory, "INC-140-mutated.md");
+  const mutatedPath = join(directory, "portal-current-mutated.md");
   await writeFile(mutatedPath, mutated, "utf8");
   const red = await runChecker("current-mutation", mutatedPath);
 
@@ -101,6 +98,7 @@ try {
   const valid = result.mutation.exitCode !== 0
     && result.mutation.reasonCode === "EVIDENCE_VERBATIM_MISMATCH"
     && problem?.path === evidencePath
+    && problem.reasonCode === "EVIDENCE_VERBATIM_MISMATCH"
     && Number.isSafeInteger(problem?.line)
     && problem?.difference?.offset > 0
     && result.historicalMutation.exitCode !== 0

@@ -205,8 +205,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "scripts/verbatim-evidence-meta-proof.mjs",
-      "bytes": 5572,
-      "sha256": "41ed592413e7f7c77adef496e436c86ab66f05b68ddaabcfbc14505fa10c7c7e"
+      "bytes": 5439,
+      "sha256": "4bf8d3bf6ea41f1d2200e95c966daec5d1a432a3113bb82ae8d3527364ba2da3"
     },
     {
       "path": "scripts/verbatim-evidence-proof.mjs",
