@@ -274,14 +274,13 @@ test("527: proposal is a closed collection whose records are checked, and a prop
   assert.equal(projection.includes(PROPOSAL_COLLECTION), false, "config/project.json does not show proposals");
 });
 
-test("527 Q5 / Issue #55: decidedIn may cite a settled proposal with Atelier or authorized CLI provenance", () => {
+test("527 Q5: decidedIn may cite an approved proposal, proposal:<key>@<proposedAt>, recorded with surface atelier only", () => {
   const record = { collection: "gate", key: "unit" };
   const decided = { decidedIn: proposalDecision("gate:unit", "2026-10-14T09:00:01Z"), decidedInLibraryId: `library:${"a".repeat(24)}` };
   assert.deepEqual(parseProposalDecision(decided.decidedIn), { key: "gate:unit", proposedAt: "2026-10-14T09:00:01Z" });
   assert.deepEqual(buildEventPayload("config.record.set", record, undefined, { surface: "atelier", ...decided }), { operation: "config.record.set", record, surface: "atelier", ...decided });
-  assert.deepEqual(buildEventPayload("config.record.set", record, undefined, { surface: "cli", ...decided }), { operation: "config.record.set", record, surface: "cli", ...decided });
   for (const extras of [
-    { ...decided },
+    { surface: "cli", ...decided },
     { surface: "atelier", decidedIn: "proposal:gate:unit@yesterday", decidedInLibraryId: decided.decidedInLibraryId },
     { surface: "atelier", decidedIn: "proposal:variable:x@2026-10-14T09:00:01Z", decidedInLibraryId: decided.decidedInLibraryId },
   ]) {
