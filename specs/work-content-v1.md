@@ -10,6 +10,28 @@ legacy scope and goal/acceptance/body are read unchanged. Typed records project
 those fields on read; independent writes to the mirrors are rejected. Free body
 has no heading count, order, four-anchor floor or ten-section requirement.
 
+## Choosing and opening work
+
+Read the live Initiative, its work tree and their acceptance criteria before
+opening a record. Use `work-list` to find candidates and `work-show` to check
+their actual scope, responsibility and current state.
+
+| Type | Purpose | When to open |
+| --- | --- | --- |
+| INIT (`Initiative`) | Own a distinct delivery outcome, its scope and overall acceptance. | The outcome needs independent acceptance and no existing Initiative can own it. Record the authorization, scope and observable completion criteria. |
+| EPIC (`Epic`) | Own a bounded group of work within an Initiative, including integration across its parts. | There is a distinct delivery responsibility with identifiable deliverables, interfaces and dependencies. An existing Epic cannot own that responsibility. |
+| STORY (`Story`) | Deliver an independently verifiable behavior or defect fix within an Epic. | There is a concrete expected result, a bounded implementation and a way to verify it. Extend a matching live Story when it can deliver and verify the change. |
+
+Complete development repairs in the originating Initiative, including defects
+found during integration or acceptance. Record the finding, affected behavior,
+reproduction or evidence, and regression criterion on the existing work item
+that owns the behavior. Reuse its existing acceptance and revise only the parts
+the repair affects. If the repair needs its own implementation and acceptance
+boundary, open a defect Story under the appropriate Epic in the same Initiative.
+Use an existing Epic for related repairs whenever its delivery boundary fits.
+Apply existing authorization and versioning to approved scope
+changes, and link terminal history to the live work that carries the repair.
+
 ## Minimum content and phases
 
 All four kinds carry goal, sources, scope/constraints, requirements/acceptance and
@@ -52,11 +74,28 @@ their truth merely from a boolean, hash, summary or matching identifier.
 
 ## Evidence availability and the decision it gates
 
-For each criterion identify the earliest stage that supplies its evidence and the decision it informs. Criteria on one work item can share these two values in the existing string-valued `details.evidenceStage` and `details.decisionStage`. Use `development`, `release` or `post-release` in chronological order. Split criteria with different deadlines into separate work. New delivery drafts prompt for both stages. Initiative drafts default the decision to development. Existing unstaged records retain their contract. An explicitly staged child uses development as the deadline of an unstaged Initiative. A lifecycle Initiative may declare a later deadline of its own.
+For each criterion identify the earliest stage that supplies evidence and the
+decision it informs. Use `development`, `release` or `post-release` in
+chronological order in `details.evidenceStage` and `details.decisionStage`.
+Place checks with different deadlines on existing work that can meet those
+deadlines. A lifecycle Initiative can finish after release and retain related
+observations in its acceptance. Initiative drafts default to a development
+decision. An explicitly staged descendant of an unstaged Initiative shares that
+default deadline.
 
-A child is a prerequisite of its delivery parent. A later stage belongs in a separate follow-up tree, linked to the original records and decision. An explicit hard predecessor must also be available by the dependent decision. Use a traceability relation for follow-ups. For post-release evidence, record `details.observationTrigger`, `details.verificationOwner` and `details.evidenceRecord`. Keep the original acceptance wording, source and scope. Actual published downloads, adoption and natural incidents provide evidence when their respective triggers occur. The delivery review can verify the handoff. Record the observation itself on the follow-up.
+A child and an explicit hard predecessor must supply evidence by the decision
+they gate. Complete the candidate checks needed for the release decision, then
+record actual downloads, adoption or business events when they occur. For
+post-release evidence record `details.observationTrigger`,
+`details.verificationOwner` and `details.evidenceRecord`. Keep the source and
+acceptance wording. When a later check cannot fit an existing decision
+deadline, link the work that owns the later decision to the original record.
+Apply the same opening conditions to that work.
 
-Main records independent acceptance before finalizing validated delivery items to `done` bottom-up. Existing gates, unresolved evidence and applicable open descendants still apply. Retained untriggered observations continue to use their recorded scope.
+Main records independent acceptance before finalizing validated delivery items
+to `done` bottom-up. Existing gates, applicable observations and open
+descendants still apply. Record an untriggered observation with its actual
+condition.
 
 ## Initiative acceptance
 

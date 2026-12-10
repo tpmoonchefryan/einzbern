@@ -6374,7 +6374,7 @@ const BOOT = __PORTAL_BOOT__;
       pending.pending = false;
       if (request !== workContentRequest || next.key !== workContentState().key || unkept(result)) { if (workContentDrafts.get(next.key) === pending) workContentDrafts.delete(next.key); return; }
       if (!result.ok) pending.error = result;
-      else workContentDrafts.set(next.key, contentEditorDraft(result.content, { context: result.inheritedContext, missing: result.missing, projectId, parentId, kind, externalKey: "", title: "", templateReceipt: "", template: result.contentTemplate, policy: result.contentPolicy, readiness: result.contentRolloutReadiness }));
+      else workContentDrafts.set(next.key, contentEditorDraft(result.content, { context: result.inheritedContext, missing: result.missing, projectId, parentId, kind, externalKey: "", title: "", templateReceipt: "", template: result.contentTemplate, policy: result.contentPolicy, readiness: result.contentRolloutReadiness, openingGuidance: result.openingGuidance }));
       renderWorkContentEditor();
     };
     if (!draft) { restoreFocus(root, bookmark); return; }
@@ -6388,6 +6388,11 @@ const BOOT = __PORTAL_BOOT__;
     if (draft.legacy) html += `<pre data-content-legacy>${esc(contentPretty(draft.legacy))}</pre>`;
     if (draft.content) {
       const raw = draft.raw;
+      if (draft.openingGuidance) {
+        const language = state.locale === "zh-CN" ? "zh" : "en";
+        const { reuseFirst, purpose, openWhen } = draft.openingGuidance;
+        html += `<p class="tcrn-text" lang="${language}" data-content-opening>${esc([reuseFirst[language], purpose[language], openWhen[language]].join(" "))}</p>`;
+      }
       if (!draft.record) html += `<label class="tcrn-field"><span>${esc(t("workContent.externalKey"))}</span><input class="tcrn-input" data-content-meta="externalKey" value="${esc(draft.externalKey)}"></label><label class="tcrn-field"><span>${esc(t("workContent.workTitle"))}</span><input class="tcrn-input" data-content-meta="title" value="${esc(draft.title)}"></label>`;
       if (!draft.record) html += `<details class="tcrn-disclosure-panel" data-content-advanced-receipt><summary class="tcrn-disclosure-panel__title">${esc(t("workContent.templateReceipt"))}</summary><label class="tcrn-field"><span class="tcrn-field__label">${esc(t("workContent.templateReceipt"))}</span><textarea class="tcrn-textarea" rows="3" data-content-meta="templateReceipt">${esc(draft.templateReceipt ?? "")}</textarea></label></details>`;
       html += `<pre data-content-missing>${esc(contentPretty({ missing: draft.missing ?? draft.context?.records?.[0]?.missing ?? [], template: draft.template ?? null, policy: draft.policy ?? null, contentRolloutReadiness: draft.readiness ?? null }))}</pre>`;

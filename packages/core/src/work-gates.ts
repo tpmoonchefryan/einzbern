@@ -116,7 +116,7 @@ export function workSubjectKeys(work: readonly Pick<WorkRecord, "id" | "external
   return [...keys].sort(compareCanonicalText);
 }
 
-/** A child is a prerequisite of its delivery parent. Later evidence belongs in a linked follow-up tree. */
+/** A child or hard predecessor must supply evidence by the decision it gates. */
 function acceptanceStageProblems(work: readonly WorkRecord[], record: WorkRecord): string[] {
   const details = workContent(record)?.details;
   if (!details || (details.evidenceStage === undefined && details.decisionStage === undefined)) return [];

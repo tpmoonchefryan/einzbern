@@ -312,7 +312,7 @@ test("INIT068: typed drafts share CLI data, preserve empty completion, and rejec
     const expected = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", kind, "--variant", variant], fixture.deviceEnv);
     const result = await request(url, `/api/work/draft?projectId=${fixture.projectId}&kind=${kind}&variant=${variant}`, readOptions(boot.token));
     assert.equal(result.body.ok, true);
-    for (const field of ["content", "missing", "contentTemplate", "contentPolicy", "contentRolloutReadiness", "inheritedContext"]) assert.deepEqual(result.body[field], expected[field]);
+    for (const field of ["content", "missing", "contentTemplate", "contentPolicy", "contentRolloutReadiness", "inheritedContext", "openingGuidance"]) assert.deepEqual(result.body[field], expected[field]);
     assert.equal(Object.hasOwn(result.body.content, "completion"), false);
     assert.ok(result.body.missing.includes("sources"));
     assert.ok(result.body.missing.includes("acceptance"));

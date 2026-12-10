@@ -929,6 +929,9 @@ if (!MUTATION) test("INIT068: unenabled draft shows canonical not-ready evidence
     const change = (node, value, event = "input") => { node.value = value; node.dispatchEvent(new page.window.Event(event, { bubbles: true })); };
     change(control("kind"), "Initiative", "change"); control("draft").click();
     await waitFor(() => field("body"), "new unenabled draft");
+    const opening = control("opening");
+    const language = opening.getAttribute("lang");
+    assert.equal(opening.textContent, [draft.openingGuidance.reuseFirst[language], draft.openingGuidance.purpose[language], draft.openingGuidance.openWhen[language]].join(" "));
     assert.equal(control("advanced-receipt").hasAttribute("open"), false, "the existing receipt escape hatch is not the ordinary authoring flow");
     assert.equal(page.document.querySelector('[data-content-meta="templateReceipt"]').value, "");
     change(page.document.querySelector('[data-content-meta="externalKey"]'), "INIT068-UI-SAVED");

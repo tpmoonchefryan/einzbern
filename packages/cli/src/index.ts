@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isProjectArtifactBinding, resolveProjectArtifactBinding } from "../../core/src/portable-path.js";
 import { MEMORY_LEASE_VARIABLE } from "../../../scripts/lib/memory-budget.mjs";
 import { readWorkContentImpact } from "../../core/src/work-requirements.js";
-import { WORK_ACCEPTANCE_STAGES, workContent, workContentDraft, workContentMissing } from "../../core/src/work-content.js";
+import { WORK_ACCEPTANCE_STAGES, WORK_OPENING_BY_KIND, WORK_OPENING_REUSE, workContent, workContentDraft, workContentMissing } from "../../core/src/work-content.js";
 import type { ContentWorkKind } from "../../core/src/work-content.js";
 import { workContentContext, workContentContextSegment } from "../../core/src/work-content-context.js";
 import { KnowledgeCoreError, readKnowledgeBodies } from "../../core/src/knowledge-core.js";
@@ -852,6 +852,7 @@ function workDraft(
   variant?: "standard" | "defect",
 ): Readonly<Record<string, unknown>> {
   const draft = workContentDraft(kind as ContentWorkKind, variant === undefined ? {} : { variant });
+  const opening = WORK_OPENING_BY_KIND[draft.kind];
   const content = kind === "Pack" ? draft : { ...draft, details: {
     ...draft.details, evidenceStage: "", decisionStage: "",
     ...(kind === "Initiative" ? { acceptanceScope: "initiative", decisionStage: "development" } : {}),
@@ -891,11 +892,12 @@ function workDraft(
     template: scopeTemplate,
     optional: true,
     content, missing: [...workContentMissing(content, "write"), ...(contentTemplate === null ? ["configured-template-unavailable"] : [])], inheritedContext,
+    ...(opening === undefined ? {} : { openingGuidance: { ...opening, reuseFirst: WORK_OPENING_REUSE } }),
     ...(kind === "Pack" ? {} : { acceptancePlanning: {
       stages: WORK_ACCEPTANCE_STAGES,
       evidenceStage: "Earliest stage at which each criterion can produce evidence.",
-      decisionStage: "Decision gated by those criteria. Split mixed stages into separate work.",
-      postRelease: "Use a linked follow-up outside the delivery tree. Set details.observationTrigger, verificationOwner and evidenceRecord.",
+      decisionStage: "The decision these criteria gate. Use work with a deadline that can accommodate the evidence.",
+      postRelease: "Keep related observations in the same Initiative when its final acceptance can occur after release. Link later work when the earlier deadline cannot accommodate it. Set details.observationTrigger, verificationOwner and evidenceRecord.",
     } }),
     contentPolicy: policy, contentTemplate,
     contentRolloutReadiness: workContentRolloutReadiness(state, policy?.rollout ?? null, { engineVersion: FRAMEWORK_VERSION, manifestMinEngineVersion: state.library?.minEngineVersion ?? null, requireCurrentBoundary: false }),
