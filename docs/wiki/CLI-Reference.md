@@ -1444,34 +1444,34 @@
 - 可用范围：`cli`。
 - 是否写入：是。
 
-| 旗标 | 必填 | 取值类型 |
-| --- | --- | --- |
-| `--key` | 必填 | `string` |
-| `--proposed-at` | 必填 | `instant` |
-| `--at` | 必填 | `instant` |
-| `--workspace` | 可选 | `string` |
-| `--project` | 可选 | `string` |
-| `--actor` | 必填 | `string` |
-| `--project-id` | 可选 | `string` |
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--key` | 必填 | `string` |  |
+| `--proposed-at` | 必填 | `instant` |  |
+| `--at` | 必填 | `instant` |  |
+| `--workspace` | 可选 | `string` |  |
+| `--project` | 可选 | `string` |  |
+| `--actor` | 必填 | `string` |  |
+| `--project-id` | 可选 | `string` |  |
 | `--decided-in` | 可选 | `string` | `minutes:<id>#D<n>` |
-| `--timeout-ms` | 可选 | `integer` |
+| `--timeout-ms` | 可选 | `integer` |  |
 
 ## `proposal-reject`
 
 - 可用范围：`cli`。
 - 是否写入：是。
 
-| 旗标 | 必填 | 取值类型 |
-| --- | --- | --- |
-| `--key` | 必填 | `string` |
-| `--proposed-at` | 必填 | `instant` |
-| `--at` | 必填 | `instant` |
-| `--workspace` | 可选 | `string` |
-| `--project` | 可选 | `string` |
-| `--actor` | 必填 | `string` |
-| `--project-id` | 可选 | `string` |
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--key` | 必填 | `string` |  |
+| `--proposed-at` | 必填 | `instant` |  |
+| `--at` | 必填 | `instant` |  |
+| `--workspace` | 可选 | `string` |  |
+| `--project` | 可选 | `string` |  |
+| `--actor` | 必填 | `string` |  |
+| `--project-id` | 可选 | `string` |  |
 | `--decided-in` | 可选 | `string` | `minutes:<id>#D<n>` |
-| `--timeout-ms` | 可选 | `integer` |
+| `--timeout-ms` | 可选 | `integer` |  |
 
 ## `recall`
 
