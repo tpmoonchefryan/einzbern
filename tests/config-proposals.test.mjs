@@ -274,7 +274,7 @@ test("527: proposal is a closed collection whose records are checked, and a prop
   assert.equal(projection.includes(PROPOSAL_COLLECTION), false, "config/project.json does not show proposals");
 });
 
-test("527 Q5: decidedIn may cite an approved proposal, proposal:<key>@<proposedAt>, recorded with surface atelier only", () => {
+test("527 Q5 / Issue #55: decidedIn may cite a settled proposal with Atelier or authorized CLI provenance", () => {
   const record = { collection: "gate", key: "unit" };
   const decided = { decidedIn: proposalDecision("gate:unit", "2026-10-14T09:00:01Z"), decidedInLibraryId: `library:${"a".repeat(24)}` };
   assert.deepEqual(parseProposalDecision(decided.decidedIn), { key: "gate:unit", proposedAt: "2026-10-14T09:00:01Z" });
