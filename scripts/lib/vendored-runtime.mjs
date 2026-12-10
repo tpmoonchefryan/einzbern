@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 
-export const VENDORED_RUNTIME_SOURCE = "portal/ds-static-bridges.snapshot.js";
+export const VENDORED_RUNTIME_SOURCE = "portal/atelier/ds/react.mjs";
 export const VENDORED_RUNTIME_NOTICES = "THIRD_PARTY_NOTICES.txt";
 
 function requireValue(condition, message) {
@@ -21,7 +21,7 @@ export function validateVendoredRuntimeInventory(inventory, snapshotBytes, notic
   return inventory.components.map((component) => {
     requireValue(typeof component?.name === "string" && /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/u.test(component.name), "invalid vendored component name");
     requireValue(typeof component.version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(component.version), "vendored components require exact versions");
-    requireValue(component.license === "MIT", "review the notice handling before adding a different vendored license");
+    requireValue(["MIT", "Apache-2.0"].includes(component.license), "unknown vendored runtime license");
     const identity = `${component.name}@${component.version}`;
     requireValue(!identities.has(identity), "duplicate vendored component identity");
     identities.add(identity);

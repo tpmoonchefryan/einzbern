@@ -9,10 +9,11 @@ import { RUNTIME_CAPACITY } from "../scripts/lib/runtime-capacity.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { officialStorybookIndex, officialStorybookRead, summarizeStorybookIndex } from "./atelier/authority-reader.mjs";
 
 // Hold the same device registry lock used by register/unregister/repoint until
 // the CLI's library lock and all output writes finish. This is exclusion, not
@@ -25,7 +26,7 @@ import { canonicalJson } from "../scripts/lib/canonical-json.mjs";
 
 import { isGateRunRecord, compareGateRuns } from "../scripts/lib/gate-run.mjs";
 
-import { LOCALE_CONTRACT } from "./locale-contract.mjs";
+import { localeMenu } from "./atelier/copy.mjs";
 import { LEGACY_CONTAINER_DIRECTORY } from "../scripts/lib/names.mjs";
 
 function execFileAsync(file, args, options) {
@@ -96,6 +97,52 @@ const libraryArgument = argument("library", process.env.TCRN_PORTAL_LIBRARY ?? "
 const portArgument = argument("port", process.env.TCRN_PORTAL_PORT ?? "");
 const TOKEN = randomBytes(24).toString("hex");
 let lastWriteAt = 0;
+const ACTIVITY_RECEIPT_CAPACITY = 256;
+const ACTIVITY_RECEIPT_SCHEMA = "atelier.activity-receipts.v1";
+
+function activityReceiptPath(libraryId) {
+  return join(cachePath(libraryId), "atelier-activity-receipts.json");
+}
+
+async function readActivityReceipts(libraryId) {
+  const path = activityReceiptPath(libraryId);
+  const entries = new Map();
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink()) return entries;
+    const document = JSON.parse(await readFile(path, "utf8"));
+    if (document?.schemaVersion !== ACTIVITY_RECEIPT_SCHEMA || document.libraryId !== libraryId || !Array.isArray(document.records)) return entries;
+    for (const entry of document.records.slice(-ACTIVITY_RECEIPT_CAPACITY)) {
+      const receipt = entry?.receipt;
+      const event = entry?.event;
+      if (receipt?.workspaceId !== libraryId || typeof receipt.actorId !== "string" ||
+          typeof receipt.event?.eventHash !== "string" || receipt.event.eventHash !== event?.eventHash) continue;
+      entries.set(event.eventHash, entry);
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return entries;
+}
+
+async function rememberActivityReceipt(libraryId, receipt, event) {
+  const path = activityReceiptPath(libraryId);
+  await mkdir(dirname(path), { recursive: true });
+  await withFileLock(`${path}.lock`, async () => {
+    const entries = await readActivityReceipts(libraryId);
+    entries.delete(event.eventHash);
+    entries.set(event.eventHash, { receipt, event });
+    const records = [...entries.values()].slice(-ACTIVITY_RECEIPT_CAPACITY);
+    const temporary = join(dirname(path), `.tmp-atelier-activity-receipts-${process.pid}-${randomBytes(8).toString("hex")}`);
+    try {
+      await writeFile(temporary, JSON.stringify({ schemaVersion: ACTIVITY_RECEIPT_SCHEMA, libraryId, records }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  });
+}
 
 async function cli(args, environment = {}) {
   const { stdout } = await execFileAsync(process.execPath, [CLI, ...args], {
@@ -171,6 +218,23 @@ function syncRequestContextToSelection() {
   if (context === undefined) return;
   context.epoch = selectionEpoch;
   context.library = selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
+}
+
+const managedOutputCatalog = (library = currentLibrary()) => cliResult(["machine-settings-catalog", "--project", library.projectPath]);
+
+async function managedOutputPathStatus(projectPath) {
+  const directory = projectPath === null ? null : await stat(projectPath).catch(() => null);
+  const file = directory?.isDirectory() ? await stat(join(projectPath, PROSE_FILES[0])).catch(() => null) : null;
+  return { directoryExists: directory?.isDirectory() ?? false, fileExists: file?.isFile() ?? false };
+}
+
+async function managedOutputProjection(library = currentLibrary()) {
+  const result = await managedOutputCatalog(library);
+  const selection = result.body?.rootSelection;
+  if (!result.ok) return result.body;
+  if (selection?.libraryId !== library.libraryId) return { ok: false, reasonCode: "PORTAL_CONFIGURATION_TARGET_CHANGED" };
+  return { ok: true, reasonCode: "PORTAL_MANAGED_OUTPUT_READY", ...selection,
+    ...await managedOutputPathStatus(selection.projectPath) };
 }
 
 let libraryCatalog;
@@ -338,6 +402,124 @@ const currentLibrary = () => {
   return selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId };
 };
 const scopeArguments = (library = currentLibrary()) => library.configurationProjectId == null ? [] : ["--project-id", library.configurationProjectId];
+
+async function mineActivityProjection(library, receipts, { offset, query, id }) {
+  const normalizedQuery = query.normalize("NFKC").toLocaleLowerCase().trim();
+  const unique = new Set();
+  const candidates = [];
+  let first = null;
+  let pageOffset = 0;
+  let limit = 24;
+  for (;;) {
+    const page = await cliResult(["event-list", "--workspace", library.libraryPath, "--limit", String(limit),
+      "--offset", String(pageOffset), "--newest-first", "true", "--search", ACTOR]);
+    if (!page.ok && page.body?.reasonCode === "CLI_EVENT_PAGE_OVERSIZED" && limit > 1) {
+      limit = Math.max(1, Math.floor(limit / 2));
+      continue;
+    }
+    if (!page.ok) return page;
+    const body = page.body;
+    if (!Array.isArray(body?.records) || !Number.isSafeInteger(body.total) || typeof body.workspaceId !== "string" ||
+      !Number.isSafeInteger(body.version) || (body.headEventHash !== null && typeof body.headEventHash !== "string")) {
+      return { ok: false, body: { ok: false, reasonCode: "PORTAL_ACTIVITY_READ_FAILED" } };
+    }
+    if (first === null) first = body;
+    else if (body.workspaceId !== first.workspaceId || body.version !== first.version || body.headEventHash !== first.headEventHash || body.total !== first.total) {
+      return { ok: false, body: { ok: false, reasonCode: "PORTAL_ACTIVITY_READ_UNSTABLE" } };
+    }
+    for (const event of body.records) {
+      if (!event || typeof event.eventHash !== "string" || unique.has(event.eventHash)) {
+        return { ok: false, body: { ok: false, reasonCode: "PORTAL_ACTIVITY_READ_UNSTABLE" } };
+      }
+      unique.add(event.eventHash);
+      const receipt = receipts.get(event.eventHash)?.receipt ?? null;
+      const actor = event.payload?.actor ?? event.payload?.actorId ?? receipt?.actorId;
+      if (actor !== ACTOR) continue;
+      const record = receipt === null ? event : { ...event, atelierReceipt: receipt };
+      if (!normalizedQuery || JSON.stringify(record).normalize("NFKC").toLocaleLowerCase().includes(normalizedQuery)) candidates.push(record);
+    }
+    pageOffset += body.records.length;
+    if (body.records.length === 0 || pageOffset >= first.total) break;
+  }
+  // Some engine events carry Atelier's actor only in the persisted receipt.
+  for (const { event, receipt } of receipts.values()) {
+    const actor = event.payload?.actor ?? event.payload?.actorId ?? receipt.actorId;
+    if (unique.has(event.eventHash) || actor !== ACTOR) continue;
+    const record = { ...event, atelierReceipt: receipt };
+    if (!normalizedQuery || JSON.stringify(record).normalize("NFKC").toLocaleLowerCase().includes(normalizedQuery)) candidates.push(record);
+  }
+  candidates.sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt) || (right.sequence ?? 0) - (left.sequence ?? 0));
+  const snapshot = first ?? { workspaceId: library.libraryId, version: 0, headEventHash: null };
+  if (id !== null) {
+    const record = candidates.find((event) => event.id === id || event.eventHash === id) ?? null;
+    return { ok: true, body: { ok: true, reasonCode: "PORTAL_ACTIVITY_READY", ...snapshot, kind: "event", record, records: record ? [record] : [], total: record ? 1 : 0, truncated: false } };
+  }
+  const records = candidates.slice(offset, offset + 24);
+  return { ok: true, body: { ok: true, reasonCode: "PORTAL_ACTIVITY_READY", ...snapshot, kind: "event", total: candidates.length,
+    truncated: offset + records.length < candidates.length, records } };
+}
+
+async function allMinutesPages(library, { status, query }) {
+  const base = ["minutes-list", "--workspace", library.libraryPath, "--limit", "24", ...scopeArguments(library),
+    ...(status === null ? [] : ["--status", status]), ...(query === null ? [] : ["--query", query])];
+  let first = null;
+  const records = [];
+  let offset = 0;
+  for (;;) {
+    const page = await cliResult([...base, "--offset", String(offset)]);
+    if (!page.ok) return page;
+    const body = page.body;
+    if (!Array.isArray(body?.records) || !Number.isSafeInteger(body.total) || body.workspaceId !== library.libraryId ||
+        !Number.isSafeInteger(body.version) || (body.headEventHash !== null && typeof body.headEventHash !== "string")) {
+      return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_FAILED" } };
+    }
+    if (first === null) first = body;
+    else if (body.workspaceId !== first.workspaceId || body.version !== first.version || body.headEventHash !== first.headEventHash || body.total !== first.total) {
+      return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_UNSTABLE" } };
+    }
+    records.push(...body.records);
+    offset += body.records.length;
+    if (body.records.length === 0 && offset < first.total) return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_UNSTABLE" } };
+    if (offset >= first.total) break;
+  }
+  if (first === null) return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_FAILED" } };
+  if (records.length !== first.total) return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_UNSTABLE" } };
+  return { ok: true, body: { ...first, records, total: records.length, truncated: false } };
+}
+
+function minuteContainsQuery(record, query, metadataOnly) {
+  const normalizedQuery = query.normalize("NFKC").toLocaleLowerCase();
+  const searchable = [record.title, metadataOnly ? null : record.summary, record.externalKey,
+    ...(record.decisions ?? []).flatMap((decision) => [metadataOnly ? null : decision.text, decision.title, ...(decision.tags ?? [])])]
+    .filter((value) => typeof value === "string").join("\n").normalize("NFKC").toLocaleLowerCase();
+  return searchable.includes(normalizedQuery);
+}
+
+async function minutesSearchProjection(library, { query, status, offset }) {
+  const search = await allMinutesPages(library, { status, query });
+  if (!search.ok) return search;
+  // The catalog doesn't report its event head. Read the engine's retrieval mode
+  // between the two versioned projections so they all use the same library state.
+  const settings = await cliResult(["settings-catalog", "--workspace", library.libraryPath]);
+  if (!settings.ok) return settings;
+  const bodyWeight = settings.body?.recallScoring?.body;
+  if (settings.body?.workspaceId !== library.libraryId || (bodyWeight !== null && !Number.isFinite(bodyWeight))) {
+    return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_FAILED" } };
+  }
+  const inventory = await allMinutesPages(library, { status, query: null });
+  if (!inventory.ok) return inventory;
+  if (search.body.workspaceId !== inventory.body.workspaceId || search.body.version !== inventory.body.version ||
+      search.body.headEventHash !== inventory.body.headEventHash) {
+    return { ok: false, body: { ok: false, reasonCode: "PORTAL_MINUTES_READ_UNSTABLE" } };
+  }
+  const matches = new Map(search.body.records.map((record) => [record.id, record]));
+  for (const record of inventory.body.records) {
+    if (minuteContainsQuery(record, query, bodyWeight === null) && !matches.has(record.id)) matches.set(record.id, record);
+  }
+  const records = [...matches.values()].slice(offset, offset + 24);
+  return { ok: true, body: { ...search.body, records, total: matches.size, truncated: offset + records.length < matches.size } };
+}
+
 // TCRN-CROSS-INIT-053 R46 (I06; approved contract items 2, 10): a target's repository is a
 // registration, keyed by its registered project path, so one chain with two repositories is two
 // registrations. The registration's own project is that registration; another project of the same
@@ -381,6 +563,29 @@ const settingsCatalog = (library = currentLibrary()) => cli(["settings-catalog",
 const vocabulary = () => cli(["vocabulary"]);
 const commands = () => cli(["commands"]);
 const ruleListing = (library = currentLibrary()) => cliResult(["rule-list", "--workspace", library.libraryPath]);
+
+let overrideCommandCatalog;
+async function proposalEngineCompatibility(needsPreview = false) {
+  if (CLI === BUNDLED_CLI) return { ok: true };
+  // The same 5.9.0 version string was used before proposal reasons and rule
+  // previews shipped. Check the configured CLI contract before trusting its views.
+  const result = await (overrideCommandCatalog ??= cliResult(["commands"]));
+  if (!result.ok) {
+    overrideCommandCatalog = undefined;
+    return result;
+  }
+  const required = needsPreview ? [["rule-resolve", "preview"]]
+    : [["gates-config-propose", "reason"], ["proposal-reject", "reason"]];
+  const catalog = Array.isArray(result.body?.commands) ? result.body.commands : [];
+  const missing = required.filter(([command, flag]) => {
+    const flags = catalog.find((entry) => entry?.name === command)?.flags;
+    return !Array.isArray(flags) || !flags.some((entry) => entry?.name === flag);
+  });
+  if (!missing.length) return { ok: true };
+  return { ok: false, body: { ok: false, reasonCode: "PORTAL_PROPOSAL_ENGINE_UNSUPPORTED",
+    missing: missing.map(([command, flag]) => ({ command, flag })),
+    remedy: "Use the CLI packaged with this version of Atelier." } };
+}
 
 function readInstant() {
   return new Date().toISOString();
@@ -668,22 +873,95 @@ async function targetWrite(selected, operation) {
 async function governedWrite(build, environment = {}, selected = currentLibrary()) {
   return targetWrite(selected, async () => {
     const common = ["--workspace", selected.libraryPath, "--at", nextOccurredAt(), "--actor", ACTOR, ...scopeArguments(selected)];
-    return cliResult(build(common), environment);
+    const args = build(common);
+    const result = await cliResult(args, environment);
+    const receipt = args[0] === "work-transition" ? null : await rememberGovernedWrite(selected, result, common[3]);
+    return receipt === null ? result : { ...result, body: { ...result.body, atelierReceipt: receipt } };
   });
+}
+
+async function rememberGovernedWrite(selected, result, occurredAt) {
+  if (!result.body || typeof result.body !== "object" || Array.isArray(result.body)) return null;
+  const body = result.body;
+  const mutation = body.mutation ?? body.result?.mutation ?? body.result ?? body;
+  const committed = mutation?.persistence === "committed" || body.persistence === "committed";
+  const eventHash = [mutation?.eventHash, mutation?.event?.eventHash, body.eventHash, body.event?.eventHash]
+    .find((value) => typeof value === "string" && value.length > 0);
+  const headEventHash = [mutation?.headEventHash, body.headEventHash]
+    .find((value) => typeof value === "string" && value.length > 0);
+  if (!result.ok && !committed && !eventHash) return null;
+
+  const listed = await cliResult(["event-list", "--workspace", selected.libraryPath, "--limit", "64", "--newest-first", "true"]);
+  if (!listed.ok || !Array.isArray(listed.body?.records)) return null;
+  const ids = new Set([...(Array.isArray(body.ids) ? body.ids : []), body.id, body.recordId, body.key,
+    body.record?.id, body.record?.key, body.variable?.id, body.readback?.id,
+    mutation?.recordId, mutation?.record?.id, mutation?.record?.key].filter((value) => typeof value === "string"));
+  const atTime = listed.body.records.filter((entry) => entry.occurredAt === occurredAt);
+  const event = (eventHash && listed.body.records.find((entry) => entry.eventHash === eventHash)) ??
+    atTime.find((entry) => ids.has(entry.payload?.record?.id) || ids.has(entry.payload?.record?.key) ||
+      ids.has(entry.payload?.record?.value?.id) || ids.has(entry.payload?.record?.value?.key)) ??
+    atTime[0] ?? (headEventHash && listed.body.records.find((entry) => entry.eventHash === headEventHash));
+  if (!event || typeof event.eventHash !== "string") return null;
+  const engineReceipt = body;
+  const actor = typeof event.payload?.actor === "string" ? event.payload.actor
+    : typeof event.payload?.actorId === "string" ? event.payload.actorId : ACTOR;
+  const receipt = {
+    schemaVersion: "atelier.activity-receipt.v1",
+    reasonCode: body.reasonCode ?? mutation?.reasonCode ?? null,
+    receiptDigest: createHash("sha256").update(canonicalJson(engineReceipt), "utf8").digest("hex"),
+    workspaceId: engineReceipt.workspaceId ?? selected.libraryId,
+    actorId: actor,
+    actorSource: typeof event.payload?.actor === "string" || typeof event.payload?.actorId === "string"
+      ? "engine-event" : "portal-invocation-context",
+    surface: ATELIER_SURFACE.EINZBERN_SURFACE,
+    surfaceSource: "portal-write-context",
+    operation: event.payload?.operation ?? null,
+    event: {
+      id: event.id,
+      eventHash: event.eventHash,
+      payloadHash: event.payloadHash,
+      priorHash: event.priorHash,
+      streamId: event.streamId,
+      sequence: event.sequence,
+      occurredAt: event.occurredAt,
+    },
+    engineReceipt,
+  };
+  await rememberActivityReceipt(selected.libraryId, receipt, event);
+  return receipt;
+}
+
+async function ruleOutputProject(selected) {
+  const binding = proseBinding(selected);
+  if (binding.status === "ambiguous") return { ok: false, body: bindingRefusal(binding, selected) };
+  if (selected.configurationProjectId !== null && selected.configurationProjectId !== undefined) {
+    if (binding.entry === null) return { ok: false, body: bindingRefusal(binding, selected) };
+    const projectPath = proseRootFor(binding.entry);
+    if (await realpath(projectPath) !== projectPath) throw startupError("PORTAL_PROSE_ROOT_UNSAFE", { projectPath });
+    return { ok: true, projectPath };
+  }
+  const output = await ruleListing(selected);
+  if (!output.ok) return output;
+  const projectPath = output.body.projectPath ?? (selected.chain?.role === "coordination" ? selected.projectPath : null);
+  if (projectPath === null) return { ok: false, body: bindingRefusal(UNCONFIGURED_BINDING, selected) };
+  if (await realpath(projectPath) !== projectPath) throw startupError("PORTAL_PROSE_ROOT_UNSAFE", { projectPath });
+  return { ok: true, projectPath };
 }
 
 async function projectWrite(build, environment = {}, selected = currentLibrary(), runtimeRule = false) {
   return targetWrite(selected, async () => {
     if (runtimeRule) {
-      const binding = proseBinding(selected);
-      if (binding.status === "ambiguous") return { ok: false, body: bindingRefusal(binding, selected) };
-      const output = await ruleListing(selected);
-      if (!output.ok) return output;
-      const projectPath = output.body.projectPath ?? (selected.chain?.role === "coordination" ? selected.projectPath : null);
-      if (projectPath === null) return { ok: false, body: bindingRefusal(UNCONFIGURED_BINDING, selected) };
-      if (await realpath(projectPath) !== projectPath) throw startupError("PORTAL_PROSE_ROOT_UNSAFE", { projectPath });
-      const common = ["--project", projectPath, "--at", nextOccurredAt(), "--actor", ACTOR];
-      return cliResult(build(common), environment);
+      const target = await ruleOutputProject(selected);
+      if (!target.ok) return target;
+      const occurredAt = nextOccurredAt();
+      const common = ["--project", target.projectPath,
+        ...(selected.configurationProjectId === null || selected.configurationProjectId === undefined ? [] : ["--project-id", selected.configurationProjectId]),
+        "--at", occurredAt, "--actor", ACTOR];
+      const args = build(common);
+      const result = await cliResult(args, environment);
+      if (args[0] !== "proposal-approve") return result;
+      const receipt = await rememberGovernedWrite(selected, result, occurredAt);
+      return receipt === null ? result : { ...result, body: { ...result.body, atelierReceipt: receipt } };
     }
     const binding = proseBinding(selected);
     if (binding.entry === null) return { ok: false, body: bindingRefusal(binding, selected) };
@@ -709,9 +987,14 @@ async function renderManagedAgents(library = currentLibrary(), libraryRule = fal
 
 // `pending` names the managed sections that wait for rule-resolve; `proposals` the rule changes a model
 // proposed that wait for Atelier's approval (TCRN-CROSS-STORY-527).
-async function rulesProjection() {
-  const [result, proposals] = await Promise.all([ruleListing(), proposalsProjection(["rule-list", "--workspace", currentLibrary().libraryPath, ...scopeArguments()])]);
+async function rulesProjection(attempt = 0) {
+  const [result, projected] = await Promise.all([ruleListing(), scopedProposalProjection("rule")]);
+  if (!projected.ok) return { ...projected.body, ok: false, rules: [], pending: [], proposals: [] };
   if (!result.ok) return { ...result.body, ok: false };
+  if (!sameProjectionSnapshot([result.body, projected.snapshot], currentLibrary().libraryId)) {
+    if (attempt < 1) return rulesProjection(attempt + 1);
+    return { ok: false, reasonCode: "PORTAL_PROPOSAL_SNAPSHOT_CHANGED", rules: [], pending: [], proposals: [] };
+  }
   const rules = Array.isArray(result.body?.rules) ? result.body.rules : [];
   const pending = new Map();
   for (const rule of rules) {
@@ -721,7 +1004,7 @@ async function rulesProjection() {
     ...result.body,
     ok: true,
     pending: [...pending.values()],
-    proposals,
+    proposals: projected.proposals,
   };
 }
 
@@ -730,8 +1013,9 @@ function stableId(namespace, externalKey) {
   return `${namespace}:${createHash("sha256").update(`${namespace}\u0000${key}`, "utf8").digest("hex").slice(0, 24)}`;
 }
 
-const writeSetting = (key, value, library) => governedWrite((common) => ["settings-set", ...common, "--key", String(key), "--value", String(value)], ATELIER_SURFACE, library);
-const removeSetting = (key, library) => governedWrite((common) => ["settings-remove", ...common, "--key", String(key)], ATELIER_SURFACE, library);
+const SETTINGS_LOCK_TIMEOUT_MS = 150;
+const writeSetting = (key, value, library) => governedWrite((common) => ["settings-set", ...common, "--timeout-ms", String(SETTINGS_LOCK_TIMEOUT_MS), "--key", String(key), "--value", String(value)], ATELIER_SURFACE, library);
+const removeSetting = (key, library) => governedWrite((common) => ["settings-remove", ...common, "--timeout-ms", String(SETTINGS_LOCK_TIMEOUT_MS), "--key", String(key)], ATELIER_SURFACE, library);
 
 // TCRN-CROSS-STORY-508 R8 (TCRN-CROSS-SUB-409, contract C-R14-6): the keys the system variables
 // section of AGENTS.md shows. A write of one, or its removal, renders the managed sections again, so
@@ -849,19 +1133,147 @@ const writeVariable = (body) => governedWrite((common) => [
 const removeVariable = (name) => governedWrite((common) => ["variable-remove", ...common, "--name", String(name)], ATELIER_SURFACE);
 const variablesCatalog = () => cliResult(["variable-list", "--workspace", currentLibrary().libraryPath, ...scopeArguments()]);
 
-// TCRN-CROSS-STORY-527 (TCRN-CROSS-SUB-479): the proposals that wait for Atelier on a page, read
-// through the page's own list with --status (Q6): the pending ones, then the rejected ones. They are
-// kept apart from the declarations as `proposals`; a status that cannot be read shows none of its own.
-async function proposalsProjection(listing) {
-  const results = await Promise.all(["pending", "rejected"].map((status) => cliResult([...listing, "--status", status])));
-  return results.flatMap((result) => (result.ok && Array.isArray(result.body?.records) ? result.body.records : []));
+async function proposalScopes(selected = currentLibrary()) {
+  if (selected.configurationProjectId !== null && selected.configurationProjectId !== undefined) {
+    const binding = proseBinding(selected);
+    return { ok: true, snapshot: null, scopes: [{ selected, projectId: selected.configurationProjectId,
+      projectName: selected.name ?? null, projectPath: binding.entry?.projectPath ?? null }] };
+  }
+  const projects = await cliResult(["project-list", "--workspace", selected.libraryPath, "--limit", String(RUNTIME_CAPACITY.arrayEntries)]);
+  if (!projects.ok) return { ok: false, body: projects.body };
+  const records = Array.isArray(projects.body?.records) ? projects.body.records : [];
+  if (!Number.isSafeInteger(projects.body?.total) || records.length !== projects.body.total) {
+    return { ok: false, body: { ok: false, reasonCode: "PORTAL_PROJECT_LIST_INCOMPLETE", total: projects.body?.total ?? null, received: records.length } };
+  }
+  const registrations = libraryCatalog.filter((entry) => entry.libraryId === selected.libraryId && entry.projectId !== null && entry.projectId !== undefined);
+  const scopes = [{ selected: { ...selected, configurationProjectId: null }, projectId: null, projectName: null, projectPath: null }];
+  for (const project of records) {
+    const matches = registrations.filter((entry) => entry.projectId === project.id);
+    const registration = matches.length === 1 ? matches[0] : selected;
+    scopes.push({
+      selected: { ...registration, configurationProjectId: project.id, name: project.name ?? registration.name ?? null },
+      projectId: project.id,
+      projectName: project.name ?? null,
+      projectPath: matches.length === 1 ? matches[0].projectPath : null,
+    });
+  }
+  return { ok: true, snapshot: projects.body, scopes };
 }
 
-async function gatesProjection() {
+function sameProjectionSnapshot(results, workspaceId) {
+  const snapshots = results.filter((body) => body && Number.isSafeInteger(body.version) && typeof body.headEventHash === "string")
+    .map((body) => [body.workspaceId ?? workspaceId ?? null, body.version, body.headEventHash].join("\u0000"));
+  return snapshots.length > 0 && snapshots.every((snapshot) => snapshot === snapshots[0]);
+}
+
+// Limit simultaneous Engine reads when All projects covers a large library.
+async function readProposalScopes(scopes, read) {
+  const batchSize = 4;
+  const outcomes = [];
+  for (let offset = 0; offset < scopes.length; offset += batchSize) {
+    outcomes.push(...await Promise.all(scopes.slice(offset, offset + batchSize).map(read)));
+  }
+  return outcomes;
+}
+
+async function scopedProposalProjection(kind, selected = currentLibrary(), attempt = 0) {
+  const compatibility = await proposalEngineCompatibility();
+  if (!compatibility.ok) return compatibility;
+  const resolved = await proposalScopes(selected);
+  if (!resolved.ok) return resolved;
+  const outcomes = await readProposalScopes(resolved.scopes, async (scope) => {
+    const scopeFlag = scope.projectId === null ? [] : ["--project-id", scope.projectId];
+    const listing = kind === "gate"
+      ? ["gates-config-list", "--workspace", selected.libraryPath, ...scopeFlag]
+      : ["rule-list", "--workspace", selected.libraryPath, ...scopeFlag];
+    const [declarations, proposals] = await Promise.all([
+      cliResult(listing),
+      Promise.all(["pending", "rejected"].map((status) => cliResult([...listing, "--status", status]))),
+    ]);
+    const failed = [declarations, ...proposals].find((result) => !result.ok);
+    if (failed) return { ok: false, body: failed.body };
+    if (proposals.some(({ body }) => !Array.isArray(body?.records) || body.truncated || body.records.length !== body.total)) {
+      return { ok: false, body: { ok: false, reasonCode: "PORTAL_PROPOSAL_LIST_INCOMPLETE", projectId: scope.projectId } };
+    }
+    const proposalRows = proposals.flatMap(({ body }) => body.records);
+    const declarationRows = kind === "gate"
+      ? (Array.isArray(declarations.body?.records) ? declarations.body.records : [])
+      : (declarations.body?.projectId !== scope.projectId || (scope.projectId === null && declarations.body?.outputProjectId !== null) ? []
+        : Array.isArray(declarations.body?.rules) ? declarations.body.rules : []);
+    const rows = proposalRows.map((proposal) => {
+      const before = declarationRows.find((entry) => entry.name === proposal.target || entry.id === proposal.target || entry.section === proposal.target) ?? null;
+      const catalog = Array.isArray(declarations.body?.catalog)
+        ? declarations.body.catalog.find((entry) => entry.id === proposal.target) : null;
+      return { ...proposal, projectId: scope.projectId, projectName: scope.projectName, before,
+        ...(kind === "rule" ? { ruleTitle: before?.title ?? (typeof catalog?.title === "string" ? catalog.title : catalog?.title?.en) ?? proposal.target } : {}) };
+    });
+    return { ok: true, rows, reads: [declarations.body, ...proposals.map((result) => result.body)] };
+  });
+  const failed = outcomes.find((outcome) => !outcome.ok);
+  if (failed) return failed;
+  const reads = [resolved.snapshot, ...outcomes.flatMap((outcome) => outcome.reads)].filter(Boolean);
+  if (!sameProjectionSnapshot(reads, selected.libraryId)) {
+    if (attempt < 1) return scopedProposalProjection(kind, selected, attempt + 1);
+    return { ok: false, body: { ok: false, reasonCode: "PORTAL_PROPOSAL_SNAPSHOT_CHANGED", workspaceId: selected.libraryId } };
+  }
+  const snapshot = reads.find((body) => Number.isSafeInteger(body?.version) && typeof body?.headEventHash === "string");
+  return { ok: true, proposals: outcomes.flatMap((outcome) => outcome.rows), snapshot };
+}
+
+async function pendingActionsProjection(selected = currentLibrary(), attempt = 0) {
+  const compatibility = await proposalEngineCompatibility();
+  if (!compatibility.ok) return { ...compatibility.body, ok: false };
+  const resolved = await proposalScopes(selected);
+  if (!resolved.ok) return { ...resolved.body, ok: false };
+  const scoped = await readProposalScopes(resolved.scopes, async (scope) => {
+    const args = ["pending-actions", "--workspace", selected.libraryPath,
+      ...(scope.projectId === null ? [] : ["--project-id", scope.projectId])];
+    const [actions, rules] = await Promise.all([
+      cliResult(args),
+      scope.projectPath === null ? Promise.resolve({ ok: true, body: {} })
+        : cliResult(["rule-list", "--project", scope.projectPath]),
+    ]);
+    return { scope, actions, rules };
+  });
+  const failure = scoped.flatMap(({ actions, rules }) => [actions, rules]).find((result) => !result.ok);
+  if (failure) return { ...failure.body, ok: false };
+  const reads = [resolved.snapshot, ...scoped.flatMap(({ actions, rules }) => [actions.body, rules.body])];
+  if (!sameProjectionSnapshot(reads, selected.libraryId)) {
+    if (attempt < 1) return pendingActionsProjection(selected, attempt + 1);
+    return { ok: false, reasonCode: "PORTAL_PENDING_SNAPSHOT_CHANGED", workspaceId: selected.libraryId };
+  }
+  // The first scope is the requested project, or the library-wide Engine counts
+  // for work and migrated gates. Proposals are local to each configuration scope.
+  const primary = scoped[0].actions.body;
+  const counts = { ...primary.counts, gateProposals: 0, ruleProposals: 0, managedSections: null };
+  for (const { scope, actions, rules } of scoped) {
+    const source = actions.body?.counts ?? {};
+    counts.gateProposals += Number.isSafeInteger(source.gateProposals) ? source.gateProposals : 0;
+    counts.ruleProposals += Number.isSafeInteger(source.ruleProposals) ? source.ruleProposals : 0;
+    if (scope.projectPath !== null) {
+      const pending = Array.isArray(rules.body?.rules) ? rules.body.rules.filter((rule) => rule.state === "pending") : [];
+      counts.managedSections = (counts.managedSections ?? 0) + new Set(pending.map((rule) => rule.section)).size;
+    }
+  }
+  return {
+    ...primary,
+    ok: true,
+    reasonCode: "PENDING_ACTIONS_READY",
+    projectId: selected.configurationProjectId ?? null,
+    counts,
+  };
+}
+
+async function gatesProjection(attempt = 0) {
   const listing = ["gates-config-list", "--workspace", currentLibrary().libraryPath, ...scopeArguments()];
-  const [result, proposals] = await Promise.all([cliResult(listing), proposalsProjection(listing)]);
+  const [result, projected] = await Promise.all([cliResult(listing), scopedProposalProjection("gate")]);
+  if (!projected.ok) return { ...projected.body, ok: false, gates: [], proposals: [] };
   if (!result.ok) return { ...result.body, ok: false, gates: [], proposals: [] };
-  return { ...result.body, ok: true, reasonCode: "PORTAL_GATES_READY", gates: Array.isArray(result.body?.records) ? result.body.records : [], proposals };
+  if (!sameProjectionSnapshot([result.body, projected.snapshot], currentLibrary().libraryId)) {
+    if (attempt < 1) return gatesProjection(attempt + 1);
+    return { ok: false, reasonCode: "PORTAL_PROPOSAL_SNAPSHOT_CHANGED", gates: [], proposals: [] };
+  }
+  return { ...result.body, ok: true, reasonCode: "PORTAL_GATES_READY", gates: Array.isArray(result.body?.records) ? result.body.records : [], proposals: projected.proposals };
 }
 
 function deviceHomePath() {
@@ -960,9 +1372,8 @@ async function completeVariableWrite(name, result) {
   };
 }
 
-function proseTarget(name = PROSE_FILES[0]) {
+function proseTarget(name = PROSE_FILES[0], root = currentProseRoot()) {
   if (!PROSE_FILES.includes(name)) return null;
-  const root = currentProseRoot();
   if (root === null) return null;
   const candidate = resolve(root, name);
   const relation = relative(root, candidate);
@@ -972,7 +1383,7 @@ function proseTarget(name = PROSE_FILES[0]) {
 
 const KEY_PATTERN = /\b([a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)\b/gu;
 
-async function reconcile() {
+async function reconcile(root = currentProseRoot(), verifiedText = null) {
   const [catalog, variables] = await Promise.all([
     settingsCatalog(),
     cli(["variable-list", "--workspace", currentLibrary().libraryPath, ...scopeArguments()]),
@@ -983,10 +1394,10 @@ async function reconcile() {
   ]);
   const rows = [];
   for (const name of PROSE_FILES) {
-    const path = proseTarget(name);
+    const path = proseTarget(name, root);
     if (!path) continue;
-    let text = "";
-    try { text = await readFile(path, "utf8"); } catch (error) {
+    let text = verifiedText;
+    try { text ??= await readFile(path, "utf8"); } catch (error) {
       if (error?.code === "ENOENT") continue;
       return { ok: false, reasonCode: "PORTAL_PROSE_READ_FAILED", file: name, errorCode: error?.code ?? "UNKNOWN", rows: [], findings: [] };
     }
@@ -1060,35 +1471,132 @@ const ambiguousProse = (file) => {
   return binding.status !== "ambiguous" ? null : { status: 409, body: { ...bindingRefusal(binding, currentLibrary()), file } };
 };
 
-async function agentsRead(name) {
-  const ambiguous = ambiguousProse(name);
+async function agentsRead(name, managed = false) {
+  const output = managed ? await managedOutputProjection() : null;
+  if (output?.ok === false) return { status: 409, body: output };
+  const root = managed ? output.projectPath : currentProseRoot();
+  const ambiguous = managed ? null : ambiguousProse(name);
   if (ambiguous !== null) return ambiguous;
-  const path = proseTarget(name);
-  if (!path) return { status: currentProseRoot() === null ? 200 : 404, body: { ok: currentProseRoot() === null, reasonCode: currentProseRoot() === null ? "PORTAL_PROJECT_BINDING_UNCONFIGURED" : "PORTAL_PATH_ESCAPE", file: name, text: "", outputBindingStatus: "unconfigured" } };
+  const path = proseTarget(name, root);
+  if (!path) return { status: root === null ? 200 : 404, body: { ok: root === null, reasonCode: root === null ? "PORTAL_PROJECT_BINDING_UNCONFIGURED" : "PORTAL_PATH_ESCAPE", file: name, text: "", outputBindingStatus: "unconfigured" } };
+  if (managed) {
+    const actual = await realpath(path).catch((error) => { if (error.code === "ENOENT") return path; throw error; });
+    if (!output.directoryExists || actual !== path || await realpath(root) !== root) {
+      return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE", file: name } };
+    }
+  }
   let text = "";
   try { text = await readFile(path, "utf8"); } catch (error) {
     // Only absence is an empty editor. Never return file contents or raw filesystem errors.
     if (error?.code !== "ENOENT") return { status: 500, body: { ok: false, reasonCode: "PORTAL_INTERNAL_ERROR", file: name, error: "Unable to read project instructions." } };
   }
-  return { status: 200, body: { ok: true, reasonCode: "PORTAL_AGENTS_MD_READY", file: name, path, text } };
+  let editorParts;
+  if (managed) {
+    try { editorParts = agentsEditorParts(text); }
+    catch { editorParts = null; }
+  }
+  return { status: 200, body: { ok: true, reasonCode: "PORTAL_AGENTS_MD_READY", file: name, path, text, editorParts } };
 }
 
-// TCRN-CROSS-SUB-338 (TCRN-CROSS-STORY-483 R3, AC2; MIN-235 D4, judgment 1.5 (a)): a save writes
-// the file the user edited and judges it; it renders nothing. The judgment is rule-list, which
-// writes nothing, so a rule section changed by one character reads user-modified, AGENTS.md is
-// the bytes that were saved, and no section goes pending. The managed sections are rendered by
-// the engine writes that change what they show (a setting, a variable, a rule), never by a save.
-async function agentsWrite(body) {
+// The ordinary editor saves prose while preserving the engine-managed sections byte for byte.
+function managedSectionBytes(text) {
+  const markerPrefix = "<!-- einzbern:section";
+  const startPrefix = "<!-- einzbern:section ";
+  const endPrefix = "<!-- einzbern:section-end ";
+  const sections = [];
+  const seen = new Set();
+  let open = null;
+  let offset = 0;
+  let lineNumber = 0;
+  const malformed = (reason) => { throw Object.assign(new Error(reason), { reasonCode: "MANAGED_SECTION_MALFORMED", line: String(lineNumber) }); };
+  const attributes = (line, prefix, names) => {
+    if (!line.endsWith(" -->")) malformed("managed marker does not end with -->");
+    const values = {};
+    for (const token of line.slice(prefix.length, -4).split(" ")) {
+      const split = token.indexOf("=");
+      const name = split < 0 ? token : token.slice(0, split);
+      const value = split < 0 ? "" : token.slice(split + 1);
+      if (!names.includes(name) || !value || Object.hasOwn(values, name)) malformed("managed marker has missing, duplicate or unknown attributes");
+      values[name] = value;
+    }
+    if (names.some((name) => !Object.hasOwn(values, name))) malformed("managed marker is missing an attribute");
+    return values;
+  };
+  while (offset < text.length) {
+    const end = text.indexOf("\n", offset);
+    const next = end < 0 ? text.length : end + 1;
+    const raw = text.slice(offset, next);
+    const line = raw.replace(/\r?\n$/u, "").trim();
+    lineNumber += 1;
+    offset = next;
+    if (!line.startsWith(markerPrefix)) {
+      if (open) open.raw += raw;
+      continue;
+    }
+    if (line.startsWith(endPrefix)) {
+      const value = attributes(line, endPrefix, ["id"]);
+      if (!open || value.id !== open.id) malformed("managed end marker does not match its start");
+      open.raw += raw;
+      sections.push({ ...open, end: next });
+      open = null;
+      continue;
+    }
+    if (!line.startsWith(startPrefix) || open) malformed("managed marker is nested or unknown");
+    const value = attributes(line, startPrefix, ["id", "rev", "digest"]);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value.id) || !/^[1-9][0-9]*$/u.test(value.rev) || !/^[a-f0-9]{64}$/u.test(value.digest) || seen.has(value.id)) {
+      malformed("managed start marker has an invalid or repeated section");
+    }
+    seen.add(value.id);
+    open = { id: value.id, raw, start: next - raw.length };
+  }
+  if (open) malformed("managed section has no end marker");
+  return sections;
+}
+
+function agentsEditorParts(text) {
+  const parts = [];
+  let offset = 0;
+  for (const section of managedSectionBytes(text)) {
+    parts.push({ text: text.slice(offset, section.start) }, { section: section.id, text: section.raw });
+    offset = section.end;
+  }
+  parts.push({ text: text.slice(offset) });
+  return parts;
+}
+
+async function agentsWrite(body, managed = false) {
   const file = String(body.file ?? PROSE_FILES[0]);
-  const ambiguous = ambiguousProse(file);
+  const output = managed ? await managedOutputProjection() : null;
+  if (output?.ok === false) return { status: 409, body: output };
+  const root = managed ? output.projectPath : currentProseRoot();
+  const ambiguous = managed ? null : ambiguousProse(file);
   if (ambiguous !== null) return ambiguous;
-  const path = proseTarget(file);
+  const path = proseTarget(file, root);
   if (!path) return { status: 404, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE", file } };
+  if (managed && body.expectedPath !== path) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PROSE_REVISION_CHANGED", file } };
   const text = String(body.text ?? "");
   // Refuse symlinked files as well as a replaced project root before opening.
   if (await realpath(dirname(path)) !== dirname(path)) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE" } };
   const existing = await realpath(path).catch(error => { if (error.code === "ENOENT") return path; throw error; });
   if (existing !== path) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE" } };
+  const previous = await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; });
+  if (typeof body.expectedText === "string" && previous !== body.expectedText) {
+    return { status: 409, body: { ok: false, reasonCode: "PORTAL_PROSE_REVISION_CHANGED" } };
+  }
+  let before;
+  let after;
+  try {
+    before = managedSectionBytes(previous);
+    after = managedSectionBytes(text);
+  } catch (error) {
+    return { status: 409, body: { ok: false, reasonCode: error.reasonCode ?? "MANAGED_SECTION_MALFORMED", line: error.line ?? null } };
+  }
+  const unchanged = before.length === after.length && before.every((section, index) => section.id === after[index].id && section.raw === after[index].raw);
+  if (!unchanged) {
+    const changed = [...new Set([...before.map((section) => section.id), ...after.map((section) => section.id)])]
+      .filter((id) => before.find((section) => section.id === id)?.raw !== after.find((section) => section.id === id)?.raw);
+    return { status: 409, body: { ok: false, reasonCode: "PORTAL_MANAGED_CONTENT_CONFLICT", sections: changed } };
+  }
   await writeFile(path, text, "utf8");
   const readback = await readFile(path, "utf8");
   const saved = { file, path, saved: true, matches: readback === text, text: readback };
@@ -1155,30 +1663,28 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         actor: ACTOR,
         proseFiles: PROSE_FILES,
         machineDefaults: { locale, theme },
-        ...LOCALE_CONTRACT,
+        supportedLocales: localeMenu.map(({ locale }) => locale),
+        localeMetadata: localeMenu,
+        defaultLocale: "en",
+        fallbackLocale: "en",
       });
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      response.end(html.replace("__PORTAL_BOOT__", boot.replace(/</gu, "\\u003c")));
+      response.end(html.replace("__ATELIER_BOOTSTRAP__", boot.replace(/</gu, "\\u003c")));
       return;
     }
-    if (request.method === "GET" && pathname === "/locales.js") {
-      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-      response.end(await readFile(join(portalRoot, "locales.js"), "utf8"));
-      return;
-    }
-    if (request.method === "GET" && pathname === "/ds-static-bridges.snapshot.js") {
-      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-      response.end(await readFile(join(portalRoot, "ds-static-bridges.snapshot.js"), "utf8")); return;
-    }
-    if (request.method === "GET" && pathname === "/tokens.css") {
-      response.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" });
-      response.end(await readFile(join(portalRoot, "tokens.css"), "utf8"));
-      return;
-    }
-    // The file is Atelier's; its bytes are the design system's mother-brand asset, unchanged.
-    if (request.method === "GET" && pathname === "/atelier-brand-mark.svg") {
-      response.writeHead(200, { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" });
-      response.end(await readFile(join(portalRoot, "atelier-brand-mark.svg"), "utf8"));
+    if (request.method === "GET" && /^\/atelier\/(?:[a-z][a-z0-9-]*\.(?:mjs|css)|ds\/(?:[a-z]+\.(?:mjs|css|json)|fonts\/(?:fonts\.css|[a-f0-9]{24}\.woff2)))$/u.test(pathname)) {
+      const media = { mjs: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json", woff2: "font/woff2" };
+      const file = await readFile(join(portalRoot, pathname.slice(1))).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (file === null) {
+        response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        response.end("not found\n");
+        return;
+      }
+      response.writeHead(200, { "content-type": media[pathname.split(".").at(-1)], "cache-control": pathname.endsWith(".woff2") ? "public, max-age=31536000, immutable" : "no-cache" });
+      response.end(file);
       return;
     }
     if (!pathname.startsWith("/api/")) {
@@ -1217,6 +1723,26 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     // TCRN-CROSS-SUB-409 (TCRN-CROSS-STORY-508 R5, contract C-R14-1): both catalogs are passed on as
     // the engine wrote them, so every row keeps its shape, group and order; the page lays the settings
     // out from those three and keeps no grouping of its own.
+    if (request.method === "GET" && pathname === officialStorybookRead) {
+      // The published index omits CORS headers. Only this fixed public URL is read here.
+      try {
+        const upstream = await fetch(officialStorybookIndex, {
+          headers: { accept: "application/json" },
+          credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!upstream.ok) {
+          await upstream.body?.cancel();
+          send(response, 502, { ok: false, reasonCode: "DESIGN_AUTHORITY_HTTP_FAILED", upstreamStatus: upstream.status });
+          return;
+        }
+        const summary = summarizeStorybookIndex(await readJsonBody(upstream.body), officialStorybookIndex);
+        send(response, 200, { ok: true, reasonCode: "DESIGN_AUTHORITY_INDEX_READY", ...summary });
+      } catch (error) {
+        send(response, 502, { ok: false, reasonCode: error?.message === "DESIGN_AUTHORITY_INDEX_INVALID" ? error.message : "DESIGN_AUTHORITY_READ_FAILED" });
+      }
+      return;
+    }
     if (request.method === "GET" && pathname === "/api/settings") {
       send(response, 200, await settingsCatalog());
       return;
@@ -1265,6 +1791,45 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     }
     if (request.method === "GET" && pathname === "/api/machine-settings") {
       send(response, 200, (await machineSettings()) ?? { reasonCode: "MACHINE_SETTINGS_UNAVAILABLE", settings: [] });
+      return;
+    }
+    if (request.method === "GET" && pathname === "/api/managed-output") {
+      const projectPath = url.searchParams.get("projectPath");
+      if (projectPath !== null) {
+        const library = currentLibrary();
+        const entries = await readLibraryCatalog();
+        if (!entries.some((entry) => entry.libraryId === library.libraryId && entry.projectPath === projectPath)) {
+          send(response, 400, { ok: false, reasonCode: "PORTAL_LIBRARY_REGISTRATION_INVALID" });
+          return;
+        }
+        send(response, 200, { ok: true, reasonCode: "PORTAL_MANAGED_OUTPUT_PREVIEW_READY", projectPath,
+          ...await managedOutputPathStatus(projectPath) });
+        return;
+      }
+      const result = await managedOutputProjection();
+      send(response, result.ok ? 200 : 409, result);
+      return;
+    }
+    if (request.method === "POST" && pathname === "/api/managed-output") {
+      const library = currentLibrary();
+      const body = await readJsonBody(request);
+      if (activeTargetWrites > 0) { send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_WRITE_PENDING" }); return; }
+      activeTargetWrites += 1;
+      try {
+        const entries = await readLibraryCatalog();
+        const candidate = entries.find((entry) => entry.libraryId === library.libraryId && entry.projectPath === body.projectPath);
+        const existing = await managedOutputProjection(library);
+        if (!existing.ok) { send(response, 409, existing); return; }
+        if (requestContext.getStore()?.epoch !== selectionEpoch || existing.projectPath !== body.expectedProjectPath) {
+          send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_TARGET_CHANGED" }); return;
+        }
+        if (!candidate) { send(response, 400, { ok: false, reasonCode: "PORTAL_LIBRARY_REGISTRATION_INVALID" }); return; }
+        const result = await cliResult(["machine-settings-set", "--key", "agents.projectRoot", "--value", candidate.projectPath, "--at", nextOccurredAt()], ATELIER_SURFACE);
+        const readback = result.ok ? await managedOutputProjection(library) : null;
+        send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, readback });
+      } finally {
+        activeTargetWrites -= 1;
+      }
       return;
     }
     if (["POST", "DELETE"].includes(request.method) && pathname === "/api/project-bindings") {
@@ -1328,11 +1893,117 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
           (body.summary !== undefined && typeof body.summary !== "string")) {
         send(response, 400, { ok: false, reasonCode: "CLI_ARGUMENT_MALFORMED" }); return;
       }
+      let revision = body.revision;
+      let evidenceReceipt = null;
+      if (body.status === "validated") {
+        const current = await cliResult(["work-show", "--workspace", selected.libraryPath, "--id", body.id]);
+        if (!current.ok) { send(response, 409, { ...current.body, ok: false }); return; }
+        const record = current.body.record;
+        const content = current.body.content;
+        if (!record || record.revision !== body.revision) {
+          send(response, 409, { ok: false, reasonCode: "WORKSPACE_INPUT_INVALID", error: "work revision changed; reload before saving" }); return;
+        }
+        const candidate = content?.completion?.codeVersion;
+        const ownerVisual = Array.isArray(content?.evidence) ? content.evidence.filter((entry) => entry.kind === "owner-visual") : [];
+        if (ownerVisual.length > 0) {
+          const supplied = Array.isArray(body.evidence) ? body.evidence : [];
+          const latestAcceptance = new Map((content.acceptance ?? []).map((entry) => [entry.id, entry]));
+          const problemIds = [];
+          const prepared = [];
+          for (const entry of supplied) {
+            const acceptance = latestAcceptance.get(entry?.acceptanceId);
+            const ref = acceptance?.requirement;
+            const matchingStub = ownerVisual.find((stub) => stub.acceptanceId === entry?.acceptanceId);
+            const valid = acceptance && matchingStub && candidate &&
+              entry.kind === "owner-visual" && entry.outcome === "satisfied" &&
+              entry.acceptanceVersion === acceptance.version && entry.codeVersion === candidate &&
+              entry.requirement?.workId === ref.workId && entry.requirement?.requirementId === ref.requirementId && entry.requirement?.version === ref.version &&
+              typeof entry.locator === "string" && entry.locator.trim() !== "" &&
+              typeof entry.actual === "string" && entry.actual.trim() !== "" &&
+              !/^(?:pass(?:ed)?|ok|success)$/iu.test(entry.actual.trim());
+            if (!valid) { problemIds.push(String(entry?.acceptanceId ?? "unknown")); continue; }
+            const { meaningDigest: _ignored, ...observation } = entry;
+            prepared.push(observation);
+          }
+          for (const stub of ownerVisual) {
+            const acceptance = latestAcceptance.get(stub.acceptanceId);
+            const alreadyVerified = acceptance && stub.outcome === "satisfied" && stub.codeVersion === candidate &&
+              stub.acceptanceVersion === acceptance.version && stub.requirement?.workId === acceptance.requirement.workId &&
+              stub.requirement?.requirementId === acceptance.requirement.requirementId && stub.requirement?.version === acceptance.requirement.version &&
+              typeof stub.locator === "string" && stub.locator.trim() !== "" && typeof stub.actual === "string" && stub.actual.trim() !== "";
+            if (!alreadyVerified && !prepared.some((entry) => entry.acceptanceId === stub.acceptanceId)) problemIds.push(stub.acceptanceId);
+          }
+          if (problemIds.length > 0) {
+            send(response, 409, { ok: false, reasonCode: "WORK_CONTENT_INCOMPLETE", evidence: { problems: [...new Set(problemIds)].map((acceptanceId) => `acceptance:${acceptanceId}:owner-visual:evidence:missing-or-invalid`), candidate: candidate ?? null } }); return;
+          }
+          if (prepared.length > 0) {
+            const byAcceptance = new Map(prepared.map((entry) => [entry.acceptanceId, entry]));
+            const nextContent = { ...content, evidence: content.evidence.map((entry) => byAcceptance.get(entry.acceptanceId) ?? entry) };
+            const saved = await governedWrite(common => ["work-annotate", ...common, "--id", body.id,
+              "--expected-revision", String(body.revision), "--content", JSON.stringify(nextContent)], {}, { ...selected, configurationProjectId: null });
+            if (!saved.ok) { send(response, 409, { ...saved.body, ok: false }); return; }
+            const readback = await cliResult(["work-show", "--workspace", selected.libraryPath, "--id", body.id]);
+            if (!readback.ok) { send(response, 409, { ...readback.body, ok: false, evidence: { persisted: true, revision: null } }); return; }
+            const updated = readback.body;
+            const readbackEvidence = prepared.map((entry) => updated.content?.evidence?.find((stored) => stored.acceptanceId === entry.acceptanceId && stored.acceptanceVersion === entry.acceptanceVersion && stored.codeVersion === entry.codeVersion && stored.kind === "owner-visual" && stored.outcome === "satisfied" && stored.meaningDigest));
+            const verified = readbackEvidence.every((stored) => stored !== undefined);
+            if (!verified) { send(response, 409, { ok: false, reasonCode: "PORTAL_VALIDATION_EVIDENCE_READBACK_FAILED", evidence: { persisted: true, revision: updated.record?.revision ?? null } }); return; }
+            revision = updated.record.revision;
+            evidenceReceipt = { persisted: true, revision, candidate, acceptanceIds: prepared.map((entry) => entry.acceptanceId), readback: readbackEvidence };
+          }
+        }
+      }
+      const beforeRead = await cliResult(["work-show", "--workspace", selected.libraryPath, "--id", body.id]);
+      if (!beforeRead.ok) { send(response, 409, { ...beforeRead.body, ok: false }); return; }
+      const beforeRecord = beforeRead.body.record;
+      if (!beforeRecord || beforeRecord.revision !== revision) {
+        send(response, 409, { ok: false, reasonCode: "WORKSPACE_INPUT_INVALID", error: "work revision changed; reload before saving" }); return;
+      }
       const result = await governedWrite(common => ["work-transition", ...common,
-        "--id", body.id, "--status", body.status, "--expected-revision", String(body.revision),
+        "--id", body.id, "--status", body.status, "--expected-revision", String(revision),
         ...(body.summary === undefined ? [] : ["--summary", body.summary]),
       ], ATELIER_SURFACE, { ...selected, configurationProjectId: null });
-      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok }); return;
+      let atelierReceipt = null;
+      if (result.ok && result.body.record?.id === body.id) {
+        const events = await cliResult(["event-list", "--workspace", selected.libraryPath, "--limit", "64", "--newest-first", "true"]);
+        const transitionEvent = events.ok && Array.isArray(events.body?.records)
+          ? events.body.records.find((event) => ["work.updated", "work.annotated"].includes(event.payload?.operation) &&
+            event.payload?.record?.id === body.id && event.payload?.record?.revision === result.body.record.revision)
+          : null;
+        if (transitionEvent) {
+          const engineReceipt = result.body;
+          atelierReceipt = {
+            schemaVersion: "atelier.activity-receipt.v1",
+            reasonCode: engineReceipt.reasonCode ?? null,
+            receiptDigest: createHash("sha256").update(canonicalJson(engineReceipt), "utf8").digest("hex"),
+            workspaceId: engineReceipt.workspaceId ?? selected.libraryId,
+            actorId: typeof transitionEvent.payload.actor === "string" ? transitionEvent.payload.actor
+              : typeof transitionEvent.payload.actorId === "string" ? transitionEvent.payload.actorId : ACTOR,
+            actorSource: typeof transitionEvent.payload.actor === "string" || typeof transitionEvent.payload.actorId === "string"
+              ? "engine-event" : "portal-invocation-context",
+            surface: ATELIER_SURFACE.EINZBERN_SURFACE,
+            surfaceSource: "portal-write-context",
+            operation: transitionEvent.payload.operation,
+            event: {
+              id: transitionEvent.id,
+              eventHash: transitionEvent.eventHash,
+              payloadHash: transitionEvent.payloadHash,
+              priorHash: transitionEvent.priorHash,
+              streamId: transitionEvent.streamId,
+              sequence: transitionEvent.sequence,
+              occurredAt: transitionEvent.occurredAt,
+            },
+            before: { id: beforeRecord.id, revision: beforeRecord.revision, status: beforeRecord.status, title: beforeRecord.title ?? null },
+            after: { id: transitionEvent.payload.record.id, revision: transitionEvent.payload.record.revision,
+              status: transitionEvent.payload.record.status, title: transitionEvent.payload.record.title ?? null },
+            engineReceipt,
+          };
+          await rememberActivityReceipt(selected.libraryId, atelierReceipt, transitionEvent);
+        }
+      }
+      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok,
+        ...(evidenceReceipt === null ? {} : { evidence: evidenceReceipt }),
+        ...(atelierReceipt === null ? {} : { atelierReceipt }) }); return;
     }
     // TCRN-CROSS-STORY-528 (MIN-256; TCRN-CROSS-SUB-459): Atelier releases a work item's lease by
     // force, another actor's running one included: work-release --force true, which runs for Atelier
@@ -1350,20 +2021,68 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       return;
     }
     if (request.method === "GET" && pathname === "/api/activity") {
-      const args = ["event-list", "--workspace", currentLibrary().libraryPath, "--limit", "24", "--newest-first", "true"];
+      const selected = currentLibrary();
+      // A second Atelier process can save receipts while this one stays open.
+      const receipts = await readActivityReceipts(selected.libraryId).catch(() => new Map());
+      if (url.searchParams.get("mine") === "true") {
+        const rawOffset = url.searchParams.get("offset") ?? "0";
+        const offset = Number(rawOffset);
+        if (!Number.isSafeInteger(offset) || offset < 0) {
+          send(response, 400, { ok: false, reasonCode: "CLI_ARGUMENT_MALFORMED", flag: "offset" });
+          return;
+        }
+        const id = url.searchParams.get("id")?.trim() || null;
+        const mine = await mineActivityProjection(selected, receipts, { offset, query: url.searchParams.get("q") ?? "", id });
+        if (id !== null && mine.ok && mine.body.record === null) {
+          send(response, 404, { ok: false, reasonCode: "PORTAL_ACTIVITY_NOT_FOUND" }); return;
+        }
+        send(response, mine.ok ? 200 : 409, mine.body);
+        return;
+      }
+      const args = ["event-list", "--workspace", selected.libraryPath, "--limit", "24", "--newest-first", "true"];
       const search = url.searchParams.get("q");
       if (search?.trim()) args.push("--search", search);
       const offset = url.searchParams.get("offset");
       if (offset !== null) args.push("--offset", offset);
       const result = await cliResult(args);
+      const records = Array.isArray(result.body?.records) ? result.body.records.map((event) => {
+        const atelierReceipt = receipts.get(event.eventHash)?.receipt ?? null;
+        return atelierReceipt === null ? event : { ...event, atelierReceipt };
+      }) : result.body?.records;
+      send(response, result.ok ? 200 : 409, { ...result.body, ...(Array.isArray(records) ? { records } : {}), ok: result.ok });
+      return;
+    }
+    if (request.method === "GET" && pathname === "/api/minutes/detail") {
+      const selected = currentLibrary();
+      const id = url.searchParams.get("id")?.trim() ?? "";
+      if (!id) { send(response, 400, { ok: false, reasonCode: "CLI_ARGUMENT_MALFORMED", flag: "id" }); return; }
+      const result = await cliResult(["minutes-show", "--workspace", selected.libraryPath, "--id", id, "--status", "all"]);
+      if (result.ok && (result.body?.workspaceId !== selected.libraryId || result.body?.record?.id !== id)) {
+        send(response, 409, { ok: false, reasonCode: "PORTAL_MINUTES_READ_FAILED" }); return;
+      }
+      if (result.ok && selected.configurationProjectId && result.body.record.projectId !== selected.configurationProjectId) {
+        send(response, 404, { ok: false, reasonCode: "MINUTES_NOT_FOUND" }); return;
+      }
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
       return;
     }
     if (request.method === "GET" && pathname === "/api/minutes") {
-      const args = ["minutes-list", "--workspace", currentLibrary().libraryPath, "--limit", "24", ...scopeArguments()];
+      const selected = currentLibrary();
       const query = url.searchParams.get("q")?.trim();
-      if (query) args.push("--query", query);
+      const status = url.searchParams.get("status");
       const offset = url.searchParams.get("offset");
+      if (query) {
+        const pageOffset = offset === null ? 0 : Number(offset);
+        if (!Number.isSafeInteger(pageOffset) || pageOffset < 0) {
+          send(response, 400, { ok: false, reasonCode: "CLI_ARGUMENT_MALFORMED", flag: "offset" });
+          return;
+        }
+        const result = await minutesSearchProjection(selected, { query, status, offset: pageOffset });
+        send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
+        return;
+      }
+      const args = ["minutes-list", "--workspace", selected.libraryPath, "--limit", "24", ...scopeArguments(selected)];
+      if (status !== null) args.push("--status", status);
       if (offset !== null) args.push("--offset", offset);
       const result = await cliResult(args);
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
@@ -1371,10 +2090,8 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     }
     if (request.method === "GET" && pathname === "/api/pending-actions") {
       const selected = currentLibrary();
-      const binding = proseBinding(selected);
-      const location = binding.entry === null ? [] : ["--project", binding.entry.projectPath];
-      const result = await cliResult(["pending-actions", "--workspace", selected.libraryPath, ...location, ...scopeArguments()]);
-      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
+      const result = await pendingActionsProjection(selected);
+      send(response, result.ok ? 200 : 409, result);
       return;
     }
     if (request.method === "GET" && pathname === "/api/knowledge") {
@@ -1395,10 +2112,28 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         send(response, 400, { ok: false, reasonCode: "PORTAL_RECALL_QUERY_INVALID" });
         return;
       }
-      const result = await cliResult(["recall", "--workspace", selected.libraryPath, "--at", readInstant(),
-        "--query", body.query, "--view", "preview",
-        ...(selected.configurationProjectId ? ["--project-id", selected.configurationProjectId] : [])]);
-      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
+      const at = readInstant();
+      const common = ["recall", "--workspace", selected.libraryPath, "--at", at,
+        "--query", body.query,
+        ...(selected.configurationProjectId === null || selected.configurationProjectId === undefined ? [] : ["--project-id", selected.configurationProjectId])];
+      const [preview, injected] = await Promise.all([
+        cliResult([...common, "--view", "preview"]),
+        cliResult(common),
+      ]);
+      const failed = [preview, injected].find((result) => !result.ok);
+      if (failed) { send(response, 409, { ...failed.body, ok: false }); return; }
+      const sameSnapshot = preview.body.workspaceId === injected.body.workspaceId &&
+        preview.body.version === injected.body.version && preview.body.headEventHash === injected.body.headEventHash &&
+        preview.body.workspaceId === selected.libraryId;
+      if (!sameSnapshot || !Array.isArray(injected.body.context) || !Number.isSafeInteger(injected.body.perPromptBytes)) {
+        send(response, 409, { ok: false, reasonCode: "PORTAL_RECALL_SNAPSHOT_CHANGED", workspaceId: selected.libraryId });
+        return;
+      }
+      send(response, 200, { ...preview.body, ok: true,
+        perPromptBytes: injected.body.perPromptBytes,
+        injectedBytes: Buffer.byteLength(injected.body.context.join("\n"), "utf8"),
+        injectionNeeded: injected.body.context.length > 0,
+        injectionReasonCode: injected.body.reasonCode });
       return;
     }
     if (request.method === "GET" && pathname === "/api/vocabulary") {
@@ -1409,11 +2144,24 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       send(response, 200, await commands());
       return;
     }
+    if (request.method === "GET" && pathname === "/api/rules/resolve") {
+      const section = url.searchParams.get("section");
+      if (!section) { send(response, 400, { ok: false, reasonCode: "PORTAL_RULE_RESOLUTION_INVALID" }); return; }
+      const compatibility = await proposalEngineCompatibility(true);
+      if (!compatibility.ok) { send(response, 409, compatibility.body); return; }
+      const target = await ruleOutputProject(currentLibrary());
+      if (!target.ok) { send(response, 409, target.body); return; }
+      const result = await cliResult(["rule-resolve", "--section", section, "--action", "overwrite",
+        "--preview", "true", "--project", target.projectPath, "--at", new Date().toISOString()]);
+      send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
+      return;
+    }
     if (request.method === "POST" && pathname === "/api/rules/resolve") {
       const body = await readJsonBody(request);
       const section = String(body.section ?? "");
       const action = String(body.action ?? "");
-      if (!["overwrite", "keep", "unmanage"].includes(action)) {
+      if (!["overwrite", "keep", "unmanage"].includes(action)
+        || (body.expectedPreview !== undefined && (typeof body.expectedPreview !== "string" || !/^[0-9a-f]{64}$/u.test(body.expectedPreview)))) {
         send(response, 400, { ok: false, reasonCode: "PORTAL_RULE_RESOLUTION_INVALID", section, action });
         return;
       }
@@ -1421,9 +2169,33 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         "rule-resolve",
         "--section", section,
         "--action", action,
+        ...(body.expectedPreview === undefined ? [] : ["--expected-preview", body.expectedPreview]),
         ...(body.force === true ? ["--force", "true"] : []),
         ...common,
       ], ATELIER_SURFACE, currentLibrary(), true);
+      const payload = { ...result.body, ok: result.ok };
+      if (result.ok) {
+        const latest = await rulesProjection();
+        payload.rules = latest.rules ?? [];
+        payload.pending = latest.pending ?? [];
+      }
+      send(response, result.ok ? 200 : 409, payload);
+      return;
+    }
+    if (request.method === "POST" && pathname === "/api/rules/reorder") {
+      const body = await readJsonBody(request);
+      if (!Array.isArray(body.orders) || body.orders.length === 0 || body.orders.length > RUNTIME_CAPACITY.arrayEntries ||
+          body.orders.some((entry) => entry === null || typeof entry !== "object" || Array.isArray(entry) ||
+            typeof entry.id !== "string" || !Number.isSafeInteger(entry.expectedOrder) || entry.expectedOrder < 1 ||
+            !Number.isSafeInteger(entry.order) || entry.order < 1)) {
+        send(response, 400, { ok: false, reasonCode: "PORTAL_RULE_ORDER_INVALID" });
+        return;
+      }
+      const selected = currentLibrary();
+      const result = await projectWrite((common) => [
+        "rules-reorder", "--orders", JSON.stringify(body.orders),
+        ...common,
+      ], ATELIER_SURFACE, selected, true);
       const payload = { ...result.body, ok: result.ok };
       if (result.ok) {
         const latest = await rulesProjection();
@@ -1509,6 +2281,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         libraries: libraries.map(publicLibrary),
         selected: catalogRead.selected === null ? null : publicLibrary(catalogRead.selected),
         epoch: catalogRead.epoch,
+        proseRoot: catalogRead.selected === null ? null : currentProseRoot(catalogRead.selected, libraries),
         paths: await registryPaths(libraries),
       });
       return;
@@ -1518,6 +2291,37 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     // (--yes true), which copies registry.json into the device's backups first. The command takes the registry
     // lock itself and names no library, so it runs outside the governed write of the selection, whose registry
     // lock it would wait on. The selected entry is refused: the page's every later read and write would be.
+    if (request.method === "POST" && pathname === "/api/libraries/register") {
+      const selected = currentLibrary();
+      const body = await readJsonBody(request);
+      if (typeof body.projectPath !== "string" || !isAbsolute(body.projectPath) || typeof body.projectId !== "string") {
+        send(response, 400, { ok: false, reasonCode: "PORTAL_LIBRARY_REGISTRATION_INVALID" }); return;
+      }
+      const projectDirectory = await stat(body.projectPath).catch(() => null);
+      if (!projectDirectory) {
+        send(response, 404, { ok: false, reasonCode: "PORTAL_PROJECT_PATH_NOT_FOUND", projectPath: body.projectPath }); return;
+      }
+      if (!projectDirectory.isDirectory()) {
+        send(response, 400, { ok: false, reasonCode: "PORTAL_PROJECT_PATH_NOT_DIRECTORY", projectPath: body.projectPath }); return;
+      }
+      activeTargetWrites += 1;
+      try {
+        const available = await settingsCatalog(selected);
+        if (requestContext.getStore()?.epoch !== selectionEpoch || selectedLibrary.libraryId !== selected.libraryId) {
+          send(response, 409, { ok: false, reasonCode: "PORTAL_CONFIGURATION_TARGET_CHANGED" }); return;
+        }
+        if (!available.projects?.some((project) => project.id === body.projectId)) {
+          send(response, 404, { ok: false, reasonCode: "PORTAL_PROJECT_SCOPE_UNKNOWN" }); return;
+        }
+        const result = await cliResult(["library-register", "--project", body.projectPath, "--library", selected.libraryPath,
+          "--project-id", body.projectId, "--at", nextOccurredAt()], ATELIER_SURFACE);
+        if (result.ok) await refreshLibraryCatalog();
+        send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
+      } finally {
+        activeTargetWrites -= 1;
+      }
+      return;
+    }
     if (request.method === "POST" && pathname === "/api/libraries/unregister") {
       const body = await readJsonBody(request);
       const projectPath = String(body.projectPath ?? "");
@@ -1568,9 +2372,34 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       const selected = currentLibrary();
       const body = await readJsonBody(request);
       const id = String(body.id ?? "");
-      const reason = String(body.reason ?? "");
-      if (reason.trim() === "") { send(response, 400, { ok: false, reasonCode: "PORTAL_GATE_RELEASE_REASON_REQUIRED", id }); return; }
-      const result = await governedWrite((common) => ["work-gate-release", ...common, "--id", id, "--reason", reason], ATELIER_SURFACE, { ...selected, configurationProjectId: null });
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      const ticket = typeof body.ticket === "string" ? body.ticket.trim() : "";
+      const impact = typeof body.impact === "string" ? body.impact.trim() : "";
+      if (reason === "") { send(response, 400, { ok: false, reasonCode: "PORTAL_GATE_RELEASE_REASON_REQUIRED", id }); return; }
+
+      let legacyUnlinkedGate = false;
+      if (!ticket || !impact) {
+        // Existing callers can still release a historical gate that has no affected work item.
+        // Work-linked migration gates always require the same three fields at the API boundary.
+        if (body.ticket === undefined && body.impact === undefined) {
+          const listings = await Promise.all([
+            cliResult(["work-gate-list", "--workspace", selected.libraryPath]),
+            cliResult(["work-gate-list", "--workspace", selected.libraryPath, "--status", "satisfied"]),
+          ]);
+          legacyUnlinkedGate = listings.some((listing) => listing.ok
+            && (listing.body.records ?? []).some((gate) => gate.id === id && gate.workId == null));
+        }
+        if (!legacyUnlinkedGate) {
+          send(response, 400, { ok: false, reasonCode: "PORTAL_GATE_RELEASE_FIELDS_REQUIRED", id,
+            missingFields: [!ticket && "ticket", !impact && "impact"].filter(Boolean) });
+          return;
+        }
+      }
+
+      const evidenceReason = ticket && impact
+        ? `External ticket: ${JSON.stringify(ticket)}\nAffected work items: ${JSON.stringify(impact)}\nReason: ${JSON.stringify(reason)}`
+        : reason;
+      const result = await governedWrite((common) => ["work-gate-release", ...common, "--id", id, "--reason", evidenceReason], ATELIER_SURFACE, { ...selected, configurationProjectId: null });
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok });
       return;
     }
@@ -1703,15 +2532,53 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     if (request.method === "POST" && proposalRoute !== null) {
       const body = await readJsonBody(request);
       const key = decodeURIComponent(proposalRoute[1]);
+      const selected = currentLibrary();
       const action = String(body?.action ?? "");
       const proposedAt = typeof body?.proposedAt === "string" ? body.proposedAt : "";
       const kind = key.startsWith("gate:") ? "gate" : key.startsWith("rule:") ? "rule" : null;
-      if (kind === null || !["approve", "reject"].includes(action) || proposedAt === "") {
+      const reason = body?.reason;
+      if (kind === null || !["approve", "reject"].includes(action) || proposedAt === "" ||
+          (Object.hasOwn(body ?? {}, "projectId") && body.projectId !== null && typeof body.projectId !== "string") ||
+          (reason !== undefined && (action !== "reject" || typeof reason !== "string" || !reason.trim() || reason.length > 2000 || !reason.isWellFormed()))) {
         send(response, 400, { ok: false, reasonCode: "PORTAL_PROPOSAL_INPUT_INVALID", key, action });
         return;
       }
-      const build = (common) => [action === "approve" ? "proposal-approve" : "proposal-reject", "--key", key, "--proposed-at", proposedAt, ...common];
-      const result = kind === "rule" && action === "approve" ? await projectWrite(build, ATELIER_SURFACE, currentLibrary(), true) : await governedWrite(build, ATELIER_SURFACE);
+      const compatibility = await proposalEngineCompatibility();
+      if (!compatibility.ok) { send(response, 409, compatibility.body); return; }
+      let target = selected;
+      if (Object.hasOwn(body ?? {}, "projectId")) {
+        if ((selected.configurationProjectId ?? null) !== null && body.projectId !== selected.configurationProjectId) {
+          send(response, 409, { ok: false, reasonCode: "PORTAL_PROPOSAL_SCOPE_MISMATCH", projectId: body.projectId,
+            selectedProjectId: selected.configurationProjectId });
+          return;
+        }
+        if (body.projectId === null) {
+          target = { ...selected, configurationProjectId: null };
+        } else {
+          const projects = await cliResult(["project-list", "--workspace", selected.libraryPath, "--limit", String(RUNTIME_CAPACITY.arrayEntries)]);
+          if (!projects.ok || projects.body.workspaceId !== selected.libraryId || !Array.isArray(projects.body.records) ||
+              !Number.isSafeInteger(projects.body.total) || projects.body.records.length !== projects.body.total) {
+            send(response, 409, { ok: false, reasonCode: projects.body?.reasonCode ?? "PORTAL_PROJECT_LIST_INCOMPLETE", source: projects.body });
+            return;
+          }
+          if (!projects.body.records.some((project) => project.id === body.projectId && project.tombstone !== true)) {
+            send(response, 409, { ok: false, reasonCode: "PORTAL_PROPOSAL_SCOPE_MISMATCH", projectId: body.projectId });
+            return;
+          }
+          const registrations = libraryCatalog.filter((entry) => entry.libraryId === selected.libraryId && entry.projectId === body.projectId);
+          const registration = registrations.length === 1 ? registrations[0] : selected;
+          const project = projects.body.records.find((entry) => entry.id === body.projectId);
+          target = { ...registration, configurationProjectId: body.projectId, projectId: body.projectId,
+            name: project.name ?? registration.name ?? null };
+        }
+      }
+      const build = (common) => [action === "approve" ? "proposal-approve" : "proposal-reject", "--key", key, "--proposed-at", proposedAt,
+        ...(reason === undefined ? [] : [`--reason=${reason}`]), ...common];
+      // A --project path implies its registered project scope to the CLI.
+      // Use it only for a proposal that actually belongs to that project.
+      const useProjectOutput = kind === "rule" && action === "approve" && target.configurationProjectId != null;
+      const result = useProjectOutput ? await projectWrite(build, ATELIER_SURFACE, target, true)
+        : await governedWrite(build, ATELIER_SURFACE, target);
       const latest = kind === "gate" ? await gatesProjection() : await rulesProjection();
       const lists = kind === "gate" ? { gates: latest.gates ?? [] } : { rules: latest.rules ?? [], pending: latest.pending ?? [] };
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok, ...lists, proposals: latest.proposals ?? [] });
@@ -1759,17 +2626,23 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       return;
     }
     if (request.method === "GET" && pathname === "/api/agents-md") {
-      const result = await agentsRead(url.searchParams.get("file") ?? PROSE_FILES[0]);
+      const result = await agentsRead(url.searchParams.get("file") ?? PROSE_FILES[0], url.searchParams.get("scope") === "managed-output");
       send(response, result.status, result.body);
       return;
     }
     if (request.method === "PUT" && pathname === "/api/agents-md") {
       const body = await readJsonBody(request);
-      const result = await targetWrite(currentLibrary(), () => agentsWrite(body));
+      const result = await targetWrite(currentLibrary(), () => agentsWrite(body, url.searchParams.get("scope") === "managed-output"));
       send(response, result.status ?? (result.ok ? 200 : 409), result.body);
       return;
     }
     if (request.method === "GET" && pathname === "/api/agents-md/reconcile") {
+      if (url.searchParams.get("scope") === "managed-output") {
+        const source = await agentsRead(PROSE_FILES[0], true);
+        if (!source.body.ok) { send(response, source.status, source.body); return; }
+        send(response, 200, await reconcile(source.body.path ? dirname(source.body.path) : null, source.body.text));
+        return;
+      }
       send(response, 200, await reconcile());
       return;
     }

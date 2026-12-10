@@ -73,7 +73,7 @@ async function scratch(context) {
   return { base, device, project, library, projectId: created.record.id, agents: join(project, "AGENTS.md") };
 }
 
-const proposeGate = (paths, name, covers = "src/**") => asModel(() => cli(["gates-config-propose", "--workspace", paths.library, "--project-id", paths.projectId, "--at", at(), "--name", name, "--command", JSON.stringify(["node", "--version"]), "--covers", covers, "--actor", MODEL]));
+const proposeGate = (paths, name, covers = "src/**", reason = undefined) => asModel(() => cli(["gates-config-propose", "--workspace", paths.library, "--project-id", paths.projectId, "--at", at(), "--name", name, "--command", JSON.stringify(["node", "--version"]), "--covers", covers, "--actor", MODEL, ...(reason === undefined ? [] : ["--reason", reason])]));
 const listGateRecords = (paths, status) => cli(["gates-config-list", "--workspace", paths.library, "--project-id", paths.projectId, ...(status === undefined ? [] : ["--status", status])]);
 const settle = (verb, paths, key, proposedAt, extra = ["--workspace", paths.library, "--project-id", paths.projectId]) => cli([verb, "--key", key, "--proposed-at", proposedAt, "--at", at(), "--actor", OWNER, ...extra]);
 
@@ -192,4 +192,38 @@ test("527 GWT4: a rejected proposal stays readable as rejected, and its approval
   assert.deepEqual([stale.reasonCode, stale.target, stale.required, stale.actual], ["PROPOSAL_STALE", "gate:unit", again.proposal.proposedAt, proposed.proposal.proposedAt]);
   await asAtelier(() => settle("proposal-approve", paths, "gate:unit", again.proposal.proposedAt));
   assert.deepEqual((await listGateRecords(paths)).records.map((gate) => gate.covers), [["docs/**"]]);
+});
+
+test("527: proposal-reject persists its optional reason and preserves the existing no-reason form", async (context) => {
+  const paths = await scratch(context);
+  const proposed = await proposeGate(paths, "reasoned");
+  const reason = "Owner rejected this proposal because its coverage is too broad.";
+  const rejected = await asAtelier(() => settle("proposal-reject", paths, "gate:reasoned", proposed.proposal.proposedAt, ["--workspace", paths.library, "--project-id", paths.projectId, "--reason", reason]));
+  assert.equal(rejected.proposal.rejectionReason, reason);
+  const recorded = (await listGateRecords(paths, "rejected")).records.find(record => record.key === "gate:reasoned");
+  assert.equal(recorded.rejectionReason, reason);
+  const noReason = await proposeGate(paths, "legacy-reason");
+  const rejectedWithoutReason = await asAtelier(() => settle("proposal-reject", paths, "gate:legacy-reason", noReason.proposal.proposedAt));
+  assert.equal(Object.hasOwn(rejectedWithoutReason.proposal, "rejectionReason"), false);
+  await assert.rejects(() => asAtelier(() => settle("proposal-approve", paths, "gate:legacy-reason", noReason.proposal.proposedAt, ["--workspace", paths.library, "--project-id", paths.projectId, "--reason", reason])), error => error.reasonCode === "CLI_ARGUMENT_MALFORMED");
+});
+
+test("527: gates-config-propose persists an optional original reason separately from a later rejection reason", async (context) => {
+  const paths = await scratch(context);
+  const originalReason = "Docs changes do not affect the frontend lint target.";
+  const proposed = await proposeGate(paths, "reasoned", "src/**", originalReason);
+  assert.equal(proposed.proposal.reason, originalReason);
+  assert.equal((await listGateRecords(paths, "pending")).records[0].reason, originalReason);
+
+  const rejectionReason = "The proposed coverage is wider than the approved boundary.";
+  const rejected = await asAtelier(() => settle("proposal-reject", paths, "gate:reasoned", proposed.proposal.proposedAt,
+    ["--workspace", paths.library, "--project-id", paths.projectId, "--reason", rejectionReason]));
+  assert.equal(rejected.proposal.reason, originalReason);
+  assert.equal(rejected.proposal.rejectionReason, rejectionReason);
+  const readback = (await listGateRecords(paths, "rejected")).records[0];
+  assert.equal(readback.reason, originalReason);
+  assert.equal(readback.rejectionReason, rejectionReason);
+
+  const invalid = await refusal(["gates-config-propose", "--workspace", paths.library, "--project-id", paths.projectId, "--at", at(), "--name", "invalid-reason", "--command", JSON.stringify(["node", "--version"]), "--actor", MODEL, "--reason", "   "]);
+  assert.equal(invalid.reasonCode, "CLI_ARGUMENT_MALFORMED");
 });

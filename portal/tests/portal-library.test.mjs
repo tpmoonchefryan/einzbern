@@ -3,6 +3,7 @@ import { spawnCommand as spawn, spawnCommandSync } from "../../skill/mana-orches
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
 import { CLI, R46_AT, TEST_ACTOR, assert, cli, ensureProjectCoordination, execFileAsync, join, lstat, mkdir, mkdtemp, namedRead, portalRoot, rawRequest, readBoot, readFile, readOptions, realpath, registeredLibrary, request, rm, scratch, scratchHome, servedBy, shownTarget, startPortal, startupRefusal, test, tmpdir, writeFile, writeOptions } from "./portal-support.mjs";
+import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
 
 
 
@@ -11,6 +12,77 @@ async function launcherScript(file) {
   const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)/u.exec(text);
   return encoded ? Buffer.from(encoded[1], "base64").toString("utf16le") : text;
 }
+
+test("STORY-049 AC1: work-linked migration-gate release requires the same auditable fields and persists them through the engine", async t => {
+  const fixture = await scratch("portal-story049-gate-release-", "STORY-049-GATE-RELEASE");
+  const common = ["--workspace", fixture.workspace, "--project-id", fixture.projectId, "--actor", TEST_ACTOR];
+  const initiative = await cli(["work-create", ...common, "--at", "2026-08-11T15:01:00Z", "--external-key", "STORY049-INIT", "--kind", "Initiative", "--title", "Gate consistency initiative"], fixture.deviceEnv);
+  const epic = await cli(["work-create", ...common, "--at", "2026-08-11T15:02:00Z", "--external-key", "STORY049-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "Gate consistency epic"], fixture.deviceEnv);
+  const story = await cli(["work-create", ...common, "--at", "2026-08-11T15:03:00Z", "--external-key", "STORY049-AFFECTED", "--kind", "Story", "--parent-id", epic.record.id, "--title", "Affected migration work", "--goal", "Trace the migration release.", "--acceptance", "Given a migration gate When released Then its ticket, impact and reason are readable."], fixture.deviceEnv);
+  const previousHome = process.env.EINZBERN_HOME;
+  try {
+    process.env.EINZBERN_HOME = fixture.deviceEnv.EINZBERN_HOME;
+    await appendHistoricalGateCreate(fixture.workspace, {
+      externalKey: "STORY049-MIGRATION-GATE", projectId: fixture.projectId, workId: story.record.id,
+      title: "Story-049 migration gate", outcomeClass: "owner_intent_required", occurredAt: "2026-08-11T15:04:00Z", actorId: TEST_ACTOR,
+    });
+  } finally { process.env.EINZBERN_HOME = previousHome; }
+  const gate = (await cli(["work-gate-list", "--workspace", fixture.workspace], fixture.deviceEnv)).records.find(entry => entry.title === "Story-049 migration gate");
+  assert.ok(gate, "historical migration gate is present in the isolated engine");
+
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; }
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const { boot } = await readBoot(url);
+  const totalEvents = async () => (await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv)).total;
+  const before = await totalEvents();
+  const missing = await request(url, "/api/migrated-gates/release", writeOptions(boot.token, "POST", { id: gate.id, reason: "Missing the ticket and affected work item." }));
+  assert.deepEqual([missing.response.status, missing.body.ok, missing.body.reasonCode], [400, false, "PORTAL_GATE_RELEASE_FIELDS_REQUIRED"], JSON.stringify(missing.body));
+  assert.deepEqual(missing.body.missingFields, ["ticket", "impact"]);
+  const blankTicket = await request(url, "/api/migrated-gates/release", writeOptions(boot.token, "POST", { id: gate.id, ticket: "  ", impact: "STORY049-AFFECTED", reason: "A required field is blank." }));
+  assert.deepEqual([blankTicket.response.status, blankTicket.body.reasonCode, blankTicket.body.missingFields], [400, "PORTAL_GATE_RELEASE_FIELDS_REQUIRED", ["ticket"]]);
+  const blankImpact = await request(url, "/api/migrated-gates/release", writeOptions(boot.token, "POST", { id: gate.id, ticket: "TCRN-049", impact: " \n ", reason: "A required field is blank." }));
+  assert.deepEqual([blankImpact.response.status, blankImpact.body.reasonCode, blankImpact.body.missingFields], [400, "PORTAL_GATE_RELEASE_FIELDS_REQUIRED", ["impact"]]);
+  const blankReason = await request(url, "/api/migrated-gates/release", writeOptions(boot.token, "POST", { id: gate.id, ticket: "TCRN-049", impact: "STORY049-AFFECTED", reason: " \n " }));
+  assert.deepEqual([blankReason.response.status, blankReason.body.reasonCode], [400, "PORTAL_GATE_RELEASE_REASON_REQUIRED"]);
+  const afterInvalid = await totalEvents();
+  assert.equal(afterInvalid, before, "cancelled/invalid release attempts append no engine events");
+
+  const fields = { ticket: "TCRN-049", impact: "STORY049-AFFECTED: Affected migration work", reason: "The migration evidence is complete." };
+  const expectedReason = `External ticket: ${JSON.stringify(fields.ticket)}\nAffected work items: ${JSON.stringify(fields.impact)}\nReason: ${JSON.stringify(fields.reason)}`;
+  const released = await request(url, "/api/migrated-gates/release", writeOptions(boot.token, "POST", { id: gate.id, ...fields }));
+  assert.equal(released.response.status, 200, JSON.stringify(released.body));
+  assert.deepEqual([released.body.ok, released.body.record.id, released.body.record.status], [true, gate.id, "satisfied"]);
+
+  const satisfied = await cli(["work-gate-list", "--workspace", fixture.workspace, "--status", "satisfied"], fixture.deviceEnv);
+  const persisted = satisfied.records.find(entry => entry.id === gate.id);
+  assert.ok(persisted, "engine readback includes the released migration gate");
+  const evidence = persisted.extensions["gate-evidence:atelier-release"].value;
+  assert.deepEqual([evidence.actor, evidence.reason, evidence.releasedAt], [TEST_ACTOR, expectedReason, persisted.updatedAt]);
+  const events = await cli(["event-list", "--workspace", fixture.workspace, "--offset", String(before)], fixture.deviceEnv);
+  const [event] = events.records.map(record => record.payload).filter(payload => payload.operation === "gate.updated" && payload.record.id === gate.id);
+  assert.ok(event, "engine event history includes the release event");
+  assert.equal(event.surface, "atelier");
+  assert.deepEqual(event.record.extensions["gate-evidence:atelier-release"].value, evidence);
+  assert.deepEqual((await request(url, "/api/migrated-gates", readOptions(boot.token))).body.released.map(entry => entry.id), [gate.id]);
+
+  const evidenceDirectory = process.env.TCRN_GATE_CONSISTENCY_EVIDENCE_DIR;
+  if (evidenceDirectory) {
+    await mkdir(evidenceDirectory, { recursive: true });
+    await writeFile(join(evidenceDirectory, "api-engine-readback.json"), `${JSON.stringify({
+      fixture: { workItem: story.record, gateId: gate.id },
+      invalidAttempts: [missing.body, blankTicket.body, blankImpact.body, blankReason.body],
+      eventCount: { before, afterInvalid },
+      successfulRequest: { id: gate.id, ...fields },
+      portalReceipt: released.body,
+      engineReadback: persisted,
+      engineEvent: event,
+      reread: (await request(url, "/api/migrated-gates", readOptions(boot.token))).body,
+    }, null, 2)}\n`, "utf8");
+  }
+});
 
 test("state surface uses the doctor's eight checks and selected library projection", async (t) => {
   const fixture = await scratch("tcrn-portal-state-", "TCRN-PORTAL-STATE");

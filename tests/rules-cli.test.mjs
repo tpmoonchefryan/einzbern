@@ -25,7 +25,7 @@ import { COMMAND_CATALOG, MODEL_WRITE_DECISION_REMEDY, SURFACE_ENVIRONMENT_VARIA
 import { setConfigRecord } from "../dist/build/packages/core/src/config-records.js";
 import { parseManagedFile } from "../dist/build/packages/core/src/managed-sections.js";
 import { AUTONOMY_RESTRICTION_SCOPE_BODY, BUILT_IN_RULES, builtInRule } from "../dist/build/packages/core/src/rules-catalog.js";
-import { enableRule } from "../dist/build/packages/core/src/rules.js";
+import { createCustomRule, enableRule, updateCustomRule } from "../dist/build/packages/core/src/rules.js";
 import { materializeWorkspace, setWorkspaceSetting } from "../dist/build/packages/core/src/workspace.js";
 
 // TCRN-CROSS-STORY-513 R1: these tests switch rules through the CLI, as Atelier does; a model's shell
@@ -137,6 +137,85 @@ test("483-AC1 via rule-enable: batch processing's v3 text goes into AGENTS.md, t
   const section = sectionOf(await readFile(agents, "utf8"), "agents");
   assert.deepEqual([section.body, section.rev], [builtInRule("batch").principle.en + "\n", 2]);
   assert.deepEqual(await ruleOf(project, "batch"), { id: "batch", version: 3, recordedVersion: 3, fileVersion: 2, section: "agents", state: "enabled" });
+});
+
+test("STORY-055: rules-reorder atomically applies a complete CLI order and rejects a stale retry", async (context) => {
+  const { project } = await scratch(context);
+  await enable(project, "autonomy");
+  await enable(project, "batch");
+  const before = await list(project);
+  const beforeOrder = before.rules.map((rule, index) => ({ rule, index, order: Number.isSafeInteger(rule.order) ? rule.order : index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index);
+  const beforeIds = beforeOrder.map(({ rule }) => rule.id);
+  const previousOrder = new Map(beforeOrder.map(({ rule }, index) => [rule.id, Number.isSafeInteger(rule.order) ? rule.order : index + 1]));
+  const desired = before.rules.map((rule, index) => ({ rule, index, order: Number.isSafeInteger(rule.order) ? rule.order : index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index).map(({ rule }) => rule.id).reverse();
+  const orders = desired.map((id, index) => ({ id, expectedOrder: previousOrder.get(id), order: index + 1 }));
+  const changed = await cli(["rules-reorder", "--project", project, "--orders", JSON.stringify(orders), "--at", at()]);
+  assert.equal(changed.reasonCode, "RULES_REORDERED");
+  assert.deepEqual(changed.rules.map((rule) => rule.state), before.rules.map((rule) => rule.state), "the CLI keeps every rule enabled or disabled as it was");
+  const readback = await list(project);
+  const displayed = readback.rules.map((rule, index) => ({ rule, index, order: Number.isSafeInteger(rule.order) ? rule.order : index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index).map(({ rule }) => rule.id);
+  assert.deepEqual(displayed, desired, "rule-list reads back the complete requested order");
+  const stale = await refusal(["rules-reorder", "--project", project, "--orders", JSON.stringify(orders), "--at", at()]);
+  assert.equal(stale.reasonCode, "RULE_ORDER_STALE");
+  assert.equal((await list(project)).version, readback.version, "the old request cannot append a duplicate sequence");
+});
+
+test("STORY-055 AC3 via CLI: an old reorder rejects a same-rank persisted order edit", async (context) => {
+  const { device, project, library } = await scratch(context);
+  const backupRoot = join(device, "backups");
+  const catalog = [];
+  const custom = (id, title, body, order) => createCustomRule({
+    libraryRoot: library,
+    projectRoot: project,
+    backupRoot,
+    occurredAt: at(),
+    catalog,
+    id,
+    title,
+    body,
+    order,
+  });
+  await custom("custom-rank-alpha", "Rank alpha", "Keep alpha content.", 50);
+  await custom("custom-rank-beta", "Rank beta", "Keep beta content.", 51);
+  await custom("custom-rank-gamma", "Rank gamma", "Keep gamma content.", 90);
+
+  const before = await list(project);
+  const beforeOrder = before.rules.map((rule, index) => ({ rule, index, order: rule.order ?? index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index);
+  const beforeIds = beforeOrder.map(({ rule }) => rule.id);
+  const betaIndex = beforeIds.indexOf("custom-rank-beta");
+  const oldMove = [...beforeIds];
+  [oldMove[betaIndex - 1], oldMove[betaIndex]] = [oldMove[betaIndex], oldMove[betaIndex - 1]];
+  const expectedOrder = new Map(beforeOrder.map(({ rule }, index) => [rule.id, rule.order ?? index + 1]));
+  const orders = oldMove.map((id, index) => ({ id, expectedOrder: expectedOrder.get(id), order: index + 1 }));
+
+  await updateCustomRule({
+    libraryRoot: library,
+    projectRoot: project,
+    backupRoot,
+    occurredAt: at(),
+    catalog,
+    id: "custom-rank-gamma",
+    order: 120,
+    body: "Content edited from the other session.",
+  });
+  const afterWriterB = await list(project);
+  const stale = await refusal(["rules-reorder", "--project", project, "--orders", JSON.stringify(orders), "--at", at()]);
+  assert.equal(stale.reasonCode, "RULE_ORDER_STALE");
+  const afterStale = await list(project);
+  assert.equal(afterStale.version, afterWriterB.version, "a stale CLI request appends nothing");
+  assert.deepEqual(afterStale.rules.find(({ id }) => id === "custom-rank-gamma").order, 120);
+  assert.equal(afterStale.rules.find(({ id }) => id === "custom-rank-gamma").body, "Content edited from the other session.");
+
+  await custom("custom-rank-delta", "Rank delta", "Keep delta content.", 100);
+  const final = await list(project);
+  const finalOrder = final.rules.map((rule, index) => ({ rule, index, order: rule.order ?? index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index).map(({ rule }) => rule.id);
+  assert.ok(finalOrder.indexOf("custom-rank-delta") < finalOrder.indexOf("custom-rank-gamma"));
+  assert.deepEqual([final.rules.find(({ id }) => id === "custom-rank-delta").order, final.rules.find(({ id }) => id === "custom-rank-gamma").order], [100, 120]);
 });
 
 test("483-AC2 via rule-list: a section changed by one character reads user-modified, and listing writes nothing", async (context) => {

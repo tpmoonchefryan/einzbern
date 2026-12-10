@@ -14,7 +14,7 @@ import test from "node:test";
 
 import { createProject, createWork, initializeLibrary, transitionWork } from "../dist/build/packages/core/src/index.js";
 import { recall, recallDocuments, resetRecallCache } from "../dist/build/packages/core/src/recall.js";
-import { formatRecallLine, recallContextLines, recallInputsFromState } from "../dist/build/packages/core/src/recall-inputs.js";
+import { formatRecallLine, recallCandidateEntries, recallContextLines, recallDecisionHints, recallInputsFromState } from "../dist/build/packages/core/src/recall-inputs.js";
 import { recordMinutes } from "../dist/build/packages/core/src/workspace.js";
 import { deriveStableId } from "../dist/build/packages/protocol/src/index.js";
 import { appendHistoricalWorkCreate } from "./helpers/workspace-fixture.mjs";
@@ -140,4 +140,26 @@ test("SUB-426 (MIN-239 D6): a minutes record is indexed with its valid decisions
   assert.equal(answer(next, "east").some((entry) => entry.key === "RI-MIN-1"), false, "the words only the obsolete decision held find nothing");
   const untouched = recallInputsFromState(next, CARDS).minutes.find((entry) => entry.externalKey === "RI-MIN-2");
   assert.equal(Object.hasOwn(untouched, "decisionNumbers"), false, "a record with every decision valid reads as it always did");
+});
+
+test("INIT-004 Story047: metadata preview and hook share successor candidates and UTF-8 budget", async (context) => {
+  const initial = await library(context);
+  const projectId = initial.projects[0].id;
+  const next = await recordMinutes(initial.library.libraryRoot, {
+    occurredAt: at(11), externalKey: "RI-MIN-2", projectId, title: "Heron successor decision", summary: "The heron moves instead.",
+    decisions: ["Move the heron to the north marsh."], decidedBy: [], linkedWorkIds: [],
+    supersedes: [{ decision: "RI-MIN-1#D1", by: "D1" }],
+  });
+  const card = { ...CARDS[0], sourceReferences: ["RI-MIN-1#D1"] };
+  const hit = { kind: "card", key: card.externalKey, id: card.id, status: "valid", title: card.subject, summary: card.summary,
+    score: 1, recordKind: "card", parentChain: [], lead: "", scope: "project" };
+  const state = { ...next, settings: [...next.settings, { key: "retrieval.metadataOnly", projectId: null, value: "true" }] };
+  const candidates = recallDecisionHints(state, [card], [hit]);
+  assert.equal(candidates.length, 2, "the shared metadata path adds the valid successor once");
+  assert.equal(candidates[0].id, card.id);
+  assert.equal(candidates[1].id, next.minutes.find((record) => record.externalKey === "RI-MIN-2").id);
+  const lines = recallCandidateEntries(candidates, 1600).map((entry) => entry.line);
+  assert.deepEqual(lines, recallCandidateEntries(candidates, 1600).map((entry) => entry.line), "preview and hook consume one candidate builder");
+  assert.equal(Buffer.byteLength(lines.join("\n"), "utf8"), lines.reduce((bytes, line) => bytes + Buffer.byteLength(line, "utf8"), 0) + lines.length - 1);
+  assert.deepEqual(recallCandidateEntries(candidates, 1), [], "a one-byte budget emits no partial line");
 });

@@ -78,8 +78,8 @@ function unsupported(file: string, reason: string): never {
 
 // Every host the hook may run under. DSH runs the same launcher through its plugin; Kiro and
 // Antigravity use their own managed JSON layouts. HOST_HOOK_FILE_HOSTS names only grouped files rendered by this module.
-export type HostHookHost = "claude-code" | "codex" | "dsh" | "kiro" | "antigravity" | "devin";
-export const HOST_HOOK_HOSTS: readonly HostHookHost[] = Object.freeze(["claude-code", "codex", "dsh", "kiro", "antigravity", "devin"]);
+export const HOST_HOOK_HOSTS = Object.freeze(["claude-code", "codex", "dsh", "kiro", "antigravity", "devin"] as const);
+export type HostHookHost = typeof HOST_HOOK_HOSTS[number];
 // Hosts whose hooks live in a grouped JSON document this module merges. Devin shares the format
 // but is planned only when the device selects it (devin-host.ts).
 export type HostHookFileHost = Exclude<HostHookHost, "dsh" | "kiro" | "antigravity">;

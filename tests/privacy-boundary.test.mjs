@@ -284,6 +284,7 @@ test("classified privacy samples stay path-and-line exact across source, history
   const repositoryRoot = resolve(import.meta.dirname, "..");
   const sourcePaths = [
     "packages/core/src/names.ts",
+    "portal/tests/atelier-frontend.test.mjs",
     "tests/agents-sections.test.mjs",
     "tests/cloud-roots.test.mjs",
     "tests/configuration-projections.test.mjs",
@@ -347,6 +348,26 @@ test("classified privacy samples stay path-and-line exact across source, history
   const changedMatch = p1Fixture.replace(p1Email, joinParts(["different", "@", "example.invalid"], ""));
   assert.ok(scanPrivacyEntries([{ label: p1Path, kind: "source", content: changedMatch }], { owner })
     .includes(`EMAIL_IDENTIFIER:source:${p1Path}`), "a changed match digest remains a finding");
+
+  const atelierPath = "portal/tests/atelier-frontend.test.mjs";
+  const historicalEmail = `editor${String.fromCharCode(64)}example.invalid`;
+  const historicalLine = [
+    '  await assert.rejects(() => publishedIndex("https://', historicalEmail,
+    '/storybook/index.json", read), /DESIGN_AUTHORITY_URL_INVALID/u);',
+  ].join("");
+  const historicalBlob = {
+    label: `git-blob:${"c".repeat(40)}`,
+    kind: "blob",
+    sourcePaths: [atelierPath],
+    content: `${historicalLine}\n`,
+  };
+  assert.deepEqual(scanPrivacyEntries([historicalBlob], { owner }), []);
+  assert.ok(scanPrivacyEntries([{ ...historicalBlob, content: `${historicalLine.replace("/storybook/index.json", "/storybook/other.json")}\n` }], { owner })
+    .includes(`EMAIL_IDENTIFIER:blob:${historicalBlob.label}`), "changed historical source remains a finding");
+  assert.ok(scanPrivacyEntries([{ ...historicalBlob, sourcePaths: ["portal/tests/other.test.mjs"] }], { owner })
+    .includes(`EMAIL_IDENTIFIER:blob:${historicalBlob.label}`), "the exact sample remains path-bound");
+  const historicalArchive = writeUstar([{ path: atelierPath, bytes: Buffer.from(`${historicalLine}\n`, "utf8") }]);
+  assert.deepEqual(scanPrivacyEntries([{ label: "dist/release/atelier-source.tar", kind: "release", content: historicalArchive }], { owner }), []);
 
   const variableFixture = await readFile(join(repositoryRoot, "tests/variables.test.mjs"), "utf8");
   assert.deepEqual(scanPrivacyEntries([{

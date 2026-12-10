@@ -38,9 +38,7 @@ import { NAVIGATION_LINES } from "./navigation-lines.js";
 import { CODEX_HOOK_EVENTS, HOST_HOOK_EVENTS, HOST_HOOK_HOSTS, HOST_HOOK_POINTER_EVENTS } from "./host-hooks.js";
 import type { HostHookHost } from "./host-hooks.js";
 import { preparePersistentRecall, recallPersistent, recallDocuments } from "./recall.js";
-import { readRecallCards, recallCandidateEntries, recallCandidateRef, recallContextLines, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "./recall-inputs.js";
-import { decisionLedger, minutesById } from "./minutes.js";
-import type { RecallHit } from "./recall.js";
+import { readRecallCards, recallCandidateEntries, recallContextLines, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "./recall-inputs.js";
 import { resolveLibrary } from "./registry.js";
 import type { ResolvedLibrary } from "./registry.js";
 import { SETTINGS_CATALOG } from "./settings.js";
@@ -232,38 +230,10 @@ export async function promptRecallOutcome(request: PromptRecallRequest): Promise
   }
   const hits = recallDecisionHints(state, cards, result.records);
   const lines = metadataOnly
-    ? recallCandidateEntries([...hits, ...recallSuccessorCandidates(state, hits, projectId)], perPromptBytes).map(entry => entry.line)
+    ? recallCandidateEntries(hits, perPromptBytes).map(entry => entry.line)
     : recallContextLines(hits, perPromptBytes);
   if (lines.length === 0) return { answer: null, reasonCode: "HOOK_RECALL_NO_HITS" };
   return { answer: { lines, output: hookProtocolOutput(request.host, request.event ?? "UserPromptSubmit", lines) }, reasonCode: "HOOK_RECALL_ANSWERED" };
-}
-
-function recallSuccessorCandidates(state: Awaited<ReturnType<typeof effectiveProjectState>>, hits: readonly RecallHit[], projectId?: string): readonly RecallHit[] {
-  const requested = hits.flatMap(hit => (hit.obsoleteDecisions ?? []).map(hint => hint.supersededBy));
-  if (requested.length === 0) return [];
-  const ledger = decisionLedger(state);
-  const seen = new Set(hits.map(recallCandidateRef));
-  const successors: RecallHit[] = [];
-  for (let reference of requested) {
-    while (reference !== null && !seen.has(reference)) {
-      seen.add(reference);
-      const entry = ledger.decisions.get(reference);
-      if (entry === undefined || (projectId !== undefined && entry.projectId !== projectId)) break;
-      if (entry.status !== "valid") {
-        reference = entry.supersededBy;
-        continue;
-      }
-      const record = minutesById(state, reference);
-      successors.push({
-        kind: "minutes", key: record.externalKey ?? record.id, id: record.id, status: "valid",
-        title: record.title, summary: "", score: 0, recordKind: "minutes", parentChain: [], lead: "",
-        decision: { number: entry.number, text: "", reference, scope: record.projectId, status: "valid",
-          ...(entry.metadata === undefined ? {} : { metadata: entry.metadata }) },
-      });
-      break;
-    }
-  }
-  return successors;
 }
 
 /**

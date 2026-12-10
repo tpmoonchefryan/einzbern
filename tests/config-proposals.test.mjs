@@ -25,6 +25,7 @@ import {
   scopedWorkspaceState,
   setGate,
 } from "../dist/build/packages/core/src/index.js";
+import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 import { buildEventPayload, parseProposalDecision, proposalDecision } from "../dist/build/packages/core/src/actor-attestation.js";
 import { CONFIG_RECORD_COLLECTIONS, setConfigRecord } from "../dist/build/packages/core/src/config-records.js";
 import {
@@ -105,6 +106,70 @@ test("527 GWT2: a proposed gate is not declared; its approval appends the event 
   const replayed = await materializeWorkspaceFromGenesis(paths.library);
   assert.deepEqual(replayed.library.rejectedEvents, []);
   assert.deepEqual(gatesOf(replayed, paths), ["unit"]);
+});
+
+test("527: original and rejection reasons persist independently; legacy records still replay", async (context) => {
+  const paths = await scratch(context);
+  const originalReason = "This change narrows linting to application source files.";
+  const proposed = await propose(paths, { kind: "gate", target: "reasoned", action: "set", payload: gate(), reason: originalReason });
+  assert.equal(proposed.proposal.reason, originalReason);
+  assert.equal(listProposals(proposed.state, { projectId: paths.projectId, status: "pending" }).find(entry => entry.key === "gate:reasoned")?.reason, originalReason);
+  const rejectionReason = "The proposed coverage does not match the accepted boundary.";
+  const rejected = await rejectProposal(paths.library, {
+    key: proposed.proposal.key, proposedAt: proposed.proposal.proposedAt, rejectedBy: OWNER, actorId: OWNER,
+    occurredAt: at(), configurationProjectId: paths.projectId, authorization: { surface: "atelier" }, rejectionReason,
+  });
+  assert.equal(rejected.proposal.reason, originalReason);
+  assert.equal(rejected.proposal.rejectionReason, rejectionReason);
+  const scope = { projectId: paths.projectId };
+  const rejectedRevision = await materializeWorkspaceFromGenesis(paths.library);
+  assert.equal(rejectedRevision.version, rejected.state.version);
+  assert.equal(rejectedRevision.headEventHash, rejected.state.headEventHash);
+  assert.deepEqual(listProposals(rejectedRevision, { ...scope, status: "rejected" }), [rejected.proposal]);
+  assert.deepEqual(listProposals(rejectedRevision, { ...scope, status: "pending" }), []);
+
+  const pending = await propose(paths, { kind: "gate", target: "pending", action: "set", payload: gate(), reason: "Use the new lint command." });
+  const legacy = await propose(paths, { kind: "gate", target: "legacy", action: "set", payload: gate() });
+  const mixedRevision = await materializeWorkspaceFromGenesis(paths.library);
+  assert.equal(mixedRevision.version, legacy.state.version);
+  assert.equal(mixedRevision.headEventHash, legacy.state.headEventHash);
+  assert.deepEqual(mixedRevision.library.rejectedEvents, []);
+  assert.deepEqual(listProposals(mixedRevision, { ...scope, status: "rejected" }), [rejected.proposal]);
+  assert.deepEqual(listProposals(mixedRevision, { ...scope, status: "pending" }), [legacy.proposal, pending.proposal]);
+
+  const oldShape = await reject(paths, legacy.proposal.key, legacy.proposal.proposedAt);
+  assert.equal(Object.hasOwn(oldShape.proposal, "rejectionReason"), false);
+  await approve(paths, pending.proposal.key, pending.proposal.proposedAt);
+  const approvedRevision = await materializeWorkspaceFromGenesis(paths.library);
+  assert.deepEqual(approvedRevision.library.rejectedEvents, []);
+  assert.deepEqual(listProposals(approvedRevision, { ...scope, status: "pending" }), []);
+  assert.deepEqual(listProposals(approvedRevision, { ...scope, status: "rejected" }), [oldShape.proposal, rejected.proposal]);
+  assert.deepEqual(gatesOf(approvedRevision, paths), ["pending"]);
+});
+
+test("proposal reason writes require a compatible library floor and leave legacy proposals readable", async (context) => {
+  const paths = await scratch(context);
+  const manifestPath = join(paths.library, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  await writeFile(manifestPath, canonicalJson({ ...manifest, minEngineVersion: "5.8.0" }));
+  const legacy = await propose(paths, { kind: "gate", target: "legacy", action: "set", payload: gate() });
+  const denied = await refusal(() => propose(paths, { kind: "gate", target: "with-reason", action: "set", payload: gate(), reason: "Narrow the gate coverage." }));
+  assert.equal(denied.reasonCode, "CONFIG_RECORD_VALUE_INVALID");
+  assert.deepEqual(denied.details, { collection: "proposal", key: "gate:with-reason", required: "5.9.0", manifestMinimum: "5.8.0" });
+  const refusedRejection = await refusal(() => rejectProposal(paths.library, {
+    key: legacy.proposal.key, proposedAt: legacy.proposal.proposedAt, rejectedBy: OWNER, actorId: OWNER,
+    occurredAt: at(), configurationProjectId: paths.projectId, authorization: { surface: "atelier" },
+    rejectionReason: "Keep the current coverage.",
+  }));
+  assert.equal(refusedRejection.reasonCode, "CONFIG_RECORD_VALUE_INVALID");
+  assert.equal(refusedRejection.details.key, legacy.proposal.key);
+  const replay = await materializeWorkspaceFromGenesis(paths.library);
+  assert.equal(replay.headEventHash, legacy.state.headEventHash);
+  assert.deepEqual(listProposals(replay, { projectId: paths.projectId }), [legacy.proposal]);
+
+  const settled = await reject(paths, legacy.proposal.key, legacy.proposal.proposedAt);
+  assert.equal(settled.proposal.status, "rejected");
+  assert.ok(!Object.hasOwn(settled.proposal, "rejectionReason"));
 });
 
 test("527 GWT2: a proposed removal removes the gate on approval; a removal of an undeclared gate is refused when it is proposed", async (context) => {

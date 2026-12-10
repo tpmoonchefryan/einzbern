@@ -923,32 +923,68 @@ async function changeAgentsSection(workspaceRoot: string, input: { readonly proj
  * (TCRN-CROSS-STORY-489). TCRN-CROSS-SUB-499: planned outside the library write lock, and written
  * under it only while the library and the file stand as they were read.
  */
-export async function resolveAgentsSection(workspaceRoot: string, input: {
+interface AgentsSectionResolution {
   readonly projectRoot: string;
   readonly id: string;
   readonly action: SectionAction;
   readonly force?: boolean;
   readonly backupRoot?: string;
-} & WorkspaceMutationOptions): Promise<AgentsSectionChangeResult> {
-  return changeAgentsSection(workspaceRoot, input, async (state, records, file) => {
-    let body: string | undefined;
-    if (input.action === "overwrite") {
-      body = (input.id === PRINCIPLES_ID ? (await planPrinciples(input.projectRoot, state)).desiredBody : engineSectionBody(state, input.id)) ?? fail("MANAGED_SECTION_ACTION_INVALID", `the engine writes no section ${input.id}, so there is no text to overwrite it with`, {
-        file,
-        section: input.id,
-        action: "overwrite",
-      });
-    }
-    return planSettleSection({
-      projectRoot: input.projectRoot,
-      id: input.id,
-      action: input.action,
-      records,
-      at: input.occurredAt,
-      ...(input.force === undefined ? {} : { force: input.force }),
-      ...(body === undefined ? {} : { body }),
-      ...(input.backupRoot === undefined ? {} : { backupRoot: input.backupRoot }),
+}
+
+async function planAgentsSectionResolution(
+  state: WorkspaceState,
+  records: readonly ManagedSectionRecord[],
+  file: string,
+  input: AgentsSectionResolution & Pick<WorkspaceMutationOptions, "occurredAt">,
+): Promise<SectionPlan> {
+  let body: string | undefined;
+  if (input.action === "overwrite") {
+    body = (input.id === PRINCIPLES_ID ? (await planPrinciples(input.projectRoot, state)).desiredBody : engineSectionBody(state, input.id)) ?? fail("MANAGED_SECTION_ACTION_INVALID", `the engine writes no section ${input.id}, so there is no text to overwrite it with`, {
+      file,
+      section: input.id,
+      action: "overwrite",
     });
+  }
+  return planSettleSection({
+    projectRoot: input.projectRoot,
+    id: input.id,
+    action: input.action,
+    records,
+    at: input.occurredAt,
+    ...(input.force === undefined ? {} : { force: input.force }),
+    ...(body === undefined ? {} : { body }),
+    ...(input.backupRoot === undefined ? {} : { backupRoot: input.backupRoot }),
+  });
+}
+
+function sectionPreviewDigest({ id, action, plan }: SectionPlan): string {
+  return createHash("sha256").update(JSON.stringify([id, action, plan.filePath, plan.before, plan.after])).digest("hex");
+}
+
+export async function previewAgentsSectionResolution(workspaceRoot: string, input: AgentsSectionResolution
+  & Pick<WorkspaceMutationOptions, "occurredAt" | "configurationProjectId">): Promise<{
+    file: string; id: string; before: string | null; after: string | null; digest: string;
+  }> {
+  const native = await materializeWorkspace(workspaceRoot);
+  await assertManagedOutputRoot(workspaceRoot, input.projectRoot, native);
+  const state = await effectiveProjectState(native, input.configurationProjectId);
+  const file = managedSectionFile(input.id);
+  const planned = await planAgentsSectionResolution(state, managedSectionRecordsFor(state, file), file, input);
+  const before = planned.located.section?.raw ?? null;
+  const after = planned.plan.after === null ? before
+    : parseManagedFile(planned.plan.after, file).sections.find((section) => section.id === input.id)?.raw ?? null;
+  return { file, id: input.id, before, after, digest: sectionPreviewDigest(planned) };
+}
+
+export async function resolveAgentsSection(workspaceRoot: string, input: AgentsSectionResolution & WorkspaceMutationOptions & {
+  readonly expectedPreview?: string;
+}): Promise<AgentsSectionChangeResult> {
+  return changeAgentsSection(workspaceRoot, input, async (state, records, file) => {
+    const planned = await planAgentsSectionResolution(state, records, file, input);
+    if (input.expectedPreview !== undefined && sectionPreviewDigest(planned) !== input.expectedPreview) {
+      throw new ManagedSectionError("MANAGED_SECTION_CHANGED_SINCE_PLAN", `${file} or its proposed section changed after preview`, { file, id: input.id });
+    }
+    return planned;
   }, input.id);
 }
 

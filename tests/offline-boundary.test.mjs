@@ -190,12 +190,11 @@ if (process.env.TCRN_OFFLINE_PROOF !== "1") {
 
   test("offline harness declarations allow only the recorded loopback sites, not new egress", async () => {
     const mutations = [
-      { file: "ui-presence-support.mjs", append: 'await fetch("https://example.invalid");', finding: "NETWORK_API" },
       { file: "disposable-portal-fetch.test.mjs", append: 'await fetch("https://example.invalid");', finding: "NETWORK_API" },
       { file: "disposable-portal-fetch.test.mjs", append: 'import https from "node:https";', finding: "NETWORK_MODULE" },
       { file: "disposable-portal-fetch.test.mjs", replace: ['server.listen(0, "127.0.0.1");', 'server.listen(0, "0.0.0.0");'], finding: "NETWORK_MODULE" },
       { file: "disposable-portal-fetch.test.mjs", replace: ['http://127.0.0.1:${server.address().port}', 'https://example.invalid'], finding: "NETWORK_API" },
-      { file: "ui-presence-support.mjs", replace: ['const fetch = disposablePortalFetch();', 'const fetch = globalThis.fetch;'], finding: "NETWORK_API" },
+      { file: "disposable-portal-fetch.test.mjs", replace: ['const fetch = disposablePortalFetch();', 'const fetch = globalThis.fetch;'], finding: "NETWORK_API" },
     ];
     for (const mutation of mutations) {
       const fixture = await offlineFixture({ harnessMutation: mutation });

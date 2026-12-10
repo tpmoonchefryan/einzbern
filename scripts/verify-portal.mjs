@@ -23,10 +23,6 @@ const commands = [
   ["pnpm", ["run", "--silent", "portal:test"]],
   ["pnpm", ["run", "--silent", "portal:proof"]],
   [process.execPath, ["--test", "tests/cross-repo-privacy.test.mjs"]],
-  [process.execPath, ["scripts/ds-component-css-reconcile.mjs"]],
-  [process.execPath, ["scripts/ds-component-css-proof.mjs"]],
-  // The meta-proof ends with a complete, unmodified replay. Running a separate
-  // full check here repeated every historical block without adding coverage.
   [process.execPath, ["scripts/verbatim-evidence-meta-proof.mjs"]],
 ];
 
@@ -34,11 +30,6 @@ const slot = await acquireHeavySlot({ command: "verify:portal" });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const timings = [];
 const unverified = [];
-// INC-223: what the train saw but did not judge on. Until the DS reconciliation was
-// split, this list could only ever be filled by a machine with no Design System
-// checkout at all, because a drift on a machine that had one exited non-zero above
-// and never reached here. It now carries the drift itself, which is what makes the
-// word honest — reported in the receipt, absent from the verdict.
 const observations = [];
 try {
   const evidence = await createPortalEvidence(root);
@@ -66,12 +57,6 @@ try {
       if (result.stderr) process.stderr.write(result.stderr);
       process.exitCode = result.status ?? 1;
       break;
-    }
-    if (args[0] === "scripts/ds-component-css-reconcile.mjs") {
-      const lines = result.stdout.trim().split("\n").filter(Boolean);
-      const report = JSON.parse(lines.at(-1) ?? "{}");
-      if (report.reconciliation?.sourceReconciled === false) unverified.push("ds-component-css-source-reconciliation");
-      observations.push(...(report.observations ?? []));
     }
   }
   // The receipt names the interpreter as "node", never process.execPath: this output is

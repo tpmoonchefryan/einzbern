@@ -120,11 +120,14 @@ async function startupRefusal(args, env, cwd) {
 }
 
 const clientTargets = new Map();
-const visibleTarget = (library, epoch) => ({ epoch, libraryId: library.libraryId, projectId: Object.hasOwn(library, "configurationProjectId") ? library.configurationProjectId : library.projectId ?? null });
+const visibleTarget = (library, epoch) => ({
+  epoch, libraryId: library?.libraryId ?? null,
+  projectId: library && Object.hasOwn(library, "configurationProjectId") ? library.configurationProjectId : library?.projectId ?? null,
+});
 async function readBoot(url) {
   const page = await (await fetch(url)).text();
-  assert.ok(!page.includes("__PORTAL_BOOT__"));
-  const boot = JSON.parse(page.match(/const BOOT = (\{.*\});/u)[1]);
+  assert.ok(!page.includes("__ATELIER_BOOTSTRAP__"));
+  const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   clientTargets.set(boot.token, visibleTarget(boot.library, boot.epoch));
   return { page, boot };
 }

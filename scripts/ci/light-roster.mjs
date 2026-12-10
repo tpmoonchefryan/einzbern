@@ -23,8 +23,6 @@ export const LIGHT_STEPS = Object.freeze([
   task("build", "BUILD_VERIFIED"),
   { id: "contracts", argv: ["--test", ...LIGHT_TESTS], requires: ["build"], kind: "tap" },
   { id: "portal-proof", argv: ["portal/scripts/proof.mjs"], requires: ["build"], kind: "process" },
-  { id: "ds-reconcile", argv: ["scripts/ds-component-css-reconcile.mjs"], requires: [], kind: "process" },
-  { id: "ds-proof", argv: ["scripts/ds-component-css-proof.mjs"], requires: [], kind: "process" },
   task("no-sibling-dependency", "NO_SIBLING_DEPENDENCY"),
   task("offline", "OFFLINE_BOUNDARY_VERIFIED"),
   task("retrieval-eval", "RETRIEVAL_EVAL_VERIFIED", ["build"]),

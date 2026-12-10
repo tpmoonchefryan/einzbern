@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CLI, cli, scratch, rm, readBoot, readOptions, rawRequest, request } from "./portal-support.mjs";
 import { portalFixture } from "./helpers/portal-fixture.mjs";
-import { loadExecutedDom } from "./ui-presence-support.mjs";
 import { execFileSync } from "node:child_process";
 
 async function waitForFile(path) {
@@ -180,8 +179,8 @@ syncBuiltinESMExports();
   const pendingBoot = (async () => {
     const htmlPage = (await rawRequest(url, "/")).body;
     assert.equal(typeof htmlPage, "string");
-    assert.ok(!htmlPage.includes("__PORTAL_BOOT__"));
-    return JSON.parse(htmlPage.match(/const BOOT = (\{.*\});/u)[1]);
+    assert.ok(!htmlPage.includes("__ATELIER_BOOTSTRAP__"));
+    return JSON.parse(htmlPage.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   })();
   try {
     await waitForFile(ready);
@@ -238,12 +237,12 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
     CATALOG_PREFERENCE_REACHED: reached,
     CATALOG_PREFERENCE_RELEASE: release,
   };
-  const { child, url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env });
+  const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env });
   const { boot } = await readBoot(url);
   assert.equal(boot.libraries.length, 2);
 
   await writeFile(hold, "hold\n");
-  const pagePromise = loadExecutedDom(fixture, {}, { portal: { child, url }, hold: path => path === "/api/libraries" });
+  const bootPromise = readBoot(url);
   try {
     await waitForFile(reached);
     for (const [index, projectPath] of [fixture.proseRoot, fixture.second.project].entries()) {
@@ -257,29 +256,14 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
     assert.equal(current.catalogStatus.ok, true);
 
     await writeFile(release, "release\n");
-    const page = await pagePromise;
-    const late = JSON.parse(page.source.match(/const BOOT = (\{[^\n]*\});/u)[1]);
-    const select = page.document.querySelector("#library-select");
-    const beforeFirstCatalogResponse = {
-      options: [...select.querySelectorAll("option")].map(option => option.textContent),
-      value: select.value || null,
-      disabled: select.disabled,
-    };
-    assert.ok(page.held() > 0, "the first browser catalog response is still held");
+    const { boot: late } = await bootPromise;
     assert.deepEqual(late.libraries, current.libraries);
     assert.equal(late.library, current.selected);
     assert.equal(late.epoch, current.epoch);
     assert.deepEqual(late.registryStatus, { ok: true, reasonCode: "PORTAL_LIBRARY_CATALOG_CURRENT" });
-    assert.deepEqual(beforeFirstCatalogResponse, { options: [], value: null, disabled: true });
-
-    page.release();
-    await page.waitForSettled();
-    assert.deepEqual([...select.querySelectorAll("option")].map(option => option.textContent), []);
-    assert.equal(select.value, "");
-    assert.equal(select.disabled, true);
   } finally {
     await writeFile(release, "release\n");
-    await pagePromise.catch(() => {});
+    await bootPromise.catch(() => {});
   }
 });
 
@@ -301,7 +285,7 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
   }
 }
 `);
-  const { child, url } = await server.start(["--import", preload, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+  const { url } = await server.start(["--import", preload, portal, "--library", fixture.workspace, "--port", "0"], { env: {
     ...process.env,
     ...fixture.deviceEnv,
     TCRN_PORTAL_ACTOR: "agent:test-catalog",
@@ -316,7 +300,7 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
   const pendingBoot = (async () => {
     const html = (await rawRequest(url, "/")).body;
     assert.equal(typeof html, "string");
-    return JSON.parse(html.match(/const BOOT = (\{.*\});/u)[1]);
+    return JSON.parse(html.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   })();
   try {
     await waitForFile(reached);

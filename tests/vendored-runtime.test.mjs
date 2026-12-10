@@ -8,7 +8,7 @@ import { validateVendoredRuntimeInventory } from "../scripts/lib/vendored-runtim
 const root = new URL("../", import.meta.url);
 async function inputs() {
   const inventory = JSON.parse(await readFile(new URL("scripts/policy/vendored-runtime.json", root), "utf8"));
-  const snapshot = await readFile(new URL("portal/ds-static-bridges.snapshot.js", root));
+  const snapshot = await readFile(new URL("portal/atelier/ds/react.mjs", root));
   const notice = await readFile(new URL("THIRD_PARTY_NOTICES.txt", root));
   return { inventory, snapshot, notice };
 }
@@ -17,13 +17,15 @@ test("shipped React components have digest-bound vendored inventory and their MI
   const { inventory, snapshot, notice } = await inputs();
   const components = validateVendoredRuntimeInventory(inventory, snapshot, notice);
   assert.deepEqual(components.map(({ name, version }) => ({ name, version })), [
-    { name: "react", version: "19.1.0" }, { name: "react-dom", version: "19.1.0" },
+    { name: "@tcrn/ui-copy-state", version: "4.1.0" }, { name: "@tcrn/ui-react", version: "4.1.0" },
+    { name: "@tcrn/ui-tokens", version: "4.1.0" },
+    { name: "react", version: "19.1.0" }, { name: "react-dom", version: "19.1.0" }, { name: "scheduler", version: "0.26.0" },
   ]);
   assert.match(notice.toString(), /Copyright \(c\) Meta Platforms, Inc\. and affiliates\./u);
   assert.match(notice.toString(), /The above copyright notice and this permission notice shall be included/u);
   for (const component of components) {
     assert.equal(component.scope, "required");
-    assert.equal(component.licenses[0].license.id, "MIT");
+    assert.equal(component.licenses[0].license.id, component.name.startsWith("@tcrn/") ? "Apache-2.0" : "MIT");
     assert.equal(component.properties.find(({ name }) => name === "einzbern:source-sha256").value, createHash("sha256").update(snapshot).digest("hex"));
   }
 });

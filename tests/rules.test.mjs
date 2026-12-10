@@ -23,7 +23,7 @@ import { renderAgentsSections, resolveAgentsSection } from "../dist/build/packag
 import { configRecord, setConfigRecord } from "../dist/build/packages/core/src/config-records.js";
 import { managedSectionRecordsFor, parseManagedFile, renderSection, sectionDigest } from "../dist/build/packages/core/src/managed-sections.js";
 import { BUILT_IN_RULES, builtInRule } from "../dist/build/packages/core/src/rules-catalog.js";
-import { RULE_STATES, checkRuleRecordValue, createCustomRule, deactivateCustomRule, disableRule, enableRule, listRules, ruleState, setCustomRuleEnabled, updateCustomRule } from "../dist/build/packages/core/src/rules.js";
+import { RULE_STATES, checkRuleRecordValue, createCustomRule, deactivateCustomRule, disableRule, enableRule, listRules, reorderRules, ruleState, setCustomRuleEnabled, updateCustomRule } from "../dist/build/packages/core/src/rules.js";
 import { NAVIGATION_LINES } from "../dist/build/packages/core/src/agents-sections.js";
 import { navigationPointerAnswer } from "../dist/build/packages/core/src/hook-recall.js";
 import { setWorkspaceSetting } from "../dist/build/packages/core/src/workspace.js";
@@ -75,6 +75,22 @@ async function ruleRecord(paths, id) {
   return configRecord(scopedWorkspaceState(await materializeWorkspace(paths.library), paths.projectId), "rule", id)?.value ?? null;
 }
 
+async function rulesHead(paths) {
+  const { version, headEventHash } = await materializeWorkspace(paths.library);
+  return { version, headEventHash };
+}
+
+function displayedRuleIds(rules) {
+  return rules.map((rule, index) => ({ rule, index, order: Number.isSafeInteger(rule.order) ? rule.order : index + 1 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index).map(({ rule }) => rule.id);
+}
+
+function orderedRuleChanges(previousRules, previousIds, ids) {
+  const displayedPosition = new Map(previousIds.map((id, index) => [id, index + 1]));
+  const previousOrder = new Map(previousRules.map((rule) => [rule.id, rule.order ?? displayedPosition.get(rule.id)]));
+  return ids.map((id, index) => ({ id, expectedOrder: previousOrder.get(id), order: index + 1 }));
+}
+
 async function refusal(operation) {
   try {
     await operation();
@@ -110,6 +126,174 @@ test("483-R2: every rule is off until it is enabled, and listing the rules write
   })));
   assert.equal(await readFile(paths.agents, "utf8"), USER_TEXT);
   assert.deepEqual((await materializeWorkspace(paths.library)).configRecords, [], "the library holds no record of any rule");
+});
+
+test("STORY-055: a rule reorder commits one complete order, rolls back before commit, and rejects stale retries and concurrent writers", async (context) => {
+  const paths = await scratch(context);
+  await enable(paths, "autonomy", { order: 1 });
+  await enable(paths, "batch", { order: 2 });
+  await createCustomRule({ libraryRoot: paths.library, projectRoot: paths.project, configurationProjectId: paths.projectId,
+    backupRoot: paths.backups, occurredAt: at(), id: "custom-reorder-check", title: "Keep the rule text",
+    body: "Preserve this custom rule while changing order.", order: 20 });
+  const beforeRules = await list(paths);
+  const beforeStates = new Map(beforeRules.map((rule) => [rule.id, rule.state]));
+  const startingOrder = displayedRuleIds(beforeRules);
+  const desiredOrder = [...startingOrder];
+  [desiredOrder[0], desiredOrder[1]] = [desiredOrder[1], desiredOrder[0]];
+  const startingHead = await rulesHead(paths);
+  const fileBefore = await readFile(paths.agents);
+  const reorder = (snapshotRules, previousIds, ids, extra = {}) => reorderRules({
+    libraryRoot: paths.library,
+    projectRoot: paths.project,
+    configurationProjectId: paths.projectId,
+    backupRoot: paths.backups,
+    catalog: BUILT_IN_RULES,
+    orders: orderedRuleChanges(snapshotRules, previousIds, ids),
+    occurredAt: at(),
+    ...extra,
+  });
+
+  const rollback = await refusal(() => reorder(beforeRules, startingOrder, desiredOrder, { viewBudgetBytes: 1 }));
+  assert.equal(rollback.reasonCode, "WORKSPACE_VIEW_BUDGET_EXCEEDED");
+  assert.deepEqual(await rulesHead(paths), startingHead, "a failed append leaves no partial order records");
+  assert.deepEqual(await readFile(paths.agents), fileBefore, "a failed append restores the managed file byte for byte");
+
+  const interrupted = await refusal(() => reorder(beforeRules, startingOrder, desiredOrder, { crashAt: "after-event-commit" }));
+  assert.equal(interrupted.reasonCode, "WORKSPACE_FAULT_INJECTED");
+  const committedHead = await rulesHead(paths);
+  assert.notDeepEqual(committedHead, startingHead, "the one append committed despite the lost response");
+  const committedState = await materializeWorkspace(paths.library);
+  assert.deepEqual(committedState.library.streams.map((stream) => stream.sequence), [committedState.version], "the stream has no duplicated or skipped sequence after refresh");
+  const afterCommit = await list(paths);
+  assert.deepEqual(displayedRuleIds(afterCommit), desiredOrder, "a refresh reads the entire committed order");
+  assert.deepEqual(new Map(afterCommit.map((rule) => [rule.id, rule.state])), beforeStates, "reordering preserves every enabled state");
+  const records = afterCommit.map((rule) => ruleRecord(paths, rule.id));
+  const values = await Promise.all(records);
+  assert.equal(new Set(values.map((value) => value?.order)).size, afterCommit.length, "refresh has one distinct position per rule");
+  const managedText = sectionOf(await readFile(paths.agents, "utf8"), "agents")?.body ?? "";
+  assert.ok(managedText.indexOf(builtInRule("batch").principle.zh) < managedText.indexOf(builtInRule("autonomy").principle.zh), "managed text follows the refreshed order");
+  assert.match(managedText, /- \*\*Keep the rule text\*\*\n  Preserve this custom rule while changing order\./u, "custom rule title and body are preserved");
+  const retry = await refusal(() => reorder(beforeRules, startingOrder, desiredOrder));
+  assert.equal(retry.reasonCode, "RULE_ORDER_STALE", "retrying the old operation cannot append a duplicate order");
+  assert.deepEqual(await rulesHead(paths), committedHead);
+
+  const refreshedRules = await list(paths);
+  const refreshedOrder = displayedRuleIds(refreshedRules);
+  const concurrentOne = [...refreshedOrder];
+  const concurrentTwo = [...refreshedOrder];
+  [concurrentOne[0], concurrentOne[1]] = [concurrentOne[1], concurrentOne[0]];
+  [concurrentTwo[1], concurrentTwo[2]] = [concurrentTwo[2], concurrentTwo[1]];
+  const concurrentResults = await Promise.allSettled([
+    reorder(refreshedRules, refreshedOrder, concurrentOne),
+    reorder(refreshedRules, refreshedOrder, concurrentTwo),
+  ]);
+  assert.equal(concurrentResults.filter((result) => result.status === "fulfilled").length, 1, "only one concurrent reorder wins");
+  const rejected = concurrentResults.find((result) => result.status === "rejected");
+  assert.equal(rejected.reason.reasonCode, "RULE_ORDER_STALE", "the other writer gets an actionable stale-row refusal");
+  const finalRules = await list(paths);
+  const winningState = concurrentResults.find((result) => result.status === "fulfilled").value.state;
+  assert.deepEqual(displayedRuleIds(finalRules), displayedRuleIds(concurrentResults.find((result) => result.status === "fulfilled").value.rules));
+  assert.equal((await rulesHead(paths)).version, winningState.version, "the rejected writer appends no duplicate sequence");
+  assert.deepEqual(new Map(finalRules.map((rule) => [rule.id, rule.state])), beforeStates);
+});
+
+test("STORY-055 AC3: a same-rank persisted order edit makes an old reorder stale without writing", async (context) => {
+  const paths = await scratch(context);
+  const catalog = [];
+  const custom = (id, title, body, order) => createCustomRule({
+    libraryRoot: paths.library,
+    projectRoot: paths.project,
+    configurationProjectId: paths.projectId,
+    backupRoot: paths.backups,
+    occurredAt: at(),
+    catalog,
+    id,
+    title,
+    body,
+    order,
+  });
+  await custom("custom-rank-alpha", "Rank alpha", "Keep alpha content.", 50);
+  await custom("custom-rank-beta", "Rank beta", "Keep beta content.", 51);
+  await custom("custom-rank-gamma", "Rank gamma", "Keep gamma content.", 90);
+
+  const baseline = await list(paths, { catalog });
+  const baselineOrder = displayedRuleIds(baseline);
+  assert.deepEqual(baselineOrder, ["custom-rank-alpha", "custom-rank-beta", "custom-rank-gamma"]);
+  const oldPageMove = ["custom-rank-beta", "custom-rank-alpha", "custom-rank-gamma"];
+  const orders = orderedRuleChanges(baseline, baselineOrder, oldPageMove);
+  assert.deepEqual(orders.find(({ id }) => id === "custom-rank-gamma"), {
+    id: "custom-rank-gamma", expectedOrder: 90, order: 3,
+  });
+
+  const writerB = await updateCustomRule({
+    libraryRoot: paths.library,
+    projectRoot: paths.project,
+    configurationProjectId: paths.projectId,
+    backupRoot: paths.backups,
+    occurredAt: at(),
+    catalog,
+    id: "custom-rank-gamma",
+    order: 120,
+    body: "Content edited from the other session.",
+  });
+  const committedHead = await rulesHead(paths);
+  const afterWriterB = await list(paths, { catalog });
+  assert.deepEqual(afterWriterB.map(({ id, order }) => [id, order]), [
+    ["custom-rank-alpha", 50], ["custom-rank-beta", 51], ["custom-rank-gamma", 120],
+  ]);
+  assert.equal(afterWriterB.find(({ id }) => id === "custom-rank-gamma").body, "Content edited from the other session.");
+
+  const stale = await refusal(() => reorderRules({
+    libraryRoot: paths.library,
+    projectRoot: paths.project,
+    configurationProjectId: paths.projectId,
+    backupRoot: paths.backups,
+    occurredAt: at(),
+    catalog,
+    orders,
+  }));
+  assert.equal(stale.reasonCode, "RULE_ORDER_STALE");
+  assert.deepEqual(stale.details, { id: "custom-rank-gamma", expectedOrder: "90", actualOrder: "120" });
+  assert.deepEqual(await rulesHead(paths), committedHead, "a stale request appends no event");
+  const afterStale = await list(paths, { catalog });
+  assert.deepEqual(afterStale.map(({ id, order }) => [id, order]), [
+    ["custom-rank-alpha", 50], ["custom-rank-beta", 51], ["custom-rank-gamma", 120],
+  ]);
+  assert.equal(afterStale.find(({ id }) => id === "custom-rank-gamma").body, "Content edited from the other session.");
+
+  await custom("custom-rank-delta", "Rank delta", "Keep delta content.", 100);
+  const afterInsert = await list(paths, { catalog });
+  assert.deepEqual(displayedRuleIds(afterInsert), [
+    "custom-rank-alpha", "custom-rank-beta", "custom-rank-delta", "custom-rank-gamma",
+  ]);
+  assert.deepEqual(afterInsert.filter(({ id }) => ["custom-rank-delta", "custom-rank-gamma"].includes(id)).map(({ id, order }) => [id, order]), [
+    ["custom-rank-delta", 100], ["custom-rank-gamma", 120],
+  ]);
+  assert.equal(afterInsert.find(({ id }) => id === "custom-rank-gamma").body, "Content edited from the other session.");
+  assert.equal(writerB.status.order, 120, "the other session's persisted order is returned to its writer");
+});
+
+test("STORY-055: a persisted order and an implicit displayed rank may share a snapshot value", async (context) => {
+  const paths = await scratch(context);
+  const catalog = BUILT_IN_RULES.slice(0, 2);
+  await enable(paths, catalog[0].id, { order: 2 });
+
+  const before = await list(paths, { catalog });
+  const beforeIds = displayedRuleIds(before);
+  const desired = [...beforeIds].reverse();
+  const orders = orderedRuleChanges(before, beforeIds, desired);
+  assert.deepEqual(orders.map(({ expectedOrder }) => expectedOrder), [2, 2]);
+
+  const changed = await reorderRules({
+    libraryRoot: paths.library,
+    projectRoot: paths.project,
+    configurationProjectId: paths.projectId,
+    backupRoot: paths.backups,
+    occurredAt: at(),
+    catalog,
+    orders,
+  });
+  assert.deepEqual(displayedRuleIds(changed.rules), desired);
 });
 
 test("483-AC1: enabling batch processing writes its v3 text into AGENTS.md as a managed section, and the rule reads enabled", async (context) => {

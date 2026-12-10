@@ -70,6 +70,9 @@ export const RULES_REASON_CODES = Object.freeze([
   "RULE_CUSTOM_CONTENT_INVALID",
   "RULE_CUSTOM_EXISTS",
   "RULE_CUSTOM_NOT_FOUND",
+  "RULE_ORDER_INVALID",
+  "RULE_ORDER_LOCKED",
+  "RULE_ORDER_STALE",
   "RULE_SCOPE_CONFLICT",
   "RULE_RECORD_INVALID",
   "RULE_UNKNOWN",
@@ -211,17 +214,31 @@ interface LibraryRuleMigration {
   readonly deltas: readonly ((state: WorkspaceState) => MutationDelta)[];
 }
 
+export interface RuleOrderUpdate {
+  readonly id: string;
+  // The record's persisted order when it has one; otherwise the rule's current displayed position.
+  readonly expectedOrder: number;
+  readonly order: number;
+}
+
 function sameRuleValue(left: RuleRecordValue, right: RuleRecordValue): boolean {
   return left.enabled === right.enabled && left.version === right.version && left.order === right.order &&
     left.custom === right.custom && left.title === right.title && left.body === right.body;
 }
 
 /** Consolidate the former project copies into one portable library record per rule. */
-function libraryRuleMigration(state: WorkspaceState, replace?: { readonly id: string; readonly value: RuleRecordValue }, authorization?: RuleChangeInput["authorization"]): LibraryRuleMigration {
+function libraryRuleMigration(
+  state: WorkspaceState,
+  replace?: { readonly id: string; readonly value: RuleRecordValue } | readonly { readonly id: string; readonly value: RuleRecordValue }[],
+  authorization?: RuleChangeInput["authorization"],
+): LibraryRuleMigration {
+  const replacements = new Map<string, RuleRecordValue>();
+  for (const entry of replace === undefined ? [] : Array.isArray(replace) ? replace : [replace]) replacements.set(entry.id, entry.value);
   const records = state.configRecords.filter(record => record.collection === "rule");
-  const ids = [...new Set([...records.map(record => record.key), ...(replace ? [replace.id] : [])])].sort(compareCanonicalText);
+  const ids = [...new Set([...records.map(record => record.key), ...replacements.keys()])].sort(compareCanonicalText);
   const values = ids.map(key => {
-    if (replace?.id === key) return { key, value: replace.value };
+    const replacement = replacements.get(key);
+    if (replacement !== undefined) return { key, value: replacement };
     const library = records.find(record => record.key === key && record.projectId === undefined);
     if (library) return { key, value: library.value as unknown as RuleRecordValue };
     const legacy = records.filter(record => record.key === key && record.projectId !== undefined)
@@ -410,6 +427,39 @@ export interface RuleChange {
   readonly state: WorkspaceState;
 }
 
+export interface RuleReorderInput extends WorkspaceMutationOptions {
+  readonly libraryRoot: string;
+  readonly projectRoot: string;
+  readonly orders: readonly RuleOrderUpdate[];
+  readonly backupRoot?: string;
+  readonly catalog?: readonly BuiltInRule[];
+}
+
+export interface RuleReorderChange {
+  readonly action: "update";
+  readonly result: ManagedSectionResult | SectionChangeResult;
+  readonly written: boolean;
+  readonly backupPath: string | null;
+  readonly recorded: number;
+  readonly outputBindingStatus: ManagedOutputBinding;
+  readonly rules: readonly RuleStatus[];
+  readonly state: WorkspaceState;
+}
+
+interface RecordOnlyRuleReorderPlan {
+  readonly kind: "record-only";
+  readonly recorded: number;
+  readonly deltas: number;
+}
+
+interface BoundRuleReorderPlan {
+  readonly kind: "project";
+  readonly plan: ManagedWritePlan;
+  readonly result: ManagedSectionResult | SectionChangeResult;
+  readonly recorded: number;
+  readonly deltas: number;
+}
+
 // TCRN-CROSS-STORY-538 GWT3 (TCRN-CROSS-SUB-499): what a rule change plans outside the library write
 // lock, for the lock to write and record. With no project root to write (TCRN-CROSS-STORY-540: a
 // coordination library this device registered none for) the plan is the rule's record alone
@@ -502,6 +552,128 @@ export function setCustomRuleEnabled(input: Omit<RuleChangeInput, "id"> & { read
 
 export function deactivateCustomRule(input: Omit<RuleChangeInput, "id"> & { readonly id: string }): Promise<RuleChange> {
   return setCustomRuleEnabled({ ...input, enabled: false });
+}
+
+/**
+ * Move one or more rules in a single library append and managed-file write. Each row carries its
+ * observed persisted order (or displayed position when it has no order record) so a stale reorder
+ * is refused under the write lock, while unrelated edits remain in the latest records. This keeps
+ * multi-row moves all-or-nothing across refreshes and editors.
+ */
+export async function reorderRules(input: RuleReorderInput): Promise<RuleReorderChange> {
+  await assertNotDotAgentsTarget(input.projectRoot);
+  const catalog = input.catalog ?? BUILT_IN_RULES;
+  const updates = [...input.orders];
+  if (updates.length === 0 || updates.length > RUNTIME_CAPACITY.arrayEntries) {
+    fail("RULE_ORDER_INVALID", "a reorder names a bounded set of rule positions");
+  }
+  const ids = new Set<string>();
+  const requestedOrders = new Set<number>();
+  for (const update of updates) {
+    if (!isRuleId(update.id) || !isOrder(update.expectedOrder) || !isOrder(update.order) || ids.has(update.id) ||
+        requestedOrders.has(update.order)) {
+      fail("RULE_ORDER_INVALID", "a reorder uses unique rule ids, positive observed orders, and unique positive target positions", { id: update.id });
+    }
+    ids.add(update.id);
+    requestedOrders.add(update.order);
+  }
+
+  const libraryScope = { ...(input.authorization === undefined ? {} : { authorization: input.authorization }) };
+  const sectionScope = { ...(input.configurationProjectId === undefined ? {} : { projectId: input.configurationProjectId }), ...libraryScope };
+  return appendPlannedWrite<RecordOnlyRuleReorderPlan | BoundRuleReorderPlan, RuleReorderChange>(input.libraryRoot, input, {
+    plan: async (root, nativeState) => {
+      const current = libraryRuleMigration(nativeState);
+      const currentById = new Map(current.values.map(({ key, value }) => [key, value]));
+      const shippedIds = new Set<string>(catalog.map((rule) => rule.id));
+      const displayedIds = [
+        ...catalog.map((rule) => rule.id),
+        ...current.values.filter(({ key }) => !shippedIds.has(key)).map(({ key }) => key).sort(compareCanonicalText),
+      ];
+      if (ids.size !== displayedIds.length || displayedIds.some((id) => !ids.has(id))) {
+        fail("RULE_ORDER_STALE", "the rule list changed after this order was read; reload before reordering");
+      }
+      const currentDisplayPositions = new Map(displayedIds
+        .map((id, index) => ({ id, index, order: currentById.get(id)?.order ?? index + 1 }))
+        .sort((left, right) => left.order - right.order || left.index - right.index)
+        .map(({ id }, index) => [id, index + 1]));
+      for (const update of updates) {
+        // A recorded order is the caller's snapshot value. Only unrecorded rules need their
+        // displayed rank as a fallback; comparing every rule by normalized rank misses edits such
+        // as 90 -> 120 when both values keep the same relative position.
+        const actualOrder = currentById.get(update.id)?.order ?? currentDisplayPositions.get(update.id);
+        if (actualOrder !== update.expectedOrder) {
+          fail("RULE_ORDER_STALE", "one or more rules moved after this order was read; reload before reordering", {
+            id: update.id, expectedOrder: String(update.expectedOrder), actualOrder: String(actualOrder ?? ""),
+          });
+        }
+      }
+      const replacements = updates.map(({ id, order }) => {
+        const recorded = currentById.get(id);
+        const shipped = catalog.find((rule) => rule.id === id);
+        if (recorded !== undefined) {
+          return { id, value: { ...recorded, order } };
+        }
+        if (shipped === undefined) fail("RULE_UNKNOWN", `unknown rule ${id}`, { id, known: catalog.map((rule) => rule.id).join(",") });
+        return { id, value: { enabled: false, version: shipped.version, order } };
+      });
+      const migration = libraryRuleMigration(nativeState, replacements, input.authorization);
+      const nextValues = new Map(migration.values.map(({ key, value }) => [key, value]));
+      const effectiveOrders = displayedIds.map((id, index) => nextValues.get(id)?.order ?? index + 1);
+      if (new Set(effectiveOrders).size !== effectiveOrders.length) {
+        fail("RULE_ORDER_INVALID", "the resulting rule order must give every rule a distinct position");
+      }
+
+      const projectState = await effectiveProjectState(nativeState, input.configurationProjectId);
+      const next = rulesInProjectState(projectState, migration.values);
+      const configured = !next.settings.some((setting) => setting.key === "agents.generation" && setting.value === "none");
+      const binding = configured ? await managedOutputBinding(root, input.projectRoot, nativeState) : "unconfigured";
+      if (binding === "unconfigured") {
+        return { deltas: migration.deltas, plan: { kind: "record-only", recorded: migration.deltas.length, deltas: migration.deltas.length } };
+      }
+
+      const plan = await planPrinciples(input.projectRoot, next, { catalog });
+      const deltas: ((state: WorkspaceState) => MutationDelta)[] = [...migration.deltas];
+      for (const section of plan.sections.filter((entry) => entry.recordChanged)) {
+        const key = managedSectionRecordKey(AGENTS_FILE, section.id);
+        deltas.push(section.forgetRecord
+          ? removeConfigRecordDelta({ ...sectionScope, collection: "managed-section", key })
+          : setConfigRecordDelta({ ...sectionScope, collection: "managed-section", key, value: section.record }));
+      }
+      return {
+        deltas,
+        plan: {
+          kind: "project", plan,
+          result: plan.sections.find((section) => section.id === PRINCIPLES_ID)?.result ?? "unchanged",
+          recorded: migration.deltas.length + plan.sections.filter((section) => section.recordChanged).length,
+          deltas: deltas.length,
+        },
+      };
+    },
+    unchanged: async (planned) => planned.kind === "record-only" || await filesAsPlanned([planned.plan]),
+    write: async (root, nativeState, planned, append) => {
+      if (planned.kind === "record-only") {
+        const committed = await commitPlanned(root, append, planned.deltas);
+        const projectState = await effectiveProjectState(committed, input.configurationProjectId);
+        const values = libraryRuleMigration(committed).values;
+        const rules = await listRulesFromProjectState(rulesInProjectState(projectState, values), undefined, catalog);
+        return { action: "update", result: "unchanged", written: false, backupPath: null,
+          recorded: planned.recorded, outputBindingStatus: "unconfigured", rules, state: committed };
+      }
+      const { plan } = planned;
+      const applied = await applyManagedWrite(plan, { now: input.occurredAt, ...(input.backupRoot === undefined ? {} : { backupRoot: input.backupRoot }) });
+      let committed: WorkspaceState;
+      try { committed = await commitPlanned(root, append, planned.deltas); }
+      catch (error) {
+        await putBackUnrecorded(root, nativeState, applied.written ? [plan] : []);
+        throw error;
+      }
+      const projectState = await effectiveProjectState(committed, input.configurationProjectId);
+      const values = libraryRuleMigration(committed).values;
+      const rules = await listRulesFromProjectState(rulesInProjectState(projectState, values), input.projectRoot, catalog);
+      return { action: "update", result: planned.result, written: applied.written, backupPath: applied.backupPath,
+        recorded: planned.recorded, outputBindingStatus: "bound", rules, state: committed };
+    },
+  });
 }
 
 interface BoundRulePlan {

@@ -47,6 +47,31 @@ test("privacy classification does not authenticate a commit or trust its whole i
   detects(commit(), "PRIVATE_RUNTIME_VALUE", { privateTokens: [owner] });
 });
 
+test("Repair-06 classifies only the exact local candidate identity lines", (context) => {
+  const object = "db4fe1e478e10355964baecc65ca3d083ed145dc";
+  const read = spawnSync("git", ["cat-file", "commit", object], { cwd: new URL("..", import.meta.url), encoding: "utf8" });
+  if (read.status !== 0) {
+    context.skip(`${object} is not in this clone's history`);
+    return;
+  }
+  const entry = { kind: "commit", label: `git-commit:${object}`, content: read.stdout };
+  assert.deepEqual(scanPrivacyEntries([entry], { owner }), []);
+
+  const authorLine = read.stdout.split("\n").find((line) => line.startsWith("author "));
+  assert.ok(authorLine);
+  const email = /<([^<>]+)>/u.exec(authorLine)?.[1];
+  assert.ok(email?.endsWith(".invalid"), "the candidate uses a reserved synthetic domain");
+  const changed = read.stdout.replace(authorLine, authorLine.replace(email, mail("different", "example.invalid")));
+  assert.ok(scanPrivacyEntries([{ ...entry, content: changed }], { owner })
+    .some((finding) => finding.startsWith("EMAIL_IDENTIFIER:commit:")), "a changed identity line remains a finding");
+  assert.ok(scanPrivacyEntries([{ ...entry, label: `git-commit:${"f".repeat(40)}` }], { owner })
+    .some((finding) => finding.startsWith("EMAIL_IDENTIFIER:commit:")), "the same line on another commit remains a finding");
+
+  const bodyEmail = mail("body", "example.invalid");
+  assert.ok(scanPrivacyEntries([{ ...entry, content: read.stdout.replace("\n\n", `\n\n${bodyEmail}\n`) }], { owner })
+    .some((finding) => finding.startsWith("EMAIL_IDENTIFIER:commit:")), "commit-message text is still scanned");
+});
+
 test("only actual header slots, not body lookalikes or normalized spoofing, classify", () => {
   for (const message of [author, `${subject}\n\n${author}`, `prefix\n${committer}`, `\n${subject}`]) {
     detects(commit({ message }), message.includes("noreply") ? "EMAIL_IDENTIFIER" : "OWNER_PRIVATE_IDENTIFIER");

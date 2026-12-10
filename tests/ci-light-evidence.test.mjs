@@ -47,7 +47,7 @@ if (id === 'privacy') {
 console.log(JSON.stringify(receipt));
 `);
   await put(root, "scripts/test-wiring-proof.mjs", `console.log(JSON.stringify({ok:true,reasonCode:'TEST_WIRING_VERIFIED'}));\n`);
-  for (const path of ["portal/scripts/proof.mjs", "scripts/ds-component-css-reconcile.mjs", "scripts/ds-component-css-proof.mjs"]) await put(root, path, "console.log('BOUNDED_FIXTURE_PROCESS');\n");
+  await put(root, "portal/scripts/proof.mjs", "console.log('BOUNDED_FIXTURE_PROCESS');\n");
   // Preserve the full harness's mandatory preload without admitting arbitrary options.
   const controllerPolicyOption = "--import=" + new URL("../scripts/test-controller-child-policy.mjs", import.meta.url).href;
   const expectedNodeOptions = "--import=" + pathToFileURL(join(root, "scripts/no-network.mjs")).href

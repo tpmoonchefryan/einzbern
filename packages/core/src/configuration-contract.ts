@@ -91,9 +91,9 @@ const CONSUMERS = Object.freeze({
   "crest.userPath": "device-home.ts user crest path resolution",
   "execution.memoryPolicy": "scripts/lib/memory-budget.mjs device safety policy and heavy-run admission",
   "execution.maxConcurrentHeavyRuns": "scripts/lib/heavy-runs.mjs slot acquisition",
-  "portal.defaultLocale": "portal/index.html browser preference fallback",
+  "portal.defaultLocale": "portal/atelier/app.mjs browser preference fallback",
   "portal.defaultPartition": "portal/portal.mjs initial library selection",
-  "portal.defaultTheme": "portal/index.html browser preference fallback",
+  "portal.defaultTheme": "portal/atelier/app.mjs browser preference fallback",
   "portal.port": "portal/portal.mjs listener startup",
 } satisfies Record<SettingKey | MachineSettingKey, string>);
 

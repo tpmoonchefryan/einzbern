@@ -1,0 +1,147 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Memory views build on the Atelier composition and the published DS table contract. */
+.atelier-memory-clickable-grid .tcrn-table-shell__row,
+.atelier-overview .atelier-events > li {
+  cursor: pointer;
+}
+
+.atelier-memory-clickable-grid .tcrn-table-shell__row:hover,
+.atelier-overview .atelier-events > li:hover {
+  color: var(--tcrn-color-ink);
+  background: var(--tcrn-color-wash);
+}
+
+.atelier-overview .atelier-events > li {
+  grid-template-columns: minmax(4.75rem, 5rem) 6.25rem minmax(0, 1fr) minmax(6rem, 9rem);
+}
+
+.atelier-overview .atelier-events time {
+  white-space: nowrap;
+}
+
+.atelier-page[data-page="work"] .atelier-row-title {
+  align-items: flex-start;
+  gap: var(--tcrn-space-1);
+}
+.atelier-page[data-page="work"] .atelier-row-title > .atelier-record-link {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  block-size: auto;
+  min-block-size: var(--tcrn-control-height-sm);
+  row-gap: var(--tcrn-space-0h);
+  padding-block: var(--tcrn-space-1);
+  white-space: normal;
+  line-height: var(--tcrn-type-line-ui);
+}
+.atelier-page[data-page="work"] .atelier-row-title > .atelier-record-link > * {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Keep Work identifiers and inactive published tabs readable on both DS themes. */
+.atelier-page[data-page="work"] .atelier-row-title .atelier-mono,
+.atelier-page[data-page="work"] .tcrn-tabs__tab:not([aria-selected="true"]) {
+  color: var(--tcrn-color-ink);
+}
+
+.atelier-proposal-details {
+  margin-block: var(--tcrn-space-3, 0.75rem);
+  border-top: 1px solid var(--tcrn-color-line);
+  padding-top: var(--tcrn-space-2, 0.5rem);
+}
+
+.atelier-proposal-details summary {
+  color: var(--tcrn-color-ink-3);
+  cursor: pointer;
+  font-size: var(--tcrn-type-size-meta);
+}
+.atelier-proposal-details > :not(summary) { margin-block-start: var(--tcrn-space-2); }
+.atelier-detail .atelier-prose > .atelier-section + .atelier-section { margin-block-start: var(--tcrn-space-4); }
+.atelier-work-parent { margin-block-start: var(--tcrn-space-2); }
+
+.atelier-work-empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--tcrn-space-3, 0.75rem);
+  padding: var(--tcrn-space-4, 1rem);
+  border: 1px solid var(--tcrn-color-line);
+  border-radius: var(--tcrn-radius-panel);
+}
+
+.atelier-work-empty .atelier-empty {
+  padding: 0;
+  border: 0;
+  text-align: start;
+}
+
+.atelier-proposal-diff {
+  display: grid;
+  gap: var(--tcrn-space-2, 0.5rem);
+  min-inline-size: 0;
+}
+
+.atelier-proposal-diff-row {
+  display: grid;
+  gap: var(--tcrn-space-2);
+  align-items: start;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  border-block-start: 1px solid var(--tcrn-color-line);
+  padding: var(--tcrn-space-2) var(--tcrn-space-3) 0;
+}
+
+.atelier-proposal-values { display: grid; gap: var(--tcrn-space-2); margin: 0; }
+.atelier-proposal-values > div {
+  display: grid;
+  grid-template-columns: minmax(calc(2 * (var(--tcrn-space-4) + var(--tcrn-space-3))), max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--tcrn-space-3);
+}
+.atelier-proposal-values dd { margin: 0; min-inline-size: 0; }
+.atelier-proposal-values .atelier-code { margin: 0; max-block-size: none; }
+
+.atelier-modal-layer > .tcrn-dialog.atelier-proposal-dialog {
+  inline-size: min(520px, 100%);
+  padding: calc(var(--tcrn-space-4) + var(--tcrn-space-2));
+}
+
+.atelier-proposal-confirmation {
+  display: grid;
+  gap: var(--tcrn-space-3, 0.75rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.atelier-memory-links,
+.atelier-inline-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tcrn-space-2, 0.5rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.atelier-memory-links > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tcrn-space-1, 0.25rem);
+}
+
+.atelier-refreshing {
+  margin-block: var(--tcrn-space-2, 0.5rem);
+}
+
+@media (max-width: 720px) {
+  .atelier-overview .atelier-events > li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--tcrn-space-1) var(--tcrn-space-3);
+    padding-block: var(--tcrn-space-2);
+  }
+  .atelier-overview .atelier-events time { white-space: normal; }
+  .atelier-overview .atelier-events > li > .atelier-record-link { grid-column: 1 / -1; grid-row: 2; }
+  .atelier-overview .atelier-events > li > code { grid-column: 1 / -1; }
+}

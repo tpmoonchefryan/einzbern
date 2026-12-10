@@ -522,7 +522,41 @@ export function currentWorkText(text: string): string {
   return (history === null ? text : text.slice(0, history.index)).trim();
 }
 
-type HintState = Pick<WorkspaceState, "work" | "minutes" | "conferenceMinutes">;
+type HintState = Pick<WorkspaceState, "work" | "minutes" | "conferenceMinutes" | "conferences" | "settings">;
+
+function recallSuccessorCandidates(state: HintState, hits: readonly RecallHit[]): readonly RecallHit[] {
+  const requested = hits.flatMap((hit) => (hit.obsoleteDecisions ?? []).map((hint) => hint.supersededBy));
+  if (requested.length === 0) return [];
+  const ledger = decisionLedger(state);
+  const minutes = new Map(minutesView(state, "all").map((record) => [record.id, record]));
+  const seen = new Set(hits.map(recallCandidateRef));
+  const successors: RecallHit[] = [];
+  for (let reference of requested) {
+    while (reference !== null && !seen.has(reference)) {
+      seen.add(reference);
+      const entry = ledger.decisions.get(reference);
+      if (entry === undefined) break;
+      if (entry.status !== "valid") {
+        reference = entry.supersededBy;
+        continue;
+      }
+      const record = minutes.get(entry.minutesId);
+      if (record === undefined) break;
+      successors.push({
+        kind: "minutes", key: record.externalKey ?? record.id, id: record.id, status: "valid",
+        title: record.title, summary: "", score: 0, recordKind: "minutes", parentChain: [], lead: "",
+        decision: { number: entry.number, text: "", reference, scope: record.projectId, status: "valid",
+          ...(entry.metadata === undefined ? {} : { metadata: entry.metadata }) },
+      });
+      break;
+    }
+  }
+  return successors;
+}
+
+function metadataCandidates(state: HintState, hits: readonly RecallHit[]): readonly RecallHit[] {
+  return recallMetadataOnly(state.settings) ? [...hits, ...recallSuccessorCandidates(state, hits)] : hits;
+}
 
 // A card's decisions (TCRN-CROSS-SUB-426): every decision of the minutes its source references name
 // -- by minutes id or by external key -- and the decisions its subject, summary, snippet and
@@ -617,7 +651,7 @@ export function recallDecisionHints(
       }
       return out;
     };
-    return hits.map((hit) => {
+    return metadataCandidates(state, hits.map((hit) => {
       const record = hit.kind === "work" ? work.get(hit.id) : undefined;
       const card = hit.kind === "card" ? cardsById.get(hit.id) : undefined;
       let addresses: readonly string[];
@@ -650,14 +684,14 @@ export function recallDecisionHints(
       }
       const hints = hintsFor(addresses);
       return hints.length === 0 ? hit : { ...hit, obsoleteDecisions: hints };
-    });
+    }));
   }
   const ledger = decisionLedger(state);
   if (![...ledger.decisions.values()].some((entry) => entry.status === "obsolete")) return hits;
   const ownDecisions = (options.decisions ?? "valid") !== "valid";
   const work = new Map(state.work.map((record) => [record.id, record]));
   const cardsById = new Map(cards.map((card) => [card.id, card]));
-  return hits.map((hit) => {
+  return metadataCandidates(state, hits.map((hit) => {
     const record = hit.kind === "work" ? work.get(hit.id) : undefined;
     const card = hit.kind === "card" ? cardsById.get(hit.id) : undefined;
     const decisions = record !== undefined
@@ -667,7 +701,7 @@ export function recallDecisionHints(
         : ownDecisions && hit.kind === "minutes" ? decisionsOfMinutes(ledger, [hit.id]) : [];
     const hints = obsoleteDecisionHints(ledger, decisions);
     return hints.length === 0 ? hit : { ...hit, obsoleteDecisions: hints };
-  });
+  }));
 }
 
 // The hint a hit's line carries: at most three obsolete decisions, each with its successor or 撤回.

@@ -9,7 +9,7 @@
 // change: gate:<gate name> or rule:<rule id>, in the scope (--project-id) of that gate or rule. Its value
 // says what to do and who asked:
 //
-//   {kind, action, payload, status, proposedBy, proposedAt, rejectedBy?, rejectedAt?}
+//   {kind, action, payload, status, proposedBy, proposedAt, reason?, rejectedBy?, rejectedAt?, rejectionReason?}
 //
 //   kind        gate or rule, the prefix of the key;
 //   action      set or remove for a gate, enable or disable for a rule;
@@ -17,7 +17,9 @@
 //               for remove and disable, {};
 //   status      pending until it is rejected; an approved proposal is no longer recorded;
 //   proposedBy  the actor that proposed it, proposedAt the instant it did (the write's --at);
-//   rejectedBy, rejectedAt  present exactly when the status is rejected.
+//   reason      optional original proposal reason, preserved when rejected;
+//   rejectedBy, rejectedAt are present exactly when the status is rejected. rejectionReason is
+//   optional and distinct from reason; records written before either reason was supported remain readable.
 //
 // Proposing the same target again replaces the record, pending again with the new instant, whatever
 // state the last proposal was in. Approving writes the change the proposal names, with the
@@ -99,8 +101,11 @@ export interface ProposalValue {
   readonly status: ProposalStatus;
   readonly proposedBy: string;
   readonly proposedAt: string;
+  /** The optional reason supplied when the proposal was created, distinct from a later rejection reason. */
+  readonly reason?: string;
   readonly rejectedBy?: string;
   readonly rejectedAt?: string;
+  readonly rejectionReason?: string;
 }
 
 /** A proposal with its key, the gate or rule it would change, and its scope. */
@@ -171,6 +176,12 @@ function checkActor(value: unknown, field: string, key: string): void {
   }
 }
 
+function checkOptionalReason(value: unknown, field: "reason" | "rejectionReason", key: string): void {
+  if (value !== undefined && (typeof value !== "string" || !value.trim() || value.length > 2000 || !value.isWellFormed())) {
+    fail("PROPOSAL_INVALID", `${field} of ${key} is non-empty text no longer than 2000 characters`, { target: key, field });
+  }
+}
+
 /**
  * The check the proposal collection of config-records.ts applies to a record: keyed gate:<gate name> or
  * rule:<rule id>, and holding exactly the fields the header of this module lists for its status.
@@ -178,9 +189,12 @@ function checkActor(value: unknown, field: string, key: string): void {
 export function checkProposalRecordValue(value: Readonly<Record<string, unknown>>, key: string): void {
   const named = proposalTargetOf(key);
   if (named === null) fail("PROPOSAL_INVALID", `${key} is not gate:<gate name> or rule:<rule id>`, { target: key });
-  const fields = Object.keys(value).sort().join(",");
-  if (!(value.status === "pending" && fields === PENDING_FIELDS) && !(value.status === "rejected" && fields === REJECTED_FIELDS)) {
-    fail("PROPOSAL_INVALID", `a proposal holds exactly ${PENDING_FIELDS} with status pending, and rejectedAt and rejectedBy as well with status rejected`, { target: key });
+  const rejected = value.status === "rejected";
+  const required = (rejected ? REJECTED_FIELDS : PENDING_FIELDS).split(",");
+  const allowed = new Set([...required, "reason", ...(rejected ? ["rejectionReason"] : [])]);
+  if ((!rejected && value.status !== "pending") || required.some((field) => !Object.hasOwn(value, field)) ||
+    Object.keys(value).some((field) => !allowed.has(field))) {
+    fail("PROPOSAL_INVALID", `a proposal holds ${PENDING_FIELDS} with status pending; reason is optional. Rejected proposals also hold rejectedAt and rejectedBy; reason and rejectionReason are optional`, { target: key });
   }
   if (value.kind !== named.kind) fail("PROPOSAL_INVALID", `the kind of ${key} is ${named.kind}`, { target: key, field: "kind" });
   const action = value.action;
@@ -190,9 +204,11 @@ export function checkProposalRecordValue(value: Readonly<Record<string, unknown>
   checkProposalPayload(named.kind, action, value.payload, key, named.target);
   checkActor(value.proposedBy, "proposedBy", key);
   checkInstant(value.proposedAt, "proposedAt", key);
-  if (value.status === "rejected") {
+  checkOptionalReason(value.reason, "reason", key);
+  if (rejected) {
     checkActor(value.rejectedBy, "rejectedBy", key);
     checkInstant(value.rejectedAt, "rejectedAt", key);
+    checkOptionalReason(value.rejectionReason, "rejectionReason", key);
   }
 }
 
@@ -249,6 +265,8 @@ export interface ProposeDeltaInput {
   readonly target: string;
   readonly action: string;
   readonly payload?: Readonly<Record<string, JsonValue>>;
+  /** The optional reason the proposer supplies; rejectionReason is recorded separately on rejection. */
+  readonly reason?: string;
   readonly proposedBy: string;
   readonly proposedAt: string;
   readonly projectId?: string;
@@ -268,7 +286,15 @@ export function proposeDelta(input: ProposeDeltaInput): (state: WorkspaceState) 
   if (!PROPOSAL_ACTIONS[kind].includes(input.action)) {
     fail("PROPOSAL_INVALID", `the action of ${key} is ${PROPOSAL_ACTIONS[kind].join(" or ")}`, { target: key, field: "action" });
   }
-  const value = { kind, action: input.action, payload: input.payload ?? {}, status: "pending", proposedBy: input.proposedBy, proposedAt: input.proposedAt };
+  const value = {
+    kind,
+    action: input.action,
+    payload: input.payload ?? {},
+    status: "pending",
+    proposedBy: input.proposedBy,
+    proposedAt: input.proposedAt,
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+  };
   checkProposalRecordValue(value, key);
   const set = setConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key, ...scopeOf(input.projectId), value });
   const catalog = input.catalog ?? BUILT_IN_RULES;
@@ -296,15 +322,18 @@ export interface ProposalSettleInput {
  * The delta that rejects one pending proposal: the record stays, rejected, with who rejected it and
  * when. A proposal that is not recorded, not pending or proposed again since is refused.
  */
-export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: string; readonly rejectedAt: string; readonly authorization?: WriteAuthorization }): (state: WorkspaceState) => MutationDelta {
+export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: string; readonly rejectedAt: string; readonly rejectionReason?: string; readonly authorization?: WriteAuthorization }): (state: WorkspaceState) => MutationDelta {
   checkActor(input.rejectedBy, "rejectedBy", input.key);
   checkInstant(input.rejectedAt, "rejectedAt", input.key);
+  checkOptionalReason(input.rejectionReason, "rejectionReason", input.key);
   return (state) => {
     const proposal = pendingProposal(state, input.key, input.projectId, input.proposedAt);
-    const { kind, action, payload, proposedBy, proposedAt } = proposal;
+    const { kind, action, payload, proposedBy, proposedAt, reason } = proposal;
     return setConfigRecordDelta({
       collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId),
-      value: { kind, action, payload, status: "rejected", proposedBy, proposedAt, rejectedBy: input.rejectedBy, rejectedAt: input.rejectedAt },
+      value: { kind, action, payload, status: "rejected", proposedBy, proposedAt, ...(reason === undefined ? {} : { reason }),
+        rejectedBy: input.rejectedBy, rejectedAt: input.rejectedAt,
+        ...(input.rejectionReason === undefined ? {} : { rejectionReason: input.rejectionReason }) },
       ...(input.authorization === undefined ? {} : { authorization: input.authorization }),
     })(state);
   };
@@ -375,8 +404,9 @@ export async function proposeChange(libraryRoot: string, input: Omit<ProposeDelt
  * TCRN-CROSS-SUB-497: the proposal is read and judged outside the library write lock, and judged
  * again by the delta against the state the append is built on; only the append takes the lock.
  */
-export async function rejectProposal(libraryRoot: string, input: { readonly key: string; readonly proposedAt: string; readonly rejectedBy: string } & WorkspaceMutationOptions): Promise<ProposalWrite> {
-  const delta = rejectDelta({ key: input.key, proposedAt: input.proposedAt, ...scopeOf(input.configurationProjectId), rejectedBy: input.rejectedBy, rejectedAt: input.occurredAt, ...(input.authorization === undefined ? {} : { authorization: input.authorization }) });
+export async function rejectProposal(libraryRoot: string, input: { readonly key: string; readonly proposedAt: string; readonly rejectedBy: string; readonly rejectionReason?: string } & WorkspaceMutationOptions): Promise<ProposalWrite> {
+  const delta = rejectDelta({ key: input.key, proposedAt: input.proposedAt, ...scopeOf(input.configurationProjectId), rejectedBy: input.rejectedBy, rejectedAt: input.occurredAt,
+    ...(input.rejectionReason === undefined ? {} : { rejectionReason: input.rejectionReason }), ...(input.authorization === undefined ? {} : { authorization: input.authorization }) });
   const committed = await appendEvents(libraryRoot, [delta], input);
   return { proposal: recordedProposal(committed, input.key, input.configurationProjectId)!, state: committed };
 }

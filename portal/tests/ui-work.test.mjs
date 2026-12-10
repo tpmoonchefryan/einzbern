@@ -1,971 +1,521 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalDocumentBytes } from "../../scripts/lib/canonical-json.mjs";
-// Tests in this file run sequentially; Node isolates each file in a process.
-import { CLI, MUTATION, assert, cli, closePage, join, loadExecutedDom, localeTable, machineReceiptAdvanced, nextAt, openWorkContentEditor, openWorkEditor, portalRoot, preparePage, projectChainFixture, readFile, receiptAdvanced, receiptRawText, receiptText, rm, scopedWorkFixture, scratch, test, waitFor, writeFile, writeScratch } from "./ui-presence-support.mjs";
+// STORY-049: both release entry points use the same required fields and the engine's persisted evidence.
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
+import { CLI, TEST_ACTOR, cli, execFileAsync, readBoot, readOptions, request, rm, scratch, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
 
-if (!MUTATION) test("INIT-003 validates and returns work through the same engine transition as the CLI", async () => {
-  const fixture = await scratch("einzbern-work-validation-");
-  const workspace = ["--workspace", fixture.workspace];
-  const run = (command, ...args) => cli([command, ...workspace, ...args], fixture.deviceEnv);
-  const show = async (id) => (await run("work-show", "--id", id)).record;
-  const pending = async (key) => {
-    const created = await run("work-create", "--project-id", fixture.projectId, "--at", nextAt(),
-      "--external-key", key, "--kind", "Initiative", "--title", key, "--status", "active");
-    await run("work-transition", "--at", nextAt(), "--id", created.record.id, "--status", "pending-validate");
-    return show(created.record.id);
+async function loadChromium() {
+  try {
+    const module = process.env.TCRN_PLAYWRIGHT_MODULE
+      ? await import(pathToFileURL(resolve(process.env.TCRN_PLAYWRIGHT_MODULE)).href)
+      : await import("playwright");
+    return module.chromium;
+  } catch {
+    return null;
+  }
+}
+
+const chromium = await loadChromium();
+const EVIDENCE_DIRECTORY = process.env.TCRN_GATE_CONSISTENCY_EVIDENCE_DIR ?? null;
+
+function captureReleaseTraffic(page) {
+  const rows = [];
+  const pending = [];
+  const matches = (url) => ["/api/migrated-gates", "/api/migrated-gates/release"].includes(new URL(url).pathname);
+  page.on("request", (request) => {
+    if (!matches(request.url())) return;
+    rows.push({ kind: "request", method: request.method(), url: request.url(), body: request.postData() });
+  });
+  page.on("response", (response) => {
+    if (!matches(response.url())) return;
+    pending.push((async () => {
+      let body = null;
+      try { body = await response.json(); } catch { body = "<response body unavailable>"; }
+      rows.push({ kind: "response", method: response.request().method(), url: response.url(), status: response.status(), body });
+    })());
+  });
+  return { rows, flush: async () => { await Promise.all(pending); } };
+}
+
+function captureApiTraffic(page) {
+  const rows = [];
+  const pending = [];
+  page.on("request", (request) => {
+    if (!new URL(request.url()).pathname.startsWith("/api/")) return;
+    rows.push({ kind: "request", method: request.method(), url: request.url(), body: request.postData() });
+  });
+  page.on("response", (response) => {
+    if (!new URL(response.url()).pathname.startsWith("/api/")) return;
+    pending.push((async () => {
+      let body = null;
+      try { body = await response.json(); } catch { body = "<response body unavailable>"; }
+      rows.push({ kind: "response", method: response.request().method(), url: response.url(), status: response.status(), body });
+    })());
+  });
+  return { rows, flush: async () => { await Promise.all(pending); } };
+}
+
+async function seedGate(fixture, workId, externalKey, title, occurredAt) {
+  const previousHome = process.env.EINZBERN_HOME;
+  try {
+    process.env.EINZBERN_HOME = fixture.deviceEnv.EINZBERN_HOME;
+    await appendHistoricalGateCreate(fixture.workspace, {
+      externalKey, projectId: fixture.projectId, workId, title, outcomeClass: "owner_intent_required", occurredAt, actorId: TEST_ACTOR,
+    });
+  } finally { process.env.EINZBERN_HOME = previousHome; }
+  const listing = await cli(["work-gate-list", "--workspace", fixture.workspace], fixture.deviceEnv);
+  const gate = listing.records.find((entry) => entry.title === title);
+  assert.ok(gate, `the isolated engine lists ${title}`);
+  return gate;
+}
+
+async function persistedGate(fixture, gateId) {
+  const listing = await cli(["work-gate-list", "--workspace", fixture.workspace, "--status", "satisfied"], fixture.deviceEnv);
+  return listing.records.find((entry) => entry.id === gateId);
+}
+
+async function gateStatus(fixture, gateId) {
+  const pending = await cli(["work-gate-list", "--workspace", fixture.workspace, "--status", "pending"], fixture.deviceEnv);
+  if (pending.records.some((entry) => entry.id === gateId)) return "pending";
+  return (await persistedGate(fixture, gateId))?.status ?? null;
+}
+
+async function openReleaseDialog(page, releaseButton) {
+  await releaseButton.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  const required = await dialog.locator('[name="ticket"], [name="impact"], [name="reason"]').evaluateAll((elements) =>
+    elements.map((element) => ({ name: element.name, required: element.required, valueMissing: element.validity.valueMissing })));
+  assert.deepEqual(required, [
+    { name: "ticket", required: true, valueMissing: true },
+    { name: "impact", required: true, valueMissing: true },
+    { name: "reason", required: true, valueMissing: true },
+  ]);
+  return { dialog, required };
+}
+
+async function fillReleaseDialog(dialog, fields) {
+  await dialog.locator('[name="ticket"]').fill(fields.ticket);
+  await dialog.locator('[name="impact"]').fill(fields.impact);
+  await dialog.locator('[name="reason"]').fill(fields.reason);
+}
+
+test("AC-028: Overview shows every pending action kind in one browser round", {
+  skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
+}, async (t) => {
+  const fixture = await scratch("tcrn-ac028-pending-kinds-", "AC028-PENDING-KINDS");
+  const common = ["--workspace", fixture.workspace, "--project-id", fixture.projectId, "--actor", TEST_ACTOR];
+  const initiative = await cli(["work-create", ...common, "--at", "2026-12-03T10:00:00Z", "--external-key", "AC028-INIT",
+    "--kind", "Initiative", "--title", "AC-028 pending action fixture"], fixture.deviceEnv);
+  const epic = await cli(["work-create", ...common, "--at", "2026-12-03T10:00:01Z", "--external-key", "AC028-EPIC",
+    "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "AC-028 pending actions"], fixture.deviceEnv);
+  const story = await cli(["work-create", ...common, "--at", "2026-12-03T10:00:02Z", "--external-key", "AC028-REVIEW",
+    "--kind", "Story", "--status", "active", "--parent-id", epic.record.id, "--title", "AC-028 review item", "--goal", "Show every pending action kind.",
+    "--acceptance", "Given pending work When Overview loads Then all action kinds are visible."], fixture.deviceEnv);
+  const validation = await cli(["work-transition", "--workspace", fixture.workspace, "--actor", TEST_ACTOR,
+    "--at", "2026-12-03T10:00:03Z", "--id", story.record.id,
+    "--status", "pending-validate", "--expected-revision", String(story.record.revision)], fixture.deviceEnv);
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    if (child.exitCode === null) { const exited = new Promise((resolveExit) => child.once("exit", resolveExit)); child.kill(); await exited; }
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const { boot } = await readBoot(url);
+  const gateProposal = await cli(["gates-config-propose", "--workspace", fixture.workspace, "--project-id", fixture.projectId,
+    "--at", "2026-12-03T10:00:04Z", "--name", "ac028-review-gate", "--command", JSON.stringify(["node", "--version"]),
+    "--covers", "src/**", "--actor", "agent:ac028-proposer", "--reason", "Review the configured gate."], fixture.deviceEnv);
+  const ruleProposal = await cli(["rule-propose", "--project", fixture.proseRoot, "--id", "autonomy", "--action", "enable",
+    "--order", "50", "--at", "2026-12-03T10:00:05Z", "--actor", "agent:ac028-proposer"], fixture.deviceEnv);
+
+  const enabled = await request(url, "/api/rules/batch", writeOptions(boot.token, "POST", { action: "enable" }));
+  assert.equal(enabled.response.status, 200, JSON.stringify(enabled.body));
+  const agentsPath = join(fixture.proseRoot, "AGENTS.md");
+  const originalAgents = await readFile(agentsPath, "utf8");
+  const batchLine = originalAgents.split(/\r?\n/u).find((line) => line.startsWith("- **"));
+  assert.ok(batchLine, "the enabled batch rule is in the managed section");
+  const labelEnd = batchLine.indexOf("**", 3) + 2;
+  const body = batchLine.slice(labelEnd);
+  const firstUppercase = body.search(/[A-Z]/u);
+  assert.notEqual(firstUppercase, -1, "the managed principle has editable prose");
+  const editedLine = `${batchLine.slice(0, labelEnd)}${body.slice(0, firstUppercase)}${body[firstUppercase].toLowerCase()}${body.slice(firstUppercase + 1)}`;
+  const editedAgents = originalAgents.replace(batchLine, editedLine);
+  await writeFile(agentsPath, editedAgents, "utf8");
+  const renderedVariable = await request(url, "/api/variables", writeOptions(boot.token, "POST", {
+    name: "deploy.host", type: "string", value: "build.example.com", exports: ["agents"],
+  }));
+  assert.equal(renderedVariable.response.status, 200, JSON.stringify(renderedVariable.body));
+  assert.deepEqual(renderedVariable.body.render.pending, [{ id: "agents", file: "AGENTS.md" }]);
+
+  const migratedGate = await seedGate(fixture, story.record.id, "AC028-MIGRATION-GATE", "AC-028 migration gate", "2026-12-03T10:00:06Z");
+  const cliPending = await cli(["pending-actions", "--workspace", fixture.workspace, "--project-id", fixture.projectId], fixture.deviceEnv);
+  const pendingResponse = await request(url, "/api/pending-actions", readOptions(boot.token));
+  assert.equal(pendingResponse.response.status, 200, JSON.stringify(pendingResponse.body));
+  const counts = pendingResponse.body.counts;
+  for (const key of ["workValidation", "gateProposals", "ruleProposals", "managedSections", "migratedGates", "chainIdentity"]) {
+    assert.ok(Number.isSafeInteger(counts[key]) && counts[key] > 0, `${key} is pending: ${JSON.stringify(counts)}`);
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(counts).map((key) => [key, counts[key]])),
+    Object.fromEntries(Object.keys(counts).map((key) => [key, cliPending.counts[key]])),
+    "the portal's pending counts agree with the CLI readback");
+  const proposals = await Promise.all([
+    request(url, "/api/gates", readOptions(boot.token)),
+    request(url, "/api/rules", readOptions(boot.token)),
+    request(url, "/api/migrated-gates", readOptions(boot.token)),
+    request(url, "/api/work", readOptions(boot.token)),
+  ]);
+  for (const response of proposals) assert.equal(response.response.status, 200, JSON.stringify(response.body));
+
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const traffic = captureApiTraffic(page);
+  await page.goto(`${url}#/overview`);
+  const pendingRows = page.locator(".atelier-pending > li");
+  await pendingRows.first().waitFor();
+  await page.getByText("AC-028 review item", { exact: true }).waitFor();
+  await page.getByText("ac028-review-gate", { exact: true }).waitFor();
+  await page.getByText("AC-028 migration gate", { exact: true }).waitFor();
+  const labels = await page.locator(".atelier-pending .atelier-action-label").allTextContents();
+  const labelCounts = Object.fromEntries([...new Set(labels)].map((label) => [label, labels.filter((entry) => entry === label).length]));
+  assert.deepEqual(Object.keys(labelCounts).sort(), ["Awaiting review", "Declare a role", "Managed", "Proposal", "Release"].sort());
+  assert.equal(labelCounts.Proposal, 2, "the gate and rule proposal rows are both visible");
+  assert.equal(await pendingRows.count(), 6, "Overview renders work, two proposals, managed sections, migration gate, and chain identity");
+  let screenshot = null;
+  if (EVIDENCE_DIRECTORY) {
+    await mkdir(EVIDENCE_DIRECTORY, { recursive: true });
+    screenshot = join(EVIDENCE_DIRECTORY, "ac028-overview-all-pending-kinds.png");
+    await page.screenshot({ path: screenshot, fullPage: false });
+  }
+  await traffic.flush();
+  if (EVIDENCE_DIRECTORY) await writeFile(join(EVIDENCE_DIRECTORY, "ac028-pending-actions.json"), `${JSON.stringify({
+    seeded: { story: validation, gateProposal, ruleProposal, managedRule: enabled.body, editedManagedSection: editedLine,
+      variableWrite: renderedVariable.body, migratedGate },
+    cliPending, portalPending: pendingResponse.body,
+    detailReadbacks: proposals.map(({ body }) => body),
+    browser: { url: page.url(), labels, labelCounts, rowCount: await pendingRows.count(), bodyText: await page.locator("body").innerText(), screenshot },
+    browserApiTraffic: traffic.rows,
+  }, null, 2)}\n`);
+});
+
+test("STORY-049 AC1: Overview and Gates releases require matching fields, support cancel, and persist the same evidence", {
+  skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
+}, async (t) => {
+  const fixture = await scratch("tcrn-story049-gate-ui-", "STORY-049-GATE-UI");
+  const common = ["--workspace", fixture.workspace, "--project-id", fixture.projectId, "--actor", TEST_ACTOR];
+  const initiative = await cli(["work-create", ...common, "--at", "2026-08-11T15:01:00Z", "--external-key", "STORY049-UI-INIT", "--kind", "Initiative", "--title", "Gate UI initiative"], fixture.deviceEnv);
+  const epic = await cli(["work-create", ...common, "--at", "2026-08-11T15:02:00Z", "--external-key", "STORY049-UI-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "Gate UI epic"], fixture.deviceEnv);
+  const story = await cli(["work-create", ...common, "--at", "2026-08-11T15:03:00Z", "--external-key", "STORY049-UI-AFFECTED", "--kind", "Story", "--parent-id", epic.record.id, "--title", "Affected UI work item", "--goal", "Trace gate releases through the engine.", "--acceptance", "Given a migration gate When released Then its ticket, affected work and reason are persisted."], fixture.deviceEnv);
+  const overviewGate = await seedGate(fixture, story.record.id, "STORY049-UI-OVERVIEW-GATE", "Overview migration gate", "2026-08-11T15:04:00Z");
+  const settingsGate = await seedGate(fixture, story.record.id, "STORY049-UI-SETTINGS-GATE", "Settings migration gate", "2026-08-11T15:05:00Z");
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    if (child.exitCode === null) { const exited = new Promise((resolveExit) => child.once("exit", resolveExit)); child.kill(); await exited; }
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const { boot } = await readBoot(url);
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const traffic = captureReleaseTraffic(page);
+  const before = await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv);
+  const totalEvents = async () => (await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv)).total;
+
+  await page.goto(`${url}#/overview`);
+  const overviewItem = page.locator(".atelier-pending > li").filter({ hasText: "Overview migration gate" });
+  await overviewItem.waitFor();
+  const { dialog: overviewDialog, required: overviewRequired } = await openReleaseDialog(page, overviewItem.getByRole("button", { name: "Release", exact: true }));
+  if (EVIDENCE_DIRECTORY) {
+    await mkdir(EVIDENCE_DIRECTORY, { recursive: true });
+    await page.screenshot({ path: `${EVIDENCE_DIRECTORY}/overview-release-dialog.png`, fullPage: false });
+  }
+  await overviewDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await page.getByRole("dialog").count(), 0, "Overview cancel closes without submitting");
+  const overviewCancelStatus = await gateStatus(fixture, overviewGate.id);
+  const overviewCancelEventCount = await totalEvents();
+  assert.equal(overviewCancelStatus, "pending", "Overview cancel leaves the gate pending");
+  assert.equal(overviewCancelEventCount, before.total, "Overview cancel appends no engine event");
+
+  const overviewFields = {
+    ticket: "TCRN-049-OVERVIEW",
+    impact: "STORY049-UI-AFFECTED: Affected UI work item",
+    reason: "The overview release has complete evidence.",
   };
-  let page;
-  try {
-    const accepted = await pending("ATELIER-ACCEPT");
-    const returned = await pending("ATELIER-RETURN");
-    page = await loadExecutedDom(fixture);
-    const { document, window } = page;
-    await openWorkEditor(page);
-    const summary = document.querySelector("#work-validation-summary");
-    const form = document.querySelector("#work-validation-form");
-    const action = (record, status) => document.querySelector(`[data-work-validation-id="${record.id}"][data-work-validation="${status}"]`);
-    await waitFor(() => action(accepted, "validated"), "the validation action");
-    action(accepted, "validated").click();
-    assert.equal(summary.required, true);
-    document.querySelector("#work-validation-cancel").click();
-    assert.equal(form.hidden, true);
-    assert.equal((await show(accepted.id)).status, "pending-validate");
-    const submit = async (text, refusal) => {
-      summary.value = text;
-      const before = receiptText(document);
-      form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-      const received = refusal ? () => refusal.test(receiptRawText(document)) : receiptAdvanced(document, before);
-      await waitFor(received, "the transition receipt");
-    };
-    action(accepted, "validated").click();
-    await submit("Independent validation report");
-    assert.equal((await show(accepted.id)).status, "validated");
-    action(returned, "active").click();
-    await run("work-annotate", "--at", nextAt(), "--id", returned.id, "--summary", "A concurrent edit");
-    await submit("Missing evidence", /work revision changed/u);
-    assert.equal((await show(returned.id)).status, "pending-validate");
-    const updated = await show(returned.id);
-    await waitFor(() => action(returned, "active")?.dataset.workValidationRevision === String(updated.revision), "the refreshed work revision");
-    action(returned, "active").click();
-    await submit("Missing evidence");
-    assert.equal((await show(returned.id)).status, "active");
-  } finally {
-    if (page) await closePage(page, fixture);
-    else await rm(fixture.base, { recursive: true, force: true });
+  const { dialog: overviewDialogAgain, required: overviewRequiredAgain } = await openReleaseDialog(page,
+    page.locator(".atelier-pending > li").filter({ hasText: "Overview migration gate" }).getByRole("button", { name: "Release", exact: true }));
+  await overviewDialogAgain.locator('button[type="submit"]').click();
+  assert.equal(traffic.rows.filter((row) => row.kind === "request" && row.method === "POST").length, 0,
+    "native required-field validation blocks an empty Overview release");
+  await fillReleaseDialog(overviewDialogAgain, overviewFields);
+  const overviewResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/migrated-gates/release");
+  await overviewDialogAgain.locator('button[type="submit"]').click();
+  const overviewHttp = await overviewResponse;
+  const overviewReceipt = await overviewHttp.json();
+  assert.equal(overviewHttp.status(), 200, JSON.stringify(overviewReceipt));
+  assert.deepEqual(overviewHttp.request().postDataJSON(), { id: overviewGate.id, ...overviewFields });
+  const overviewReadback = await persistedGate(fixture, overviewGate.id);
+  assert.ok(overviewReadback);
+  const expectedOverviewReason = `External ticket: ${JSON.stringify(overviewFields.ticket)}\nAffected work items: ${JSON.stringify(overviewFields.impact)}\nReason: ${JSON.stringify(overviewFields.reason)}`;
+  const overviewEvidence = overviewReadback.extensions["gate-evidence:atelier-release"].value;
+  assert.deepEqual([overviewEvidence.actor, overviewEvidence.reason, overviewEvidence.releasedAt], [TEST_ACTOR, expectedOverviewReason, overviewReadback.updatedAt]);
+
+  await page.goto(`${url}#/gates`);
+  await page.getByText("Settings migration gate", { exact: true }).waitFor();
+  const releaseButtons = page.getByRole("button", { name: "Release", exact: true });
+  assert.equal(await releaseButtons.count(), 1, "the Gates page offers one pending migration release");
+  const { dialog: settingsDialog, required: settingsRequired } = await openReleaseDialog(page, releaseButtons.first());
+  if (EVIDENCE_DIRECTORY) await page.screenshot({ path: `${EVIDENCE_DIRECTORY}/settings-release-dialog.png`, fullPage: false });
+  await settingsDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await page.getByRole("dialog").count(), 0, "Gates cancel closes without submitting");
+  const settingsCancelStatus = await gateStatus(fixture, settingsGate.id);
+  const settingsCancelEventCount = await totalEvents();
+  assert.equal(settingsCancelStatus, "pending", "Gates cancel leaves the gate pending");
+  assert.equal(settingsCancelEventCount, before.total + 1, "Gates cancel appends no event beyond the Overview release");
+
+  const settingsFields = {
+    ticket: "TCRN-049-SETTINGS",
+    impact: "STORY049-UI-AFFECTED: Affected UI work item",
+    reason: "The settings release has complete evidence.",
+  };
+  const { dialog: settingsDialogAgain, required: settingsRequiredAgain } = await openReleaseDialog(page, page.getByRole("button", { name: "Release", exact: true }));
+  const settingsSubmitDisabled = await settingsDialogAgain.locator('button[type="submit"]').isDisabled();
+  assert.equal(settingsSubmitDisabled, true,
+    "the Gates release action is disabled while required fields are empty");
+  assert.equal(traffic.rows.filter((row) => row.kind === "request" && row.method === "POST").length, 1,
+    "native required-field validation blocks an empty Gates release");
+  await fillReleaseDialog(settingsDialogAgain, settingsFields);
+  const settingsResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/migrated-gates/release");
+  await settingsDialogAgain.locator('button[type="submit"]').click();
+  const settingsHttp = await settingsResponse;
+  const settingsReceipt = await settingsHttp.json();
+  assert.equal(settingsHttp.status(), 200, JSON.stringify(settingsReceipt));
+  assert.deepEqual(settingsHttp.request().postDataJSON(), { id: settingsGate.id, ...settingsFields });
+  const settingsReadback = await persistedGate(fixture, settingsGate.id);
+  assert.ok(settingsReadback);
+  const expectedSettingsReason = `External ticket: ${JSON.stringify(settingsFields.ticket)}\nAffected work items: ${JSON.stringify(settingsFields.impact)}\nReason: ${JSON.stringify(settingsFields.reason)}`;
+  const settingsEvidence = settingsReadback.extensions["gate-evidence:atelier-release"].value;
+  assert.deepEqual([settingsEvidence.actor, settingsEvidence.reason, settingsEvidence.releasedAt], [TEST_ACTOR, expectedSettingsReason, settingsReadback.updatedAt]);
+
+  const after = await cli(["event-list", "--workspace", fixture.workspace, "--offset", String(before.total)], fixture.deviceEnv);
+  const releaseEvents = after.records.map((record) => record.payload).filter((payload) =>
+    payload.operation === "gate.updated" && [overviewGate.id, settingsGate.id].includes(payload.record.id));
+  assert.equal(releaseEvents.length, 2, "the engine records one event for each entrance");
+  assert.deepEqual(releaseEvents.map((event) => event.record.extensions["gate-evidence:atelier-release"].value), [overviewEvidence, settingsEvidence]);
+  await traffic.flush();
+
+  if (EVIDENCE_DIRECTORY) {
+    await writeFile(`${EVIDENCE_DIRECTORY}/browser-api-engine-evidence.json`, `${JSON.stringify({
+      gates: { overview: overviewGate, settings: settingsGate },
+      cancellation: {
+        overview: { closed: true, gateStatus: overviewCancelStatus, eventCount: overviewCancelEventCount },
+        settings: { closed: true, gateStatus: settingsCancelStatus, eventCount: settingsCancelEventCount },
+      },
+      missingFields: {
+        overview: { required: overviewRequired, requiredOnRetry: overviewRequiredAgain, releasePostCountBeforeSuccess: 0 },
+        settings: { required: settingsRequired, requiredOnRetry: settingsRequiredAgain, submitDisabled: settingsSubmitDisabled, releasePostCountBeforeSuccess: 1 },
+      },
+      overview: { submitted: overviewHttp.request().postDataJSON(), receipt: overviewReceipt, engineReadback: overviewReadback },
+      settings: { submitted: settingsHttp.request().postDataJSON(), receipt: settingsReceipt, engineReadback: settingsReadback },
+      events: releaseEvents,
+      browserApiTraffic: traffic.rows,
+    }, null, 2)}\n`, "utf8");
   }
 });
 
-if (!MUTATION) test("INIT-003 Atelier activity and pending actions use the read-only engine views", async () => {
-  const page = await preparePage();
-  const { document, window } = page;
-  const ws = ["--workspace", page.workspace];
-  try {
-    await writeScratch(page.fixture, "project-create", ["--external-key", "ACTIVITY-NEEDLE", "--name", "Activity needle"]);
-    const before = await cli(["status", ...ws], page.deviceEnv);
-    document.querySelector('[data-page-target="dashboard"]').click();
-    document.querySelector('[data-workspace-tab="activity"]').click();
-    const query = document.querySelector("#activity-query");
-    const form = document.querySelector("#activity-search");
-    const results = document.querySelector("#activity-results");
-    const search = async (value, result) => {
-      query.value = value;
-      form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-      await waitFor(() => results.textContent.includes(result), "activity search result", 30_000);
-    };
-    await search("ACTIVITY NEEDLE", "Activity needle");
-    assert.equal(results.querySelectorAll(".tcrn-activity-feed__item").length, 1);
-    await search("nothing matches this exact activity query", "No activity matches this search.");
-    assert.equal(results.querySelectorAll(".tcrn-activity-feed__item").length, 0);
+test("STORY-046: reloading an open activity page shows another instance's settings receipt", {
+  skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
+  timeout: 90_000,
+}, async t => {
+  const fixture = await scratch("init004-open-activity-", "INIT004-OPEN-ACTIVITY");
+  const portals = [];
+  t.after(async () => {
+    await Promise.all(portals.map(async ({ child }) => {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      if (child.kill()) await exited;
+    }));
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const viewer = await startPortal(fixture);
+  portals.push(viewer);
+  const writer = await startPortal(fixture);
+  portals.push(writer);
+  const { boot } = await readBoot(writer.url);
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
+  const activity = page.locator('[data-page="activity"]');
+  await page.goto(`${viewer.url}#/activity/mine`);
+  await activity.getByText("No results", { exact: true }).waitFor();
 
-    document.querySelector('[data-workspace-tab="overview"]').click();
-    const pending = document.querySelector("#pending-actions-content");
-    const expected = await cli(["pending-actions", ...ws, "--project", page.fixture.proseRoot, "--project-id", page.fixture.projectId], page.deviceEnv);
-    const visible = Object.values(expected.counts).some(count => count === null || count > 0);
-    await waitFor(() => visible ? pending.querySelector("[data-pending-count]") : pending.textContent.includes("No pending actions."),
-      "overview pending actions", 30_000);
-    for (const [kind, count] of Object.entries(expected.counts)) {
-      const displayed = pending.querySelector(`[data-pending-count="${kind}"]`);
-      if (count === null) assert.ok(displayed?.textContent);
-      else if (count > 0) assert.equal(displayed?.textContent, String(count));
-      else assert.equal(displayed, null);
+  const write = await request(writer.url, "/api/settings", writeOptions(boot.token, "POST", {
+    key: "injection.perPromptBytes", value: "1651",
+  }));
+  assert.equal(write.response.status, 200, JSON.stringify(write.body));
+  const receipt = write.body.atelierReceipt;
+  const row = activity.getByRole("button", { name: /injection\.perPromptBytes/u });
+  await page.reload();
+  await row.click();
+  const detailHref = `#/activity/${encodeURIComponent(`mine:${receipt.event.id}`)}`;
+  await page.waitForURL(url => url.hash === detailHref);
+  const visibleReceipt = page.locator(".atelier-inspector pre").filter({ hasText: receipt.event.eventHash }).first();
+  await visibleReceipt.waitFor();
+  assert.deepEqual(JSON.parse(await visibleReceipt.innerText()), receipt);
+
+  await page.goto(viewer.url);
+  await page.goto(viewer.url + detailHref);
+  await visibleReceipt.waitFor();
+  assert.deepEqual(JSON.parse(await visibleReceipt.innerText()), receipt);
+});
+
+test("INIT-004 STORY-031: a removed superseded card shows removal provenance under the active filter", {
+  skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
+  timeout: 90_000,
+}, async (t) => {
+  const fixture = await scratch("init004-knowledge-filter-link-", "INIT004-KNOWLEDGE-FILTER-LINK");
+  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const evidenceDirectory = process.env.TCRN_MEMORY_INTEGRITY_EVIDENCE_DIR;
+  const cliTraffic = [];
+  const readKnowledge = async (verb, ...args) => {
+    const command = [CLI, verb, "--workspace", fixture.workspace, "--at", "2026-08-11T15:09:00Z", ...args];
+    let receipt;
+    try {
+      const output = await execFileAsync(process.execPath, command, { encoding: "utf8", env: { ...process.env, ...fixture.deviceEnv } });
+      receipt = { exitCode: 0, ...output };
+    } catch (error) {
+      receipt = { exitCode: error.code, stdout: error.stdout, stderr: error.stderr };
     }
-    assert.equal((await cli(["status", ...ws], page.deviceEnv)).headEventHash, before.headEventHash);
-  } finally { await page.cleanup(); }
-});
+    cliTraffic.push({ command: [process.execPath, ...command], ...receipt });
+    return receipt;
+  };
+  await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+  const common = ["--workspace", fixture.workspace, "--scope", "project", "--project-id", fixture.projectId, "--accountable-owner-id", "owner:memory-filter-test"];
+  const previousSource = "docs/old-standards.md";
+  const target = await cli(["knowledge-capture", ...common, "--at", "2026-08-11T15:08:01Z", "--external-key", "INIT004-REMOVED-CARD",
+    "--category", "standards", "--kind", "fact", "--subject", "Replaced standards card", "--summary", "This card was replaced.",
+    "--snippet", "A removed target outside the selected category.", "--tags", "legacy,standards",
+    "--source-references", previousSource, "--body", "Removed card body."], fixture.deviceEnv);
+  const successor = await cli(["knowledge-capture", ...common, "--at", "2026-08-11T15:08:02Z", "--external-key", "INIT004-CURRENT-CARD",
+    "--category", "workflow", "--kind", "fact", "--subject", "Current workflow card", "--summary", "This card supersedes the standards card.",
+    "--snippet", "The current workflow card points to its replaced predecessor.", "--tags", "current,workflow", "--supersedes", target.id,
+    "--source-references", "docs/current-workflow.md", "--body", "Current workflow body."], fixture.deviceEnv);
+  await cli(["knowledge-capture", ...common, "--at", "2026-08-11T15:08:03Z", "--external-key", "INIT004-OTHER-CARD",
+    "--category", "standards", "--kind", "fact", "--subject", "Current standards card", "--summary", "A current card in a different category.",
+    "--snippet", "This card is outside the active filter.", "--tags", "standards", "--body", "Current standards body."], fixture.deviceEnv);
+  const listing = await readKnowledge("knowledge-list", "--status", "removed");
+  assert.equal(listing.exitCode, 0);
+  const tombstone = JSON.parse(listing.stdout).records.find(({ id }) => id === target.id);
+  assert.equal(tombstone.status, "removed");
+  assert.equal(tombstone.removal.supersededBy, successor.id);
+  assert.equal(tombstone.sourceReferences, undefined);
+  assert.equal(tombstone.category, undefined);
+  const removedBody = await readKnowledge("knowledge-body", "--id", target.id);
+  assert.equal(removedBody.exitCode, 1);
+  assert.equal(JSON.parse(removedBody.stderr).reasonCode, "KNOWLEDGE_CARD_REMOVED");
 
-if (!MUTATION) test("INIT-003 minutes search shows the same scoped records as the engine", async () => {
-  const page = await preparePage();
-  try {
-    const { document, window, workspace, deviceEnv } = page;
-    const decisions = await writeScratch(page.fixture, "minutes-record", ["--project-id", page.fixture.projectId,
-      "--title", "Quartz relay", "--summary", "Seasonal review", "--external-key", "UI-MIN-801",
-      "--decisions", "Keep the original routing decision."]);
-    document.querySelector('[data-page-target="dashboard"]').click();
-    document.querySelector('[data-workspace-tab="minutes"]').click();
-    const form = document.querySelector("#minutes-search");
-    const query = document.querySelector("#minutes-query");
-    const results = document.querySelector("#minutes-results");
-    query.value = "UI-MIN-801";
-    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-    const expected = await cli(["minutes-list", "--workspace", workspace, "--project-id", page.fixture.projectId, "--query", query.value], deviceEnv);
-    assert.deepEqual(expected.records.map(row => row.id), [decisions.id]);
-    await waitFor(() => results.querySelector("summary")?.textContent.includes("UI-MIN-801"), "the scoped minutes result", 30_000);
-    assert.equal(results.querySelectorAll("details").length, 1);
-    assert.ok(results.textContent.includes("Keep the original routing decision."));
-    query.value = "no-such-zorbendar";
-    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-    await waitFor(() => results.textContent.includes("No minutes match this search."), "the empty minutes result", 30_000);
-  } finally { await page.cleanup(); }
-});
-
-if (!MUTATION) test("INIT-003 recall preview shows the same candidate and terms as the engine", async () => {
-  const page = await preparePage();
-  try {
-    const { document, window, workspace, deviceEnv } = page;
-    const { record } = await cli(["work-create", "--workspace", workspace, "--project-id", page.fixture.projectId,
-      "--at", nextAt(), "--kind", "Initiative", "--external-key", "PREVIEW-INIT-040", "--title", "Quartz route checks",
-      "--summary", "Read the current quartz route checks"], deviceEnv);
-    const args = ["recall", "--workspace", workspace, "--project-id", page.fixture.projectId, "--at", nextAt(), "--query", record.externalKey];
-    const normal = await cli(args, deviceEnv);
-    const preview = await cli([...args, "--view", "preview"], deviceEnv);
-    assert.equal(preview.candidates[0].id, record.id);
-    assert.ok(normal.context.some((line) => line.includes(record.externalKey)));
-    assert.deepEqual(preview.candidates[0].matchedTerms, [record.externalKey]);
-    document.querySelector('[data-page-target="recall-preview"]').click();
-    const panel = document.querySelector('[data-page="recall-preview"]');
-    assert.equal(panel.hidden, false);
-    const form = panel.querySelector("form");
-    const input = form.querySelector("textarea");
-    const submit = (query) => { input.value = query; form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); };
-    const row = () => panel.querySelector('[data-recall-preview-table="candidates"] .tcrn-table-shell__row');
-    submit(record.externalKey);
-    await waitFor(() => row()?.textContent.includes(record.externalKey), "the rendered recall candidate");
-    assert.deepEqual([...row().querySelectorAll('[role="cell"]')].map((cell) => cell.textContent), [record.externalKey, record.title, preview.candidates[0].score, record.externalKey]);
-    document.querySelector('[data-locale-option="fr"]').click();
-    assert.equal(panel.querySelector("h1").textContent, "Aperçu du rappel");
-    submit("unmatchedbrevity");
-    await waitFor(() => panel.textContent.includes("Aucun candidat correspondant."), "the empty recall preview");
-    assert.equal(row(), null);
-  } finally {
-    await page.cleanup();
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    if (child.exitCode === null) { const exited = new Promise(resolveExit => child.once("exit", resolveExit)); child.kill(); await exited; }
+  });
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const traffic = [];
+  const pendingResponses = [];
+  const states = {};
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.startsWith("/api/knowledge")) traffic.push({ kind: "request", method: request.method(), url: request.url() });
+  });
+  page.on("response", response => {
+    if (!new URL(response.url()).pathname.startsWith("/api/knowledge")) return;
+    const row = { kind: "response", status: response.status(), url: response.url() };
+    traffic.push(row);
+    pendingResponses.push(response.text().then(text => { row.body = text; }, error => { row.bodyError = error.message; }));
+  });
+  if (evidenceDirectory) {
+    await mkdir(evidenceDirectory, { recursive: true });
+    t.after(async () => {
+      await Promise.all(pendingResponses);
+      const evidence = { source: successor.id, target: target.id, tombstone, states, browserApiTraffic: traffic, pageErrors };
+      await writeFile(join(evidenceDirectory, "knowledge-supersedes-filter.json"), `${JSON.stringify(evidence, null, 2)}\n`, "utf8");
+      await writeFile(join(evidenceDirectory, "knowledge-cli.json"), `${JSON.stringify(cliTraffic, null, 2)}\n`, "utf8");
+    });
   }
-});
 
-
-
-// TCRN-CROSS-INIT-053 R46 (I09; I04, U20 D5): a library whose knowledge store was never created shows the
-// published EmptyState that says so, with the status filter in place, rather than a failed read; once
-// the library has a store the view is the ordinary one.
-if (!MUTATION) test("R46 I09: a library without a knowledge store shows an empty inventory, and a created store does not", async () => {
-  const page = await preparePage();
-  try {
-    const { document, window } = page;
-    const locales = await localeTable();
-    document.querySelector('[data-page-target="dashboard"]')?.click();
-    document.querySelector('[data-workspace-tab="knowledge"]')?.click();
-    const content = document.querySelector("#knowledge-view-content");
-    const empty = content.querySelector('[data-knowledge-store="absent"]');
-    assert.ok(empty, "the empty inventory is shown");
-    assert.equal(empty.tagName, "SECTION");
-    assert.deepEqual(["tcrn-state-surface", "tcrn-state-surface--neutral"].filter((name) => empty.classList.contains(name)), ["tcrn-state-surface", "tcrn-state-surface--neutral"]);
-    assert.equal(empty.dataset.stateSurfaceKind, "empty");
-    assert.equal(empty.querySelector("h3.tcrn-heading.tcrn-state-surface__title").textContent, locales.en["knowledge.storeAbsentTitle"]);
-    assert.equal(empty.querySelector("p.tcrn-text.tcrn-state-surface__description").textContent, locales.en["knowledge.storeAbsentBody"]);
-    assert.equal(content.textContent.includes(locales.en["config.readUnavailable"]), false, "not a failed read");
-    assert.ok(content.querySelector('[data-ui="knowledge-status-filter"]'), "the status filter stays");
-    document.querySelector('[data-locale-option="ja"]')?.click();
-    assert.equal(document.querySelector('#knowledge-view-content [data-knowledge-store="absent"] .tcrn-state-surface__title').textContent, locales.ja["knowledge.storeAbsentTitle"]);
-    document.querySelector('[data-locale-option="en"]')?.click();
-    await cli(["knowledge-init", "--workspace", page.workspace, "--acknowledge-disposable", "true"], page.deviceEnv);
-    const status = document.querySelector('[data-ui="knowledge-status-filter"]');
-    status.value = "all";
-    status.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => document.querySelector('#knowledge-view-content [data-ui="knowledge-status-filter"]')?.value === "all" && document.querySelector("#knowledge-view-content .tcrn-state-surface")?.textContent === locales.en["dashboard.knowledgeEmpty"], "the completed empty view of the created store");
-    assert.equal(document.querySelector("#knowledge-view-content .tcrn-state-surface").textContent, locales.en["dashboard.knowledgeEmpty"]);
-  } finally { await page.cleanup(); }
-});
-
-if (!MUTATION) {
-
-  test("STORY-379 GWT2/GWT3: work and knowledge views are reachable, read-only, and translated", async () => {
-    const page = await preparePage();
-    try {
-      page.document.querySelector('[data-page-target="dashboard"]')?.click();
-      // STORY-485 adds a standalone gate page, outside the work dashboard tabs.
-      assert.ok(page.document.querySelector('[data-ui="gates-view"]'));
-      assert.equal(page.document.querySelector('[data-workspace-tab="gates"], [data-workspace-panel="gates"]'), null);
-      for (const target of ["work", "knowledge"]) {
-        page.document.querySelector(`[data-workspace-tab="${target}"]`)?.click();
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        assert.equal(page.document.querySelector(`[data-workspace-panel="${target}"]`)?.hidden, false, `${target} panel must be reachable`);
-      }
-      // TCRN-CROSS-SUB-425 (MIN-239 D6): the knowledge list reads valid cards unless the viewer picks
-      // another status; the filter offers the three statuses, valid selected.
-      const status = page.document.querySelector('[data-ui="knowledge-status-filter"]');
-      assert.deepEqual([...(status?.querySelectorAll("option") ?? [])].map((option) => option.value), ["valid", "removed", "all"]);
-      assert.equal(status?.value, "valid");
-      for (const locale of ["en", "zh-CN", "ja", "ko", "fr"]) {
-        page.document.querySelector(`[data-locale-option="${locale}"]`)?.click();
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        assert.equal(page.document.documentElement.lang, locale);
-        for (const key of ["dashboard.workTitle", "dashboard.knowledgeTitle"]) {
-          assert.notEqual(page.document.querySelector(`[data-i18n="${key}"]`)?.textContent, key);
-        }
-      }
-    } finally { await page.cleanup(); }
-  });
-}
-
-if (!MUTATION) {
-
-  test("STORY-482 R3: work view renders the initiatives in the selected library", async () => {
-    const fixture = await scratch("tcrn-482-work-view-");
-    const project = await cli([
-      "project-create", "--workspace", fixture.workspace, "--at", nextAt(),
-      "--external-key", "PORTAL-STATUS-PROJECT", "--name", "Portal status project",
-    ], fixture.deviceEnv);
-    const initiative = await cli([
-      "work-create", "--workspace", fixture.workspace, "--at", nextAt(), "--project-id", project.record.id,
-      "--external-key", "PORTAL-STATUS-INIT", "--kind", "Initiative", "--title", "Portal status work",
-    ], fixture.deviceEnv);
-    const epic = await cli([
-      "work-create", "--workspace", fixture.workspace, "--at", nextAt(), "--project-id", project.record.id,
-      "--external-key", "PORTAL-STATUS-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "Portal status epic",
-    ], fixture.deviceEnv);
-    const page = await loadExecutedDom(fixture);
-    try {
-      page.document.querySelector('[data-page-target="dashboard"]')?.click();
-      page.document.querySelector('[data-workspace-tab="work"]')?.click();
-      const initiativeRow = page.document.querySelector(`[data-work-id="${initiative.record.id}"]`);
-      const epicRow = page.document.querySelector(`[data-work-id="${epic.record.id}"]`);
-      assert.ok(initiativeRow);
-      assert.ok(epicRow);
-      assert.match(page.document.querySelector("#work-tree-content").textContent, /Portal status work[\s\S]*Portal status epic/u);
-      assert.doesNotMatch(page.source, /TCRN-CROSS-INIT-051/u);
-    } finally { page.child.kill(); await rm(fixture.base, { recursive: true, force: true }); }
-  });
-}
-
-if (!MUTATION) {
-
-  // TCRN-CROSS-SUB-416 (TCRN-CROSS-STORY-510): refresh does not put /api/work in the wait the other
-  // views share. The page asks for /api/work in one place, the work view's own read, which refresh
-  // starts first and does not await; that read renders the work view and nothing else.
-  test("SUB-416 (STORY-510): refresh's shared wait leaves /api/work out, and the work view reads it on its own", async () => {
-    const source = await readFile(join(portalRoot, "index.html"), "utf8");
-    const refresh = source.match(/\n {2}const refresh = async \(\{ allowDuringSwitch = false \} = \{\}\) => \{\n([\s\S]*?)\n {2}\};\n/u)?.[1] ?? "";
-    assert.match(refresh, /refreshWork\(\);[\s\S]*await Promise\.all\(\[/u, "refresh starts the work read, then waits for the other views' reads together");
-    assert.doesNotMatch(refresh, /\/api\/work|await refreshWork/u, "neither /api/work nor the work read is in that wait");
-    assert.equal(source.split('api("/api/work")').length - 1, 1, "the page asks for /api/work in one place");
-    const refreshWork = source.match(/\n {2}const refreshWork = async \(\) => \{\n([\s\S]*?)\n {2}\};\n/u)?.[1] ?? "";
-    assert.match(refreshWork, /work = await api\("\/api\/work"\)/u, "that place is the work view's own read");
-    assert.match(refreshWork, /renderWorkView\(\)/u);
-    assert.doesNotMatch(refreshWork, /render(?:Dashboard|Settings|Collections|Variables|Vocabulary|ProseDirectory)\(|showReceipt\(/u, "it renders the work view alone and leaves the receipt alone");
-  });
-}
-
-if (!MUTATION) {
-
-  // TCRN-CROSS-SUB-416 (TCRN-CROSS-STORY-510): /api/work is held back. Status, settings, the model
-  // tables, variables and rules render while it is out, and the work view renders when it returns:
-  // when the page opens, and again on the refresh a settings write asks for.
-  test("SUB-416 (STORY-510): the views that read no work render while /api/work is out, and the work view when it returns", async () => {
-    const fixture = await scratch("tcrn-416-refresh-dom-");
-    const project = await cli(["project-create", "--workspace", fixture.workspace, "--at", nextAt(), "--external-key", "PORTAL-REFRESH-PROJECT", "--name", "Portal refresh project"], fixture.deviceEnv);
-    const common = ["--workspace", fixture.workspace, "--project-id", project.record.id];
-    const initiative = await cli(["work-create", ...common, "--at", nextAt(), "--external-key", "PORTAL-REFRESH-INIT", "--kind", "Initiative", "--title", "Portal refresh work"], fixture.deviceEnv);
-    const epic = await cli(["work-create", ...common, "--at", nextAt(), "--external-key", "PORTAL-REFRESH-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "Portal refresh epic"], fixture.deviceEnv);
-    const status = await cli(["status", "--workspace", fixture.workspace], fixture.deviceEnv);
-    const isWork = (path) => path === "/api/work";
-    const page = await loadExecutedDom(fixture, {}, { hold: isWork });
-    try {
-      const { document } = page;
-      const text = (selector) => document.querySelector(selector)?.textContent ?? "";
-      const content = document.querySelector("#work-tree-content");
-      const workShown = () => Boolean(document.querySelector(`[data-work-id="${initiative.record.id}"]`) && document.querySelector(`[data-work-id="${epic.record.id}"]`));
-      assert.equal(page.held(), 1, "the page opened and asked for /api/work, which is still out");
-      assert.equal(text("#stat-version"), String(status.version), "status rendered");
-      assert.ok(document.querySelectorAll("[data-doctor-check]").length > 0, "the doctor checks rendered");
-      assert.ok(document.querySelectorAll("#settings-rows [data-setting-row]").length > 0, "settings rendered");
-      assert.notEqual(text("#model-categories-count"), "—", "the model categories rendered");
-      assert.notEqual(text("#model-tiers-count"), "—", "the model tiers rendered");
-      assert.notEqual(text("#variables-count"), "", "the variables rendered");
-      assert.ok(document.querySelectorAll("#prose-directory [data-rule-card]").length > 0, "the rules rendered");
-      assert.deepEqual([content.getAttribute("aria-busy"), text("#work-count"), content.innerHTML], ["true", "—", ""], "the work view waits for its own read");
-
-      assert.equal(page.release(), 1);
-      await page.waitForSettled();
-      assert.equal(content.getAttribute("aria-busy"), "false");
-      assert.match(text("#work-count"), /^1 /u);
-      assert.equal(workShown(), true, "the work view rendered when /api/work returned");
-
-      // A settings write asks for a refresh while /api/work is held again: the setting reads back
-      // while the work read is out, and the work view keeps what it showed until that read returns.
-      page.hold(isWork);
-      document.querySelector('[data-page-target="engine-model-policy"]')?.click();
-      const control = document.querySelector('#device-model-settings [data-machine-control="models.maxConcurrentSubagents"]');
-      const before = receiptRawText(document);
-      control.value = "7";
-      control.dispatchEvent(new page.window.Event("change", { bubbles: true }));
-      await waitFor(machineReceiptAdvanced(document, before), "the setting write receipt");
-      assert.equal((await cli(["machine-settings-catalog"], fixture.deviceEnv)).settings.find((entry) => entry.key === "models.maxConcurrentSubagents").currentValue, "7", "the device setting reads back while /api/work is out");
-      assert.equal(page.held(), 1, "the refresh asked for /api/work, which is still out");
-      assert.equal(content.getAttribute("aria-busy"), "true");
-      assert.equal(workShown(), true, "the work view keeps what it showed");
-      assert.equal(page.release(), 1);
-      await page.waitForSettled();
-      assert.equal(content.getAttribute("aria-busy"), "false");
-      assert.equal(workShown(), true);
-    } finally { page.child.kill(); await rm(fixture.base, { recursive: true, force: true }); }
-  });
-}
-
-if (!MUTATION) {
-
-  // TCRN-CROSS-SUB-416 (TCRN-CROSS-STORY-510): a work read that fails is shown in the work view, and
-  // only there. The engine's refusal comes back with both reason codes; a broken connection comes
-  // back as PORTAL_READ_FAILED. Either way status reads on, the other views render, and no receipt
-  // is raised for it.
-  test("SUB-416 (STORY-510): a work read that fails is shown in the work view alone", async () => {
-    const fixture = await scratch("tcrn-416-failure-dom-");
-    try {
-      const wrapper = join(fixture.base, "work-refused-wrapper.mjs");
-      await writeFile(wrapper, `import { spawnSync } from "node:child_process";
-if (process.argv[2] === "work-list") {
-  process.stderr.write(JSON.stringify({ ok: false, reasonCode: "PORTAL_TEST_WORK_REFUSED", error: "the test refuses every work-list" }) + "\\n");
-  process.exitCode = 1;
-} else {
-  const actual = spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...process.argv.slice(2)], { encoding: "utf8", maxBuffer: 64e6 });
-  process.stdout.write(actual.stdout || "");
-  process.stderr.write(actual.stderr || "");
-  process.exitCode = actual.status ?? 1;
-}
-`, "utf8");
-      const status = await cli(["status", "--workspace", fixture.workspace], fixture.deviceEnv);
-      const assertOnlyWorkFailed = (page, reasonCode) => {
-        const text = (selector) => page.document.querySelector(selector)?.textContent ?? "";
-        const failure = page.document.querySelector("#work-tree-content [data-work-failure]");
-        assert.equal(failure?.getAttribute("role"), "alert");
-        assert.equal(failure.dataset.workFailure, reasonCode);
-        assert.equal(text("#work-count"), "—");
-        assert.equal(text("#stat-version"), String(status.version), "status reads on");
-        assert.ok(page.document.querySelectorAll("#settings-rows [data-setting-row]").length > 0, "settings rendered");
-        assert.ok(page.document.querySelectorAll("#prose-directory [data-rule-card]").length > 0, "the rules rendered");
-        assert.equal(page.document.querySelector("#operation-feedback")?.dataset.operationPhase, "idle", "no receipt is raised for the work read");
-        return failure;
-      };
-
-      const refused = await loadExecutedDom(fixture, { TCRN_WORKFLOW_CLI: wrapper });
-      try {
-        const failure = assertOnlyWorkFailed(refused, "PORTAL_WORK_READ_FAILED");
-        const complete = JSON.parse(failure.querySelector("pre").textContent);
-        assert.equal(complete.reasonCode, "PORTAL_WORK_READ_FAILED");
-        assert.equal(complete.source.reasonCode, "PORTAL_TEST_WORK_REFUSED");
-        assert.equal(failure.querySelector("details").hasAttribute("open"), false, "technical reasons start inside a closed disclosure");
-        const sandbox = {};
-        new Function("window", await readFile(join(portalRoot, "locales.js"), "utf8"))(sandbox);
-        for (const locale of Object.keys(sandbox.PORTAL_LOCALES)) {
-          refused.document.querySelector(`[data-locale-option="${locale}"]`).click();
-          const description = refused.document.querySelector("[data-work-failure] .tcrn-state-surface__description");
-          assert.equal(description.textContent, sandbox.PORTAL_LOCALES[locale]["app.readUnavailable"]);
-        }
-      } finally { refused.child.kill(); }
-
-      const broken = await loadExecutedDom(fixture, {}, { hold: (path) => path === "/api/work" });
-      try {
-        assert.equal(broken.release({ error: new TypeError("fetch failed") }), 1);
-        await broken.waitForSettled();
-        const failure = assertOnlyWorkFailed(broken, "PORTAL_READ_FAILED");
-        const complete = JSON.parse(failure.querySelector("pre").textContent);
-        assert.equal(complete.reasonCode, "PORTAL_READ_FAILED");
-        assert.equal(complete.error, "Unable to read the response.");
-        assert.equal(JSON.stringify(complete).includes("fetch failed"), false, "raw transport details are not exposed");
-        assert.ok(failure.querySelector(".tcrn-state-surface__description").textContent.length > 0);
-      } finally { broken.child.kill(); }
-    } finally { await rm(fixture.base, { recursive: true, force: true }); }
-  });
-}
-
-if (!MUTATION) {
-
-  // TCRN-CROSS-SUB-424 (TCRN-CROSS-STORY-513 R3; MIN-238 D3): /api/work is held back. While the work
-  // view's read of the library is out, the view says so on a status line in the page's language, and
-  // the work tree stays aria-busy; the line goes when the read returns and the list shows. The other
-  // views do not wait for the work read (SUB-416), and a refresh's read of the same library shows the
-  // line again above the list the view keeps until that read returns.
-  test("SUB-424 (STORY-513 R3, MIN-238 D3): the work view says it is reading while /api/work is out, in the page's language", async () => {
-    const fixture = await scratch("tcrn-424-work-loading-dom-");
-    const project = await cli(["project-create", "--workspace", fixture.workspace, "--at", nextAt(), "--external-key", "PORTAL-LOADING-PROJECT", "--name", "Portal loading project"], fixture.deviceEnv);
-    const initiative = await cli(["work-create", "--workspace", fixture.workspace, "--project-id", project.record.id, "--at", nextAt(), "--external-key", "PORTAL-LOADING-INIT", "--kind", "Initiative", "--title", "Portal loading work"], fixture.deviceEnv);
-    const status = await cli(["status", "--workspace", fixture.workspace], fixture.deviceEnv);
-    const sandbox = {};
-    new Function("window", await readFile(join(portalRoot, "locales.js"), "utf8"))(sandbox);
-    const copy = (locale) => sandbox.PORTAL_LOCALES[locale]["dashboard.workLoading"];
-    const isWork = (path) => path === "/api/work";
-    const page = await loadExecutedDom(fixture, {}, { hold: isWork });
-    try {
-      const { document } = page;
-      const text = (selector) => document.querySelector(selector)?.textContent ?? "";
-      const content = document.querySelector("#work-tree-content");
-      const line = document.querySelector("#work-loading");
-      const listed = () => Boolean(content.querySelector(`[data-work-id="${initiative.record.id}"]`));
-      document.querySelector('[data-page-target="dashboard"]')?.click();
-      document.querySelector('[data-workspace-tab="work"]')?.click();
-      await waitFor(() => document.querySelector('[data-workspace-panel="work"]')?.hidden === false, "the work tab to open");
-      assert.equal(page.held(), 1, "the page asked for /api/work, which is still out");
-      assert.equal(line?.getAttribute("role"), "status");
-      assert.equal(line.hidden, false, "the reading line shows while the read is out");
-      assert.equal(content.getAttribute("aria-busy"), "true", "the work tree stays busy");
-      assert.deepEqual([text("#work-count"), content.innerHTML], ["—", ""], "nothing is listed before the first read returns");
-      const seen = new Set();
-      for (const locale of ["en", "zh-CN", "ja", "ko", "fr"]) {
-        document.querySelector(`[data-locale-option="${locale}"]`)?.click();
-        assert.equal(document.documentElement.lang, locale);
-        assert.equal(line.textContent, copy(locale), `${locale}: the reading line is in the page's language`);
-        assert.equal(line.hidden, false, `${locale}: the reading line still shows`);
-        seen.add(line.textContent);
-      }
-      assert.equal(seen.size, 5, "each language has a reading line of its own");
-      assert.equal(text("#stat-version"), String(status.version), "status did not wait for the work read");
-      assert.ok(document.querySelectorAll("#settings-rows [data-setting-row]").length > 0, "settings did not wait for the work read");
-      assert.ok(document.querySelectorAll("#prose-directory [data-rule-card]").length > 0, "the rules did not wait for the work read");
-
-      assert.equal(page.release(), 1);
-      await page.waitForSettled();
-      assert.equal(line.hidden, true, "the reading line goes when the read returns");
-      assert.equal(content.getAttribute("aria-busy"), "false");
-      assert.equal(listed(), true, "the list shows when the read returns");
-
-      // A settings write asks for a refresh while /api/work is held again: the line shows above the
-      // list the view keeps, and goes when that read returns.
-      page.hold(isWork);
-      document.querySelector('[data-page-target="engine-model-policy"]')?.click();
-      const control = document.querySelector('#device-model-settings [data-machine-control="models.maxConcurrentSubagents"]');
-      const before = receiptRawText(document);
-      control.value = "7";
-      control.dispatchEvent(new page.window.Event("change", { bubbles: true }));
-      await waitFor(machineReceiptAdvanced(document, before), "the setting write receipt");
-      await waitFor(() => page.held() === 1, "the refresh's read of /api/work");
-      document.querySelector('[data-page-target="dashboard"]')?.click();
-      assert.equal(line.hidden, false, "the reading line shows again while the refresh's read is out");
-      assert.equal(line.textContent, copy("fr"));
-      assert.equal(content.getAttribute("aria-busy"), "true");
-      assert.equal(listed(), true, "the view keeps its list while that read is out");
-      assert.equal(page.release(), 1);
-      await page.waitForSettled();
-      assert.equal(line.hidden, true);
-      assert.equal(content.getAttribute("aria-busy"), "false");
-      assert.equal(listed(), true);
-    } finally { page.child.kill(); await rm(fixture.base, { recursive: true, force: true }); }
-  });
-}
-
-
-
-if (!MUTATION) test("R46 I12: a Subtask chooses only within its parent's projects, and a coordination-only parent allows none", async () => {
-  const fixture = await scopedWorkFixture("tcrn-r46-i12-scope-");
-  const [own, second, third] = fixture.targets;
-  const key = (target) => JSON.stringify({ libraryId: target.libraryId, projectId: target.projectId });
-  const locales = await localeTable();
-  const page = await loadExecutedDom(fixture);
-  try {
-    const { document, window } = page;
-    const editor = await openWorkEditor(page);
-    const work = editor.querySelector("[data-target-work]");
-    work.value = fixture.subtask.id;
-    work.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => editor.querySelector("[data-target-scope-note]"), "the parent's scope note");
-    const native = (target) => [...editor.querySelectorAll(".tcrn-multi-select-dropdown__value option")].find((option) => option.value === key(target));
-    const listed = (target) => [...document.querySelectorAll("#work-project-options [role=option]")].find((option) => option.dataset.multiSelectValue === key(target));
-    for (const target of [own, third]) {
-      assert.equal(native(target).hasAttribute("disabled"), true, "a project outside the parent cannot be chosen");
-      const option = listed(target);
-      assert.equal(option.hasAttribute("disabled"), true);
-      assert.equal(option.getAttribute("aria-disabled"), "true");
-      assert.equal(option.getAttribute("aria-describedby"), "work-project-scope-note", "and says why");
+  const category = page.getByRole("combobox", { name: "Category" });
+  const inspector = page.locator(".atelier-inspector");
+  const listRows = page.locator(".atelier-list-pane .atelier-record-link");
+  const capture = async (name) => {
+    states[name] = { url: page.url(), category: await category.inputValue(),
+      rows: await listRows.allTextContents(), tab: await page.getByRole("tab", { selected: true }).innerText(),
+      inspector: await inspector.allInnerTexts() };
+    if (evidenceDirectory) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(evidenceDirectory, `knowledge-${name}.png`), fullPage: true, animations: "disabled" });
     }
-    assert.equal(native(second).hasAttribute("disabled"), false, "the parent's project can be chosen");
-    assert.equal(listed(second).hasAttribute("disabled"), false);
-    const note = editor.querySelector("#work-project-scope-note");
-    assert.equal(note.dataset.targetScopeNote, "selected");
-    assert.equal(note.textContent, locales.en["projects.parentScope"].replace("{projects}", "TCRN-INC148-DOM-SECOND"));
-    // A coordination-only parent: no project and no selected scope.
-    work.value = fixture.coordinationSubtask.id;
-    work.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => editor.querySelector('[data-target-scope-note="coordination-only"]'), "the coordination-only note");
-    assert.equal(editor.querySelector("#work-project-scope-note").textContent, locales.en["projects.parentCoordinationOnly"]);
-    for (const target of [own, second, third]) assert.equal(native(target).hasAttribute("disabled"), true);
-    assert.equal(editor.querySelector('[data-target-state] option[value="selected"]').hasAttribute("disabled"), true, "the selected scope is not offered");
-    // The Story itself has an undecided parent (the Epic): nothing is limited.
-    work.value = fixture.story.id;
-    work.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => editor.querySelector("[data-target-scope-note]") === null, "the unlimited Story");
-    for (const target of [own, second, third]) assert.equal(native(target).hasAttribute("disabled"), false);
-    // Five languages: the note follows the page's language.
-    work.value = fixture.subtask.id;
-    work.dispatchEvent(new window.Event("change", { bubbles: true }));
-    for (const locale of ["zh-CN", "ja", "ko", "fr"]) {
-      document.querySelector(`[data-locale-option="${locale}"]`)?.click();
-      await waitFor(() => document.querySelector("#work-project-scope-note")?.textContent === locales[locale]["projects.parentScope"].replace("{projects}", "TCRN-INC148-DOM-SECOND"), `${locale}: the scope note`);
-    }
-  } finally { await closePage(page, fixture); }
-});
+  };
+  await page.goto(`${url}#/knowledge/${encodeURIComponent(successor.id)}`);
+  await category.selectOption("workflow");
+  await inspector.getByRole("heading", { name: "Current workflow card", exact: true }).waitFor();
+  assert.equal(traffic.some(row => new URL(row.url).pathname === "/api/knowledge/body"), false);
+  const [body] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === "/api/knowledge/body"),
+    inspector.getByRole("button", { name: "View", exact: true }).click(),
+  ]);
+  assert.equal(body.status(), 200);
+  await inspector.getByText("Current workflow body.", { exact: true }).waitFor();
+  await capture("current-body");
+  await inspector.getByRole("button", { name: "Replaced standards card", exact: true }).click();
+  await inspector.getByRole("heading", { name: "Replaced standards card", exact: true }).waitFor();
+  await capture("supersedes-filter");
+  assert.ok(page.url().includes(encodeURIComponent(target.id)));
+  assert.equal(states["supersedes-filter"].category, "workflow");
+  assert.equal(await inspector.getByText("Removed", { exact: true }).isVisible(), true,
+    "the removed status must appear inside the detail panel");
+  assert.equal(states["supersedes-filter"].tab, "Current");
+  assert.deepEqual(states["supersedes-filter"].rows, ["Current workflow card"]);
+  const sourceFact = inspector.locator(".atelier-facts > div").filter({ has: page.getByText("Source", { exact: true }) });
+  const successorLink = sourceFact.getByRole("button", { name: "Current workflow card", exact: true });
+  assert.equal(await successorLink.isVisible(), true);
+  const [removedDetail] = states["supersedes-filter"].inspector;
+  assert.ok(removedDetail.includes(tombstone.removal.actor));
+  assert.ok(removedDetail.includes(tombstone.removal.basis));
+  assert.equal(removedDetail.includes(previousSource), false);
+  assert.equal(removedDetail.includes("All projects"), false);
+  assert.equal(await inspector.getByRole("button", { name: "View", exact: true }).count(), 0);
 
+  await successorLink.press("Enter");
+  await inspector.getByRole("heading", { name: "Current workflow card", exact: true }).waitFor();
+  assert.ok(page.url().includes(encodeURIComponent(successor.id)));
+  assert.equal(await category.inputValue(), "workflow");
+  await page.goBack();
+  await inspector.getByRole("heading", { name: "Replaced standards card", exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "List", exact: true }).press("Enter");
+  await page.waitForURL("**/#/knowledge");
+  await inspector.getByRole("heading", { name: "Current workflow card", exact: true }).waitFor();
+  await capture("returned-list");
+  assert.equal(states["returned-list"].category, "workflow");
+  assert.deepEqual(states["returned-list"].rows, ["Current workflow card"]);
+  assert.equal(states["returned-list"].tab, "Current");
+  assert.equal(traffic.some(row => new URL(row.url).searchParams.get("id") === target.id), false);
 
-
-// TCRN-CROSS-INIT-053 R46 (I12; U20 D6): a refused save says which refusal, in the engine's own words, and
-// how to recover. The parent is narrowed elsewhere after the page read it, so the page's choice is stale.
-if (!MUTATION) test("R46 I12: a refused relation shows its reason code, the engine's words and how to recover", async () => {
-  const fixture = await scopedWorkFixture("tcrn-r46-i12-refusal-");
-  const [, second] = fixture.targets;
-  const key = JSON.stringify({ libraryId: second.libraryId, projectId: second.projectId });
-  const locales = await localeTable();
-  const page = await loadExecutedDom(fixture);
-  try {
-    const { document, window } = page;
-    const editor = await openWorkEditor(page);
-    const work = editor.querySelector("[data-target-work]");
-    work.value = fixture.subtask.id;
-    work.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => editor.querySelector("[data-target-scope-note]"), "the subtask's editor");
-    const story = (await cli(["work-list", "--workspace", fixture.workspace], fixture.deviceEnv)).records.find((record) => record.id === fixture.story.id);
-    await cli(["work-annotate", "--workspace", fixture.workspace, "--at", nextAt(), "--actor", "agent:test", "--id", story.id, "--expected-revision", String(story.revision), "--involved-projects", JSON.stringify({ state: "coordination-only", targets: [] })], fixture.atelier);
-    editor.querySelector("[data-target-state]").value = "selected";
-    [...editor.querySelectorAll(".tcrn-multi-select-dropdown__value option")].find((option) => option.value === key).setAttribute("selected", "");
-    editor.querySelector("[data-target-save]").click();
-    const refusal = await waitFor(() => editor.querySelector("[data-target-refusal]"), "the refusal");
-    assert.equal(refusal.dataset.targetRefusal, "WORKSPACE_INPUT_INVALID");
-    assert.ok(refusal.classList.contains("tcrn-inline-alert") && refusal.classList.contains("tcrn-inline-alert--danger"));
-    assert.equal(refusal.querySelector("code").textContent, "WORKSPACE_INPUT_INVALID");
-    assert.equal(refusal.querySelector("[data-target-refusal-engine]").textContent, "child projects exceed the declared parent scope", "the engine's own words");
-    assert.equal(refusal.querySelector("[data-target-refusal-engine]").getAttribute("lang"), "en");
-    assert.equal(refusal.querySelector("[data-target-refusal-recovery]").textContent, locales.en["projects.recoverScope"]);
-    assert.match(receiptText(document), /^✕/u);
-    const subtask = (await cli(["work-list", "--workspace", fixture.workspace], fixture.deviceEnv)).records.find((record) => record.id === fixture.subtask.id);
-    assert.equal(subtask.involvedProjects?.state ?? "undecided", "undecided", "nothing was saved");
-  } finally { await closePage(page, fixture); }
-});
-
-
-
-// TCRN-CROSS-INIT-053 R46 (I16; approved contract items 5, 9): Subtasks are listed under their Story, built as
-// the Story row is, each naming the projects it involves; the project filter keeps them with their parents.
-if (!MUTATION) test("R46 I16: Subtasks are listed under their Story with the projects they involve, and the filter keeps them", async () => {
-  const fixture = await projectChainFixture("tcrn-r46-i16-subtasks-");
-  const [, second, third] = fixture.targets;
-  const create = async (externalKey, kind, extra) => (await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", externalKey, "--kind", kind, ...extra], fixture.atelier)).record;
-  const initiative = await create("R46-I16-INIT", "Initiative", ["--title", "Initiative with subtasks", "--involved-projects", JSON.stringify({ state: "selected", targets: [second, third] })]);
-  const epic = await create("R46-I16-EPIC", "Epic", ["--parent-id", initiative.id, "--title", "Epic with subtasks"]);
-  const story = await create("R46-I16-STORY", "Story", ["--parent-id", epic.id, "--title", "Story with subtasks", "--goal", "The second project changes.", "--acceptance", "Given the second project When worked Then it changes.", "--involved-projects", JSON.stringify({ state: "selected", targets: [second] })]);
-  const first = await create("R46-I16-SUB-A", "Subtask", ["--parent-id", story.id, "--title", "Second project's subtask", "--involved-projects", JSON.stringify({ state: "selected", targets: [second] })]);
-  const other = await create("R46-I16-SUB-B", "Subtask", ["--parent-id", story.id, "--title", "Coordinating subtask", "--involved-projects", JSON.stringify({ state: "coordination-only", targets: [] })]);
-  const locales = await localeTable();
-  const page = await loadExecutedDom(fixture);
-  try {
-    const { document, window } = page;
-    await openWorkEditor(page);
-    const content = document.querySelector("#work-tree-content");
-    const storyRow = content.querySelector(`[data-work-id="${story.id}"]`);
-    assert.ok(storyRow);
-    const group = content.querySelector(`[data-work-subtasks="${story.id}"]`);
-    assert.ok(group, "the Story's Subtasks are listed under it");
-    assert.equal(group.getAttribute("role"), "group");
-    assert.equal(storyRow.getAttribute("aria-owns"), group.id, "the Story owns its Subtasks in the tree");
-    const rows = [...group.querySelectorAll('[role="treeitem"]')];
-    assert.deepEqual(rows.map((row) => row.dataset.workId), [first.id, other.id]);
-    for (const row of rows) {
-      assert.deepEqual(["tcrn-record-row", "tcrn-record-row--dense"].filter((name) => row.classList.contains(name)), ["tcrn-record-row", "tcrn-record-row--dense"], "built as the Story row is");
-      assert.equal(row.dataset.workKind, "Subtask");
-    }
-    assert.equal(rows[0].querySelector("[data-work-involved]").textContent, `${locales.en["projects.title"]}: TCRN-INC148-DOM-SECOND`);
-    assert.equal(rows[1].querySelector("[data-work-involved]").textContent, `${locales.en["projects.title"]}: ${locales.en["projects.coordination-only"]}`);
-    assert.equal(storyRow.querySelector("[data-work-involved]").textContent, `${locales.en["projects.title"]}: TCRN-INC148-DOM-SECOND`);
-    // Filtering by the second project keeps the Subtask and its parents, and drops what involves only others.
-    const filter = document.querySelector("#work-target-editor [data-target-filter]");
-    filter.value = JSON.stringify({ libraryId: second.libraryId, projectId: second.projectId });
-    filter.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await waitFor(() => document.querySelector(`#work-tree-content [data-work-subtasks="${story.id}"]`), "the filtered tree");
-    assert.ok(document.querySelector(`#work-tree-content [data-work-id="${first.id}"]`), "the matching Subtask stays");
-    assert.equal(document.querySelector(`#work-tree-content [data-work-id="${other.id}"]`), null, "a Subtask involving no matching project leaves");
-    assert.ok(document.querySelector(`#work-tree-content [data-work-id="${initiative.id}"]`), "its parents stay");
-    document.querySelector('[data-locale-option="ko"]')?.click();
-    await waitFor(() => document.querySelector(`#work-tree-content [data-work-id="${first.id}"] [data-work-involved]`)?.textContent === `${locales.ko["projects.title"]}: TCRN-INC148-DOM-SECOND`, "ko: the involved projects in the page's language");
-  } finally { await closePage(page, fixture); }
-});
-
-
-
-if (!MUTATION) test("R45 U12: a saved relation is read back through the work view's one read, which drops a library the page has left and shows a failed read", async () => {
-  const fixture = await projectChainFixture("tcrn-r45-u12-dom-");
-  const first = await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", "R45-U12-FIRST", "--kind", "Initiative", "--title", "First library work"], fixture.atelier);
-  const second = await cli(["work-create", "--workspace", fixture.second.library, "--project-id", fixture.second.projectId, "--at", nextAt(), "--external-key", "R45-U12-SECOND", "--kind", "Initiative", "--title", "Second library work"], fixture.atelier);
-  const page = await loadExecutedDom(fixture);
-  try {
-    const { document } = page;
-    const content = document.querySelector("#work-tree-content");
-    let editor = await openWorkEditor(page);
-    await page.waitForSettled();
-    assert.ok(content.querySelector(`[data-work-id="${first.record.id}"]`), "the first library's work is listed");
-    const source = await readFile(join(portalRoot, "index.html"), "utf8");
-    assert.equal(source.split('api("/api/work")').length - 1, 1, "the save path has no read of its own");
-
-    // The save's read of /api/work is held; the reader switches to the second library; the held read
-    // then fails. Its answer belongs to a library the page has left, so the view shows the second
-    // library's work and no failure.
-    // The receipt names the record a save wrote; two libraries can reach the same version number.
-    const receiptNames = (id) => () => document.querySelector("#operation-feedback")?.textContent.includes(id);
-    let workReads = 0;
-    page.hold((path) => path === "/api/work" && (workReads += 1) === 1);
-    editor.querySelector("[data-target-state]").value = "coordination-only";
-    editor.querySelector("[data-target-save]").click();
-    await waitFor(receiptNames(first.record.id), "the save receipt");
-    await waitFor(() => page.held() === 1, "the save's read of /api/work");
-    const select = document.querySelector("#library-select");
-    select.value = fixture.second.project;
-    select.dispatchEvent(new page.window.Event("change", { bubbles: true }));
-    await waitFor(() => content.querySelector(`[data-work-id="${second.record.id}"]`), "the second library's work");
-    assert.equal(page.release({ error: new TypeError("fetch failed") }), 1);
-    await page.waitForSettled();
-    assert.equal(content.querySelector("[data-work-failure]"), null, "the left library's failed read is dropped");
-    assert.ok(content.querySelector(`[data-work-id="${second.record.id}"]`), "the view keeps the second library's work");
-    assert.equal(content.querySelector(`[data-work-id="${first.record.id}"]`), null);
-
-    // On the second library, a save whose read fails shows the failure in the work view, and the
-    // save's own receipt stays the receipt.
-    editor = await openWorkEditor(page);
-    await waitFor(() => editor.querySelector("[data-target-work] option")?.value === second.record.id, "the second library's editor");
-    await page.waitForSettled();
-    editor.querySelector("[data-target-state]").value = "coordination-only";
-    page.hold((path) => path === "/api/work");
-    editor.querySelector("[data-target-save]").click();
-    await waitFor(receiptNames(second.record.id), "the second save receipt");
-    const savedReceipt = receiptText(document);
-    await waitFor(() => page.held() === 1, "the second save's read of /api/work");
-    assert.equal(page.release({ error: new TypeError("fetch failed") }), 1);
-    await page.waitForSettled();
-    const failure = content.querySelector("[data-work-failure]");
-    assert.equal(failure?.dataset.workFailure, "PORTAL_READ_FAILED", "a failed read is shown in the work view");
-    assert.equal(failure.getAttribute("role"), "alert");
-    assert.equal(receiptText(document), savedReceipt, "the receipt is still the save's");
-    assert.ok(receiptNames(second.record.id)(), "and still names the record the save wrote");
-  } finally { await closePage(page, fixture); }
-});
-
-
-
-// TCRN-CROSS-STORY-528 (MIN-256; TCRN-CROSS-SUB-459): the work tree names each leased item's holder and
-// when the lease runs out, on the item's own row or group head, beside a DS button that releases it by
-// force; a released lease leaves the row, and work-show reads no lease. The portal runs with an
-// explicit TCRN_PORTAL_ACTOR.
-if (!MUTATION) test("528 SUB-459 and 666: the work tree distinguishes active and expired leases and releases both", async () => {
-  const fixture = await scratch("tcrn-528-lease-");
-  const holder = "agent:alpha";
-  const create = async (externalKey, kind, extra) => (await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", externalKey, "--kind", kind, ...extra], fixture.deviceEnv)).record;
-  const initiative = await create("LEASE-UI-INIT", "Initiative", ["--title", "Leased initiative"]);
-  const epic = await create("LEASE-UI-EPIC", "Epic", ["--parent-id", initiative.id, "--title", "Leased epic"]);
-  const story = await create("LEASE-UI-STORY", "Story", ["--parent-id", epic.id, "--title", "Leased story", "--goal", "One writer at a time.", "--acceptance", "Given a lease When another actor writes Then it is refused."]);
-  const expiredStory = await create("LEASE-UI-EXPIRED", "Story", ["--parent-id", epic.id, "--title", "Expired lease", "--goal", "Show expired leases.", "--acceptance", "Given an expired lease When the work tree loads Then its expiry and release action are visible."]);
-  // The page judges whether a lease runs by the clock, so the claims are taken at this moment.
-  const claimedAt = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString().replace(".000Z", "Z");
-  const expiresAt = new Date(Date.parse(claimedAt) + 2 * 3_600_000).toISOString().replace(".000Z", "Z");
-  const expiredClaimedAt = new Date(Date.parse(claimedAt) - 3 * 3_600_000).toISOString().replace(".000Z", "Z");
-  const expiredAt = new Date(Date.parse(claimedAt) - 3_600_000).toISOString().replace(".000Z", "Z");
-  await cli(["work-claim", "--workspace", fixture.workspace, "--at", expiredClaimedAt, "--id", expiredStory.id, "--actor", holder], fixture.deviceEnv);
-  for (const id of [story.id, epic.id]) await cli(["work-claim", "--workspace", fixture.workspace, "--at", claimedAt, "--id", id, "--actor", holder], fixture.deviceEnv);
-  const locales = await localeTable();
-  const page = await loadExecutedDom(fixture, { TCRN_PORTAL_ACTOR: "agent:test-portal" });
-  try {
-    const { document } = page;
-    await openWorkEditor(page);
-    const held = locales.en["dashboard.leaseHeld"].replace("{holder}", holder).replace("{expiresAt}", expiresAt);
-    const storyRow = await waitFor(() => document.querySelector(`#work-tree-content [data-work-id="${story.id}"]`), "the leased Story's row");
-    const lease = storyRow.querySelector("[data-work-lease]");
-    assert.equal(lease?.dataset.workLease, "active");
-    assert.equal(lease.textContent, held, "the row names the holder and when the lease runs out");
-    const button = storyRow.querySelector(`[data-work-lease-release="${story.id}"]`);
-    assert.equal(button?.getAttribute("type"), "button");
-    assert.deepEqual([...button.classList], ["tcrn-button", "tcrn-button--secondary", "tcrn-button--sm"], "the release is the published DS button");
-    assert.equal(button.textContent, locales.en["dashboard.leaseRelease"]);
-    const epicHead = document.querySelector(`#work-tree-content [data-work-id="${epic.id}"] > summary`);
-    assert.equal(epicHead.querySelector("[data-work-lease]")?.textContent, held, "an Epic's lease shows on its group head");
-    assert.equal(document.querySelector(`#work-tree-content [data-work-id="${initiative.id}"] > summary [data-work-lease]`), null, "an item without a lease shows none");
-    const expiredRow = document.querySelector(`#work-tree-content [data-work-id="${expiredStory.id}"]`);
-    const expiredLease = expiredRow.querySelector("[data-work-lease]");
-    assert.equal(expiredLease.dataset.workLease, "expired");
-    assert.equal(expiredLease.textContent, locales.en["dashboard.leaseExpired"].replace("{holder}", holder).replace("{expiresAt}", expiredAt));
-    assert.ok(expiredRow.querySelector(`[data-work-lease-release="${expiredStory.id}"]`));
-
-    button.click();
-    await waitFor(() => {
-      const row = document.querySelector(`#work-tree-content [data-work-id="${story.id}"]`);
-      return row !== null && row.querySelector("[data-work-lease]") === null ? row : null;
-    }, "the Story's row without its lease");
-    assert.equal((await cli(["work-show", "--workspace", fixture.workspace, "--id", story.id], fixture.deviceEnv)).lease, null, "work-show reads no lease after the forced release");
-    document.querySelector(`[data-work-lease-release="${expiredStory.id}"]`).click();
-    await waitFor(() => {
-      const row = document.querySelector(`#work-tree-content [data-work-id="${expiredStory.id}"]`);
-      return row !== null && row.querySelector("[data-work-lease]") === null;
-    }, "the expired lease is released");
-    assert.equal((await cli(["work-show", "--workspace", fixture.workspace, "--id", expiredStory.id], fixture.deviceEnv)).lease, null);
-    assert.equal(document.querySelector(`#work-tree-content [data-work-id="${epic.id}"] > summary [data-work-lease]`)?.textContent, held, "the Epic keeps its own lease");
-  } finally { await closePage(page, fixture); }
-});
-
-if (!MUTATION) test("INIT068: failed first draft reads remain retryable and pending reads stay single-flight", async () => {
-  const page = await preparePage();
-  try {
-    const { document, window } = page;
-    await openWorkContentEditor(page);
-    const control = name => document.querySelector(`#work-content-editor [data-content-${name}]`);
-    const isDraft = path => path.startsWith("/api/work/draft?");
-    const reads = () => page.requests.filter(isDraft).length;
-    page.hold(isDraft);
-    control("draft").click(); control("draft").click();
-    await waitFor(() => page.held() === 1, "one pending first draft read");
-    assert.equal(reads(), 1, "repeated clicks do not duplicate a pending request");
-    assert.equal(page.release({ error: new Error("Synthetic connection failure") }), 1);
-    await waitFor(() => control("error"), "the first draft's read error");
-    assert.match(control("error").textContent, /PORTAL_READ_FAILED/u);
-    assert.equal(document.querySelector('[data-content-field="body"]'), null);
-
-    page.hold(isDraft);
-    control("draft").click(); control("draft").click();
-    await waitFor(() => page.held() === 1, "one pending retry");
-    assert.equal(reads(), 2, "the failed entry does not prevent another GET");
-    assert.equal(control("error"), null, "retry clears the obsolete read error");
-    assert.equal(page.release(), 1);
-    await waitFor(() => document.querySelector('[data-content-field="body"]'), "recovered editable draft");
-    assert.equal(control("error"), null);
-
-    // Preserve the real response's served-target headers while exercising an engine
-    // refusal separately from a thrown connection error. Repeated refusals may retry too.
-    const originalFetch = window.fetch;
-    let refusals = 2;
-    window.fetch = async (path, options) => {
-      const response = await originalFetch(path, options);
-      if (isDraft(String(path)) && refusals > 0) {
-        refusals -= 1;
-        response.json = async () => ({ ok: false, reasonCode: "SYNTHETIC_DRAFT_READ_REFUSED", error: "Try this read again" });
-      }
-      return response;
-    };
-    control("kind").value = "Epic";
-    control("kind").dispatchEvent(new window.Event("change", { bubbles: true }));
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      control("draft").click();
-      await page.waitForSettled();
-      assert.match(control("error")?.textContent ?? "", /SYNTHETIC_DRAFT_READ_REFUSED/u);
-      assert.equal(reads(), 3 + attempt, "each refused GET remains retryable");
-    }
-    control("draft").click();
-    await waitFor(() => document.querySelector('[data-content-field="details"]')?.value.includes("childResponsibilities"), "draft after repeated refusals");
-    assert.equal(reads(), 5);
-    assert.equal(control("error"), null);
-  } finally { page.release(); await page.cleanup(); }
-});
-
-if (!MUTATION) test("INIT068: late draft reads cannot replace a newer selection or a different library draft", async () => {
-  const page = await preparePage();
-  try {
-    const { document, window, fixture } = page;
-    await openWorkContentEditor(page);
-    const control = name => document.querySelector(`#work-content-editor [data-content-${name}]`);
-    const field = name => document.querySelector(`[data-content-field="${name}"]`);
-    const change = (node, value, event = "change") => { node.value = value; node.dispatchEvent(new window.Event(event, { bubbles: true })); };
-    const isDraft = path => path.startsWith("/api/work/draft?");
-    const reads = () => page.requests.filter(isDraft).length;
-    const switchLibrary = async library => { change(document.querySelector("#library-select"), library); await page.waitForSettled(); await openWorkContentEditor(page); };
-
-    page.hold(path => isDraft(path) && new URL(path, page.url).searchParams.get("kind") === "Story");
-    control("draft").click();
-    await waitFor(() => page.held() === 1, "the old selection's pending read");
-    change(control("kind"), "Epic"); control("draft").click();
-    await waitFor(() => field("details")?.value.includes("childResponsibilities"), "the newer Epic draft");
-    change(field("body"), "Keep the newer selection's edits", "input");
-    assert.equal(page.release(), 1);
-    await page.waitForSettled();
-    assert.equal(field("body").value, "Keep the newer selection's edits", "late success cannot replace the selected draft");
-    change(control("kind"), "Story");
-    const beforeRetry = reads(); control("draft").click();
-    await waitFor(() => field("details")?.value.includes("behavior"), "a fresh Story after discarding its old read");
-    assert.equal(reads(), beforeRetry + 1);
-
-    change(control("kind"), "Subtask");
-    page.hold(isDraft); control("draft").click();
-    await waitFor(() => page.held() === 1, "the first library's pending draft");
-    await switchLibrary(fixture.second.project);
-    page.hold(() => false);
-    control("draft").click();
-    await waitFor(() => field("body"), "the second library's draft");
-    change(field("body"), "Keep the second library's edits", "input");
-    assert.equal(page.release({ error: new Error("Late failure from the first library") }), 1);
-    await page.waitForSettled();
-    assert.equal(field("body").value, "Keep the second library's edits");
-    assert.equal(control("error"), null, "a late old-library error is not displayed");
-    await switchLibrary(fixture.proseRoot);
-    const beforeReturn = reads(); control("draft").click();
-    await waitFor(() => field("body"), "a fresh draft on returning to the first library");
-    assert.equal(reads(), beforeReturn + 1, "discarded old-library read does not leave an unretryable cache entry");
-    await switchLibrary(fixture.second.project);
-    const beforeCached = reads(); control("draft").click();
-    assert.equal(field("body").value, "Keep the second library's edits");
-    assert.equal(reads(), beforeCached, "switching back reuses successful edited content");
-  } finally { page.release(); await page.cleanup(); }
-});
-
-if (!MUTATION) test("INIT068: typed drafts keep free body edits across type changes, repeated requests, disclosure close and navigation", async () => {
-  const fixture = await scratch("init068-draft-cache-ui-");
-  let page;
-  try {
-    const initiative = (await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", "DRAFT-CACHE-INIT", "--kind", "Initiative", "--title", "Draft cache parent"], fixture.deviceEnv)).record;
-    const parent = (await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", "DRAFT-CACHE-EPIC", "--kind", "Epic", "--parent-id", initiative.id, "--title", "Draft cache Epic"], fixture.deviceEnv)).record;
-    page = await loadExecutedDom(fixture);
-    const { document, window } = page;
-    await openWorkContentEditor(page);
-    const control = name => document.querySelector(`#work-content-editor [data-content-${name}]`);
-    const change = (node, value, event = "change") => { node.value = value; node.dispatchEvent(new window.Event(event, { bubbles: true })); };
-    control("draft").click();
-    await waitFor(() => document.querySelector('[data-content-field="body"]'), "typed draft body");
-    const body = () => document.querySelector('[data-content-field="body"]');
-    change(body(), "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>", "input");
-    assert.deepEqual([...document.querySelectorAll("#work-content-editor [data-content-group]")].map(node => node.dataset.contentGroup), ["goal", "sources", "scope", "requirements", "completion"]);
-    assert.equal(document.querySelector('[data-content-field="completion"]').value, "");
-    control("draft").click();
-    assert.equal(body().value, "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>", "repeated draft cannot reset edits");
-    change(control("kind"), "Epic"); control("draft").click();
-    await waitFor(() => document.querySelector('[data-content-field="details"]')?.value.includes("childResponsibilities"), "Epic responsibilities");
-    change(control("kind"), "Story"); control("draft").click();
-    assert.equal(body().value, "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>");
-    const disclosure = document.querySelector("#work-content-editor details"); disclosure.open = false;
-    document.querySelector('[data-page-target="settings"]').click();
-    document.querySelector('[data-page-target="dashboard"]').click();
-    assert.equal(body().value, "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>");
-    change(document.querySelector('[data-content-field="sources"]'), "{\"unfinished\": \"&quot;", "input");
-    control("save").click();
-    await waitFor(() => control("error"), "parse error is visible");
-    assert.equal(document.querySelector('[data-content-field="sources"]').value, "{\"unfinished\": \"&quot;", "failed save retains invalid input for repair");
-    assert.equal(body().value, "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>");
-    const beforeFailedSaveDraft = page.requests.filter(path => path.startsWith("/api/work/draft?")).length;
-    control("draft").click();
-    change(control("kind"), "Epic"); control("draft").click();
-    change(control("kind"), "Story"); control("draft").click();
-    assert.equal(page.requests.filter(path => path.startsWith("/api/work/draft?")).length, beforeFailedSaveDraft, "save errors do not make loaded drafts eligible for regeneration");
-    change(control("parent"), parent.id); control("draft").click();
-    await waitFor(() => body()?.value === "", "the separate parent-scoped draft");
-    change(control("parent"), ""); control("draft").click();
-    assert.equal(document.querySelector('[data-content-field="sources"]').value, "{\"unfinished\": \"&quot;", "changing parents does not discard failed-save input");
-    const beforeLibrarySwitch = page.requests.filter(path => path.startsWith("/api/work/draft?")).length;
-    for (const library of [fixture.second.project, fixture.proseRoot]) {
-      change(document.querySelector("#library-select"), library);
-      await page.waitForSettled();
-      await openWorkContentEditor(page);
-    }
-    control("draft").click();
-    assert.equal(page.requests.filter(path => path.startsWith("/api/work/draft?")).length, beforeLibrarySwitch, "returning to the library reuses its failed-save draft");
-    assert.equal(document.querySelector('[data-content-field="sources"]').value, "{\"unfinished\": \"&quot;");
-    assert.equal(body().value, "Free body without imposed headings 🧭 \"quoted\" &quot; </textarea><b>literal</b>");
-    assert.match(control("error").textContent, /WORK_CONTENT_INVALID/u);
-    control("undo").click();
-    assert.equal(body().value, "");
-    change(control("variant"), "defect"); control("draft").click();
-    await waitFor(() => document.querySelector('[data-content-field="details"]')?.value.includes("reproduction"), "defect responsibilities");
-    for (const field of ["expected", "actual", "reproduction", "affectedVersion", "fixBoundary", "regression"]) assert.ok(JSON.parse(document.querySelector('[data-content-field="details"]').value)[field] === "");
-  } finally { if (page) await closePage(page, fixture); else await rm(fixture.base, { recursive: true, force: true }); }
-});
-
-if (!MUTATION) test("INIT068: segmented mixed legacy scope and explicit fields survive direct and inherited DOM delivery", async () => {
-  const fixture = await scratch("init068-mixed-scope-ui-");
-  let page;
-  try {
-    const create = async (key, kind, extra) => (await cli(["work-create", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", nextAt(), "--external-key", key, "--kind", kind, "--title", key, ...extra], fixture.deviceEnv)).record;
-    const scope = "Preserve independently inherited constraints. 🧭\n".repeat(400) + "KEEP-RESERVED-BACKUP";
-    const parent = await create("MIXED-SCOPE-INIT", "Initiative", ["--goal", "Explicit goal", "--acceptance", "Explicit acceptance", "--body", "Explicit body", "--scope", scope]);
-    const child = await create("MIXED-SCOPE-EPIC", "Epic", ["--parent-id", parent.id, "--goal", "Child goal", "--body", "Child body"]);
-    page = await loadExecutedDom(fixture);
-    await openWorkContentEditor(page);
-    for (const record of [child, parent]) {
-      const expected = (await cli(["work-show", "--workspace", fixture.workspace, "--id", record.id], fixture.deviceEnv)).workContent;
-      const select = page.document.querySelector("[data-content-work]");
-      select.value = record.id; select.dispatchEvent(new page.window.Event("change", { bubbles: true }));
-      await waitFor(() => page.document.querySelector("[data-content-more]"), "explicit partial content state");
-      assert.equal(page.document.querySelector("[data-content-legacy]"), null, "a partial JSON document is not presented as complete legacy content");
-      while (page.document.querySelector("[data-content-more]")) {
-        const before = page.document.querySelector("[data-content-delivery]").textContent;
-        page.document.querySelector("[data-content-more]").click();
-        await page.waitForSettled();
-        assert.equal(page.document.querySelector("[data-content-error]"), null);
-        assert.notEqual(page.document.querySelector("[data-content-delivery]").textContent, before, "each segment advances delivery");
-      }
-      await waitFor(() => page.document.querySelector("[data-content-legacy]"), "complete mixed legacy content");
-      for (const row of expected.records) {
-        const rendered = page.document.querySelector(`[data-content-source="${row.workId}"] pre`);
-        assert.ok(rendered, row.externalKey);
-        assert.deepEqual(JSON.parse(rendered.textContent), row, "the complete canonical row, including scope, reaches the DOM");
-      }
-      assert.ok(page.document.querySelector("#work-content-editor").textContent.includes("KEEP-RESERVED-BACKUP"));
-      assert.equal(expected.records.find(row => row.workId === parent.id).scope, scope);
-    }
-  } finally { if (page) await closePage(page, fixture); else await rm(fixture.base, { recursive: true, force: true }); }
-});
-
-// MIN376 R15/R16 v2: this requires a genuinely delivered, distinguishable capable V,
-// verified writer/barrier evidence and supported v2 enablement. The current same-version
-// candidate cannot establish it. Keep the real default/no-manual-receipt scenario pending,
-// rather than relabeling a synthetic policy or explicit receipt as enabled-default proof.
-if (!MUTATION) test.todo("INIT068: real capable-V project enablement saves its admitted default without receipt JSON (pending actual V/build, writer inventory, barrier and accepted-boundary evidence)");
-
-if (!MUTATION) test("INIT068: unenabled draft shows canonical not-ready evidence; explicit admitted receipt save, undo and stale-save remain independent", async () => {
-  const fixture = await scratch("init068-explicit-save-ui-");
-  let page;
-  try {
-    const draft = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", "Initiative"], fixture.deviceEnv);
-    const templatePath = join(fixture.base, "Initiative.json");
-    await writeFile(templatePath, canonicalDocumentBytes(draft.contentTemplate));
-    const admitted = await cli(["template-admit", "--workspace", fixture.workspace, "--at", nextAt(), "--template", templatePath, "--owner", "owner:fixture"], fixture.deviceEnv);
-    page = await loadExecutedDom(fixture);
-    await openWorkContentEditor(page);
-    const control = name => page.document.querySelector(`[data-content-${name}]`);
-    const field = name => page.document.querySelector(`[data-content-field="${name}"]`);
-    const change = (node, value, event = "input") => { node.value = value; node.dispatchEvent(new page.window.Event(event, { bubbles: true })); };
-    change(control("kind"), "Initiative", "change"); control("draft").click();
-    await waitFor(() => field("body"), "new unenabled draft");
-    assert.equal(control("advanced-receipt").hasAttribute("open"), false, "the existing receipt escape hatch is not the ordinary authoring flow");
-    assert.equal(page.document.querySelector('[data-content-meta="templateReceipt"]').value, "");
-    change(page.document.querySelector('[data-content-meta="externalKey"]'), "INIT068-UI-SAVED");
-    change(page.document.querySelector('[data-content-meta="title"]'), "Explicit-admission UI draft");
-    change(field("body"), "Saved free body");
-    const readinessView = JSON.parse(page.document.querySelector("#work-content-editor [data-content-missing]").textContent).contentRolloutReadiness;
-    const currentDraft = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", "Initiative"], fixture.deviceEnv);
-    assert.deepEqual(readinessView, currentDraft.contentRolloutReadiness);
-    assert.equal(readinessView.ready, false);
-    assert.ok(readinessView.problems.includes("CAPABLE_DELIVERY_UNVERIFIED"));
-    control("save").click();
-    await waitFor(() => control("error"), "no implicit enablement or unbound typed write");
-    assert.ok(control("error").textContent.includes("WORK_CONTENT_TEMPLATE_REQUIRED"));
-    assert.equal(field("body").value, "Saved free body", "refusal keeps the authoring draft");
-    const beforeRefusedDraft = page.requests.filter(path => path.startsWith("/api/work/draft?")).length;
-    control("draft").click();
-    assert.equal(page.requests.filter(path => path.startsWith("/api/work/draft?")).length, beforeRefusedDraft, "a server-side save refusal does not trigger regeneration");
-    assert.equal(field("body").value, "Saved free body");
-    assert.ok(control("error").textContent.includes("WORK_CONTENT_TEMPLATE_REQUIRED"));
-    control("advanced-receipt").open = true;
-    change(page.document.querySelector('[data-content-meta="templateReceipt"]'), JSON.stringify(admitted.receipt));
-    control("save").click();
-    await waitFor(() => control("reload") && field("body"), "explicit-admission canonical readback (not policy enablement)");
-    assert.equal(control("error"), null);
-    const shown = await cli(["work-show", "--workspace", fixture.workspace, "--external-key", "INIT068-UI-SAVED"], fixture.deviceEnv);
-    assert.equal(shown.content.body, "Saved free body");
-    assert.equal(field("body").value, shown.content.body);
-    change(field("body"), "Unsaved local edit"); control("undo").click();
-    assert.equal(field("body").value, shown.content.body);
-    const remote = { ...shown.content, body: "Concurrent canonical edit" };
-    await cli(["work-annotate", "--workspace", fixture.workspace, "--at", nextAt(), "--id", shown.record.id, "--expected-revision", String(shown.record.revision), "--content", JSON.stringify(remote)], fixture.deviceEnv);
-    change(field("body"), "Keep this rejected local edit"); control("save").click();
-    await waitFor(() => control("error"), "visible stale revision refusal");
-    assert.ok(control("error").textContent.includes("work revision changed"));
-    assert.equal(field("body").value, "Keep this rejected local edit");
-    assert.deepEqual((await cli(["work-show", "--workspace", fixture.workspace, "--id", shown.record.id], fixture.deviceEnv)).content, remote);
-    control("reload").click();
-    await waitFor(() => field("body")?.value === remote.body, "explicit reload of concurrent canonical content");
-  } finally { if (page) await closePage(page, fixture); else await rm(fixture.base, { recursive: true, force: true }); }
+  await page.getByRole("searchbox", { name: "Search subject, summary or source" }).fill("no matching knowledge");
+  await page.getByText("No results", { exact: true }).waitFor();
+  await capture("empty");
+  assert.equal(states.empty.category, "workflow");
+  assert.deepEqual(states.empty.rows, []);
+  assert.deepEqual(pageErrors, []);
 });

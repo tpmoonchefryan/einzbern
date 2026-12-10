@@ -743,24 +743,25 @@
 - 可用范围：`cli`。
 - 是否写入：是。
 
-| 旗标 | 必填 | 取值类型 |
-| --- | --- | --- |
-| `--workspace` | 可选 | `string` |
-| `--at` | 必填 | `instant` |
-| `--name` | 必填 | `string` |
-| `--action` | 可选 | `string` |
-| `--command` | 可选 | `string` |
-| `--root` | 可选 | `string` |
-| `--repository` | 可选 | `string` |
-| `--covers` | 可选 | `list` |
-| `--required` | 可选 | `boolean` |
-| `--enabled` | 可选 | `boolean` |
-| `--release-only` | 可选 | `boolean` |
-| `--order` | 可选 | `integer` |
-| `--actor` | 必填 | `string` |
-| `--project-id` | 可选 | `string` |
-| `--timeout-ms` | 可选 | `integer` |
-| `--reuse` | 可选 | `json` |
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--workspace` | 可选 | `string` |  |
+| `--at` | 必填 | `instant` |  |
+| `--name` | 必填 | `string` |  |
+| `--action` | 可选 | `string` |  |
+| `--command` | 可选 | `string` |  |
+| `--root` | 可选 | `string` |  |
+| `--repository` | 可选 | `string` |  |
+| `--covers` | 可选 | `list` |  |
+| `--required` | 可选 | `boolean` |  |
+| `--enabled` | 可选 | `boolean` |  |
+| `--release-only` | 可选 | `boolean` |  |
+| `--order` | 可选 | `integer` |  |
+| `--actor` | 必填 | `string` |  |
+| `--reason` | 可选 | `string` | `Optional original proposal reason; distinct from proposal-reject --reason` |
+| `--project-id` | 可选 | `string` |  |
+| `--timeout-ms` | 可选 | `integer` |  |
+| `--reuse` | 可选 | `json` |  |
 
 ## `gates-config-remove`
 
@@ -1460,16 +1461,17 @@
 - 可用范围：`cli`。
 - 是否写入：是。
 
-| 旗标 | 必填 | 取值类型 |
-| --- | --- | --- |
-| `--key` | 必填 | `string` |
-| `--proposed-at` | 必填 | `instant` |
-| `--at` | 必填 | `instant` |
-| `--workspace` | 可选 | `string` |
-| `--project` | 可选 | `string` |
-| `--actor` | 必填 | `string` |
-| `--project-id` | 可选 | `string` |
-| `--timeout-ms` | 可选 | `integer` |
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--key` | 必填 | `string` |  |
+| `--proposed-at` | 必填 | `instant` |  |
+| `--at` | 必填 | `instant` |  |
+| `--workspace` | 可选 | `string` |  |
+| `--project` | 可选 | `string` |  |
+| `--actor` | 必填 | `string` |  |
+| `--reason` | 可选 | `string` | `Optional rejection reason, persisted with the rejected proposal` |
+| `--project-id` | 可选 | `string` |  |
+| `--timeout-ms` | 可选 | `integer` |  |
 
 ## `recall`
 
@@ -1601,6 +1603,8 @@
 | `--section` | 必填 | `string` |
 | `--action` | 必填 | `string` |
 | `--force` | 可选 | `boolean` |
+| `--preview` | 可选 | `boolean` |
+| `--expected-preview` | 可选 | `string` |
 | `--at` | 必填 | `instant` |
 | `--project` | 可选 | `string` |
 | `--actor` | 可选 | `string` |
@@ -1623,6 +1627,20 @@
 | `--actor` | 可选 | `string` |  |
 | `--project-id` | 可选 | `string` |  |
 | `--decided-in` | 可选 | `string` | `minutes:<id>#D<n>` |
+| `--timeout-ms` | 可选 | `integer` |  |
+
+## `rules-reorder`
+
+- 可用范围：`cli`。
+- 是否写入：是。
+
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--orders` | 必填 | `json` | `JSON array of {id,expectedOrder,order} positions; expectedOrder protects concurrent moves` |
+| `--at` | 必填 | `instant` |  |
+| `--project` | 可选 | `string` |  |
+| `--actor` | 可选 | `string` |  |
+| `--project-id` | 可选 | `string` |  |
 | `--timeout-ms` | 可选 | `integer` |  |
 
 ## `settings-catalog`
