@@ -5,6 +5,40 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.9.3
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.9.3.
+
+### Work planning and acceptance
+
+- Define when an Initiative, Epic, or Story is warranted. Keep development and acceptance repairs in the originating Initiative and reuse the responsible work item first.
+- Show the same opening guidance in CLI and Atelier drafts and in the generated Mana Orchestrate navigation. Work drafts use the project's admitted template when typed work is enabled.
+- Keep release and post-release evidence with the Initiative responsible for that decision when its acceptance deadline can accommodate the evidence.
+
+## 5.9.2
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.9.2.
+
+### Atelier navigation and design
+
+- Rebuild Atelier with the published design system and its tokens, fonts, and components. The shell puts work, memory, and administration views in dedicated routes, with navigation and pinning for desktop and mobile.
+- Keep language and theme preferences from existing installations. The health view keeps its diagnosis count readable on narrow screens and preserves the spacing and keyboard behavior of all eight diagnostic disclosures.
+
+### Atelier project and memory workflows
+
+- Show project scope and registration status alongside the data they affect. Confirmation dialogs name the selected object and explain what a registration, scope change, or removal will do.
+- Keep the last confirmed registrations on a failed read. After a switch from another window, name the current selection and offer to follow it or switch back. Ignore older catalog responses, including results that arrive after the registry becomes empty.
+- Read work, minutes, knowledge, and recall results through the existing engine APIs. Display a distinct empty state for libraries with no knowledge store. Required gates continue to control work acceptance.
+
+### Atelier administration
+
+- Keep rule reordering consistent across refreshes, failed writes, and concurrent changes. Read the resulting order back from the engine and preserve the returned conflict or retry state.
+- Keep new model categories in the draft until the user saves. Scope variables, model preferences, and settings to the project, library, or device identified by the engine, and display their persisted values after a write.
+
+### Release verification
+
+- Package the complete Atelier runtime with the verified design assets. Keep the published registry concurrency checks and historical proof replay alongside the tests for the rebuilt UI.
+
 ## 5.9.1
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.9.1.

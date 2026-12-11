@@ -22,6 +22,7 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 import { DEVICE_HOME_ENVIRONMENT_VARIABLE } from "./device-home.js";
 import { isEngineVersion } from "./format-version.js";
 import { BRAND, DIRECTORY } from "./names.js";
+import { WORK_OPENING_REUSE } from "./work-content.js";
 
 /** SKILL.md is always shorter than this many bytes (UTF-8). */
 export const SKILL_MARKDOWN_BYTE_LIMIT = RUNTIME_CAPACITY.bufferBytes;
@@ -68,9 +69,9 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
   },
 
   {
-    moment: "Draft by type",
-    verbs: ["work-draft"],
-    action: "Types/defects, inherited constraints, stages: specs/work-content-v1.md. One record, not a second acceptance copy.",
+    moment: "Reuse or draft",
+    verbs: ["work-list", "work-draft"],
+    action: `${WORK_OPENING_REUSE.en} Keep inherited constraints and one acceptance record. Types/stages: \`specs/work-content-v1.md\`.`,
   },
   {
     moment: "Full text",

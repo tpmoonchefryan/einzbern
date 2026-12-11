@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // TCRN-CROSS-STORY-527 (MIN-257 D6, Q5, Q24; TCRN-CROSS-SUB-477): changes to a gate declaration or to a
-// Command Spell rule that a model proposes and Atelier approves. A model may not write a gate or a
-// rule itself (the CLI refuses it, TCRN-CROSS-STORY-513 R1); it records a proposal instead, and the
-// proposal waits, outside the declarations, until Atelier approves or rejects it.
+// Command Spell rule that a model proposes and Atelier or a valid Owner decision settles. Without a
+// valid Owner decision, a model may not write a gate or a rule itself (the CLI refuses it,
+// TCRN-CROSS-STORY-513 R1); it records a proposal instead, and the proposal waits, outside the
+// declarations, until it is approved or rejected.
 //
 // A proposal is a record of the closed proposal collection (config-records.ts), keyed by what it would
 // change: gate:<gate name> or rule:<rule id>, in the scope (--project-id) of that gate or rule. Its value
 // says what to do and who asked:
 //
-//   {kind, action, payload, status, proposedBy, proposedAt, rejectedBy?, rejectedAt?}
+//   {kind, action, payload, status, proposedBy, proposedAt, reason?, rejectedBy?, rejectedAt?, rejectionReason?}
 //
 //   kind        gate or rule, the prefix of the key;
 //   action      set or remove for a gate, enable or disable for a rule;
@@ -17,17 +18,19 @@
 //               for remove and disable, {};
 //   status      pending until it is rejected; an approved proposal is no longer recorded;
 //   proposedBy  the actor that proposed it, proposedAt the instant it did (the write's --at);
-//   rejectedBy, rejectedAt  present exactly when the status is rejected.
+//   reason      optional original proposal reason, preserved when rejected;
+//   rejectedBy, rejectedAt are present exactly when the status is rejected. rejectionReason is
+//   optional and distinct from reason; records written before either reason was supported remain readable.
 //
 // Proposing the same target again replaces the record, pending again with the new instant, whatever
-// state the last proposal was in. Approving writes the change the proposal names, with the
-// authorization Q5 settles (surface atelier, decidedIn proposal:<key>@<proposedAt>, decidedInLibraryId
-// this library), and removes the proposal in the same append: a gate through approveDeltas, a rule
-// through enableRule or disableRule, which write AGENTS.md before they append and put it back when the
-// append fails (rules.ts). Rejecting rewrites the record as rejected, so it stays readable, and a
-// rejected proposal is approved only once it is proposed again. An approval or a rejection names the
-// proposedAt it read; a proposal recorded since at another instant is PROPOSAL_STALE, so the change
-// Atelier showed is the one it approves.
+// state the last proposal was in. By default, approving writes the change the proposal names with the
+// Atelier authorization Q5 (surface atelier, decidedIn proposal:<key>@<proposedAt>, decidedInLibraryId
+// this library); a caller with an authorization passes it through instead. It then removes the proposal
+// in the same append: a gate through approveDeltas, a rule through enableRule or disableRule, which
+// write AGENTS.md before they append and put it back when the append fails (rules.ts). Rejecting rewrites
+// the record as rejected, so it stays readable, and a rejected proposal is approved only once it is
+// proposed again. An approval or a rejection names the proposedAt it read; a proposal recorded since at
+// another instant is PROPOSAL_STALE.
 //
 // A pending proposal is not a declaration: listGates, listRules, gates-plan, gates-run and the managed
 // sections read the gate and rule collections only, and config/project.json does not show proposals.
@@ -99,8 +102,11 @@ export interface ProposalValue {
   readonly status: ProposalStatus;
   readonly proposedBy: string;
   readonly proposedAt: string;
+  /** The optional reason supplied when the proposal was created, distinct from a later rejection reason. */
+  readonly reason?: string;
   readonly rejectedBy?: string;
   readonly rejectedAt?: string;
+  readonly rejectionReason?: string;
 }
 
 /** A proposal with its key, the gate or rule it would change, and its scope. */
@@ -171,6 +177,12 @@ function checkActor(value: unknown, field: string, key: string): void {
   }
 }
 
+function checkOptionalReason(value: unknown, field: "reason" | "rejectionReason", key: string): void {
+  if (value !== undefined && (typeof value !== "string" || !value.trim() || value.length > 2000 || !value.isWellFormed())) {
+    fail("PROPOSAL_INVALID", `${field} of ${key} is non-empty text no longer than 2000 characters`, { target: key, field });
+  }
+}
+
 /**
  * The check the proposal collection of config-records.ts applies to a record: keyed gate:<gate name> or
  * rule:<rule id>, and holding exactly the fields the header of this module lists for its status.
@@ -178,9 +190,12 @@ function checkActor(value: unknown, field: string, key: string): void {
 export function checkProposalRecordValue(value: Readonly<Record<string, unknown>>, key: string): void {
   const named = proposalTargetOf(key);
   if (named === null) fail("PROPOSAL_INVALID", `${key} is not gate:<gate name> or rule:<rule id>`, { target: key });
-  const fields = Object.keys(value).sort().join(",");
-  if (!(value.status === "pending" && fields === PENDING_FIELDS) && !(value.status === "rejected" && fields === REJECTED_FIELDS)) {
-    fail("PROPOSAL_INVALID", `a proposal holds exactly ${PENDING_FIELDS} with status pending, and rejectedAt and rejectedBy as well with status rejected`, { target: key });
+  const rejected = value.status === "rejected";
+  const required = (rejected ? REJECTED_FIELDS : PENDING_FIELDS).split(",");
+  const allowed = new Set([...required, "reason", ...(rejected ? ["rejectionReason"] : [])]);
+  if ((!rejected && value.status !== "pending") || required.some((field) => !Object.hasOwn(value, field)) ||
+    Object.keys(value).some((field) => !allowed.has(field))) {
+    fail("PROPOSAL_INVALID", `a proposal holds ${PENDING_FIELDS} with status pending; reason is optional. Rejected proposals also hold rejectedAt and rejectedBy; reason and rejectionReason are optional`, { target: key });
   }
   if (value.kind !== named.kind) fail("PROPOSAL_INVALID", `the kind of ${key} is ${named.kind}`, { target: key, field: "kind" });
   const action = value.action;
@@ -190,9 +205,11 @@ export function checkProposalRecordValue(value: Readonly<Record<string, unknown>
   checkProposalPayload(named.kind, action, value.payload, key, named.target);
   checkActor(value.proposedBy, "proposedBy", key);
   checkInstant(value.proposedAt, "proposedAt", key);
-  if (value.status === "rejected") {
+  checkOptionalReason(value.reason, "reason", key);
+  if (rejected) {
     checkActor(value.rejectedBy, "rejectedBy", key);
     checkInstant(value.rejectedAt, "rejectedAt", key);
+    checkOptionalReason(value.rejectionReason, "rejectionReason", key);
   }
 }
 
@@ -249,6 +266,8 @@ export interface ProposeDeltaInput {
   readonly target: string;
   readonly action: string;
   readonly payload?: Readonly<Record<string, JsonValue>>;
+  /** The optional reason the proposer supplies; rejectionReason is recorded separately on rejection. */
+  readonly reason?: string;
   readonly proposedBy: string;
   readonly proposedAt: string;
   readonly projectId?: string;
@@ -268,7 +287,15 @@ export function proposeDelta(input: ProposeDeltaInput): (state: WorkspaceState) 
   if (!PROPOSAL_ACTIONS[kind].includes(input.action)) {
     fail("PROPOSAL_INVALID", `the action of ${key} is ${PROPOSAL_ACTIONS[kind].join(" or ")}`, { target: key, field: "action" });
   }
-  const value = { kind, action: input.action, payload: input.payload ?? {}, status: "pending", proposedBy: input.proposedBy, proposedAt: input.proposedAt };
+  const value = {
+    kind,
+    action: input.action,
+    payload: input.payload ?? {},
+    status: "pending",
+    proposedBy: input.proposedBy,
+    proposedAt: input.proposedAt,
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+  };
   checkProposalRecordValue(value, key);
   const set = setConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key, ...scopeOf(input.projectId), value });
   const catalog = input.catalog ?? BUILT_IN_RULES;
@@ -297,15 +324,18 @@ export interface ProposalSettleInput {
  * The delta that rejects one pending proposal: the record stays, rejected, with who rejected it and
  * when. A proposal that is not recorded, not pending or proposed again since is refused.
  */
-export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: string; readonly rejectedAt: string; readonly authorization?: WriteAuthorization }): (state: WorkspaceState) => MutationDelta {
+export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: string; readonly rejectedAt: string; readonly rejectionReason?: string; readonly authorization?: WriteAuthorization }): (state: WorkspaceState) => MutationDelta {
   checkActor(input.rejectedBy, "rejectedBy", input.key);
   checkInstant(input.rejectedAt, "rejectedAt", input.key);
+  checkOptionalReason(input.rejectionReason, "rejectionReason", input.key);
   return (state) => {
     const proposal = pendingProposal(state, input.key, input.projectId, input.proposedAt);
-    const { kind, action, payload, proposedBy, proposedAt } = proposal;
+    const { kind, action, payload, proposedBy, proposedAt, reason } = proposal;
     return setConfigRecordDelta({
       collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId),
-      value: { kind, action, payload, status: "rejected", proposedBy, proposedAt, rejectedBy: input.rejectedBy, rejectedAt: input.rejectedAt },
+      value: { kind, action, payload, status: "rejected", proposedBy, proposedAt, ...(reason === undefined ? {} : { reason }),
+        rejectedBy: input.rejectedBy, rejectedAt: input.rejectedAt,
+        ...(input.rejectionReason === undefined ? {} : { rejectionReason: input.rejectionReason }) },
       ...(input.authorization === undefined ? {} : { authorization: input.authorization }),
     })(state);
   };
@@ -376,8 +406,9 @@ export async function proposeChange(libraryRoot: string, input: Omit<ProposeDelt
  * TCRN-CROSS-SUB-497: the proposal is read and judged outside the library write lock, and judged
  * again by the delta against the state the append is built on; only the append takes the lock.
  */
-export async function rejectProposal(libraryRoot: string, input: { readonly key: string; readonly proposedAt: string; readonly rejectedBy: string } & WorkspaceMutationOptions): Promise<ProposalWrite> {
-  const delta = rejectDelta({ key: input.key, proposedAt: input.proposedAt, ...scopeOf(input.configurationProjectId), rejectedBy: input.rejectedBy, rejectedAt: input.occurredAt, ...(input.authorization === undefined ? {} : { authorization: input.authorization }) });
+export async function rejectProposal(libraryRoot: string, input: { readonly key: string; readonly proposedAt: string; readonly rejectedBy: string; readonly rejectionReason?: string } & WorkspaceMutationOptions): Promise<ProposalWrite> {
+  const delta = rejectDelta({ key: input.key, proposedAt: input.proposedAt, ...scopeOf(input.configurationProjectId), rejectedBy: input.rejectedBy, rejectedAt: input.occurredAt,
+    ...(input.rejectionReason === undefined ? {} : { rejectionReason: input.rejectionReason }), ...(input.authorization === undefined ? {} : { authorization: input.authorization }) });
   const committed = await appendEvents(libraryRoot, [delta], input);
   return { proposal: recordedProposal(committed, input.key, input.configurationProjectId)!, state: committed };
 }
@@ -401,9 +432,10 @@ export interface ProposalApproval {
 }
 
 /**
- * Approve one pending proposal (Atelier's; the CLI runs it for Atelier only): write the change it
- * names and remove it, in one append, recorded with surface atelier and decidedIn
- * proposal:<key>@<proposedAt> in this library (Q5). A rule's change goes through enableRule or
+ * Approve one pending proposal: write the change it names and remove it, in one append. With no
+ * explicit authorization, record Atelier's surface and decidedIn proposal:<key>@<proposedAt> in this
+ * library (Q5); a caller that has verified an Owner decision may supply that authorization. A rule's
+ * change goes through enableRule or
  * disableRule, which write AGENTS.md first and put it back when the append fails, so the file, the
  * records and the settlement change together or not at all (Q24).
  *

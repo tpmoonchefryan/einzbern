@@ -22,11 +22,11 @@ async function register(libraries, invoke) {
   return ids;
 }
 
-export async function registerLibraries(libraries, env) {
+export async function registerLibraries(libraries, env, cliPath = process.env.TCRN_WORKFLOW_CLI) {
   // An explicitly overridden CLI keeps its process boundary and wrapper semantics.
-  if (process.env.TCRN_WORKFLOW_CLI) {
+  if (cliPath) {
     return register(libraries, async (args) => {
-      const { stdout } = await execFileAsync(process.execPath, [process.env.TCRN_WORKFLOW_CLI, ...args], { env: { ...process.env, ...env }, maxBuffer: 32e6 });
+      const { stdout } = await execFileAsync(process.execPath, [cliPath, ...args], { env: { ...process.env, ...env }, maxBuffer: 32e6 });
       return JSON.parse(stdout);
     });
   }

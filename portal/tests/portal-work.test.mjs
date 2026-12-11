@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
+import { runHookEvent } from "../../scripts/einzbern-hook.mjs";
 import { canonicalDocumentBytes } from "../../scripts/lib/canonical-json.mjs";
 // Tests in this file run sequentially; Node isolates each file in a process.
-import { LARGE_STORIES, appendHistoricalAttestationEnable, assert, cli, join, largeLibrary, pageOf, pagedWork, portalRoot, readBoot, readFile, readOptions, request, rm, scratch, startPortal, test, unordered, workPagesHarness, writeFile, writeOptions } from "./portal-support.mjs";
+import { LARGE_STORIES, TEST_ACTOR, appendHistoricalAttestationEnable, assert, cli, join, largeLibrary, mkdir, pageOf, pagedWork, portalRoot, readBoot, readFile, readOptions, request, rm, scratch, startPortal, test, unordered, workPagesHarness, writeFile, writeOptions } from "./portal-support.mjs";
 
 
 
@@ -10,15 +12,8 @@ import { LARGE_STORIES, appendHistoricalAttestationEnable, assert, cli, join, la
 // concept explanation -- the copy TCRN-CROSS-SUB-412 wrote for the live-body count -- leave all five
 // languages, and no text there still names the key.
 test("SUB-310 R17 (MIN-238 D1): the retired knowledge total setting has no copy left, in any language", async () => {
-  const sandbox = {};
-  new Function("window", await readFile(join(portalRoot, "locales.js"), "utf8"))(sandbox);
-  assert.deepEqual(Object.keys(sandbox.PORTAL_LOCALES).sort(), ["en", "fr", "ja", "ko", "zh-CN"]);
-  for (const [locale, table] of Object.entries(sandbox.PORTAL_LOCALES)) {
-    for (const key of ["setting.knowledge.aggregateBytes.label", "setting.knowledge.aggregateBytes.description", "concept.setting.knowledge.aggregateBytes"]) {
-      assert.equal(Object.hasOwn(table, key), false, `${locale} ${key}`);
-    }
-    assert.deepEqual(Object.entries(table).filter(([key, text]) => `${key} ${text}`.includes("knowledge.aggregateBytes")).map(([key]) => key), [], locale);
-  }
+  const { messages } = await import("../atelier/copy.mjs");
+  assert.doesNotMatch(JSON.stringify(messages), /knowledge\.aggregateBytes/u);
 });
 
 
@@ -187,7 +182,6 @@ test("STORY-366: the article endpoint is refused while the native article stays 
   const { page, boot } = await readBoot(url);
   assert.doesNotMatch(page, /data-page="articles"/u);
   assert.doesNotMatch(page, /article-form|knowledge-article-create/iu);
-  assert.match(page, /data-workspace-tab="knowledge"/u);
   const knowledge = await request(url, "/api/knowledge", readOptions(boot.token));
   const article = knowledge.body.records.find((record) => record.subject === "Agent article");
   assert.ok(article, "the native article must remain in the knowledge index");
@@ -217,37 +211,13 @@ test("STORY-366: the article endpoint is refused while the native article stays 
 
 
 
-// TCRN-CROSS-SUB-423 (STORY-513 R2; MIN-238 D3): the gate page's cover input, its cover column and the
-// column's add and remove buttons say what a cover is, in all five languages: a path glob or a work id,
-// the two forms `gates-config-set --covers` takes (docs/wiki/Gates.md). None says any more that a cover
-// is a path, and the page's own text before a language applies is the English copy.
-test("SUB-423 (STORY-513 R2, MIN-238 D3): the cover input, the cover column and its add and remove buttons say a path glob or a work id, in every language", async () => {
-  const source = await readFile(join(portalRoot, "index.html"), "utf8");
-  assert.match(source, /data-i18n="gates\.coversInput">[^<]*<\/span><textarea [^>]*name="covers"/u, "the cover input is labelled by gates.coversInput");
-  assert.match(source, /data-ui="gate-config-table"[^>]*>[\s\S]*?role="columnheader" data-i18n="gates\.columnCovers"/u, "the cover column is headed by gates.columnCovers");
-  assert.match(source, /data-gate-add-cover>\$\{esc\(t\("gates\.addCover"\)\)\}<\/button>/u, "the add button reads gates.addCover");
-  assert.match(source, /data-gate-remove-cover aria-label="\$\{esc\(t\("gates\.removeCover"\)\)\}"/u, "the remove button is named by gates.removeCover");
-  const sandbox = {};
-  new Function("window", await readFile(join(portalRoot, "locales.js"), "utf8"))(sandbox);
-  for (const key of ["gates.coversInput", "gates.columnCovers"]) {
-    const fallback = source.match(new RegExp(`data-i18n="${key.replace(".", "\\.")}">([^<]*)<`, "u"))?.[1];
-    assert.equal(fallback, sandbox.PORTAL_LOCALES.en[key], `${key}: the page's own text is the English copy`);
-  }
-  const terms = {
-    en: { says: /path glob or (?:a )?work id/u, retired: /covered path|Remove path/iu },
-    "zh-CN": { says: /路径 glob 或 work id/u, retired: /覆盖路径|移除路径/u },
-    ja: { says: /パスの glob または work id/u, retired: /対象パス|パスを削除/u },
-    ko: { says: /경로 glob 또는 work id/u, retired: /대상 경로|경로 제거/u },
-    fr: { says: /glob de chemin ou (?:un )?work id/u, retired: /Chemins couverts|Ajouter un chemin|Retirer le chemin/u },
-  };
-  assert.deepEqual(Object.keys(sandbox.PORTAL_LOCALES).sort(), Object.keys(terms).sort());
-  for (const [locale, { says, retired }] of Object.entries(terms)) {
-    for (const key of ["gates.coversInput", "gates.columnCovers", "gates.addCover", "gates.removeCover"]) {
-      const text = sandbox.PORTAL_LOCALES[locale][key];
-      assert.match(text, says, `${locale} ${key}`);
-      assert.doesNotMatch(text, retired, `${locale} ${key}`);
-    }
-  }
+test("the new gate cover label describes paths and work IDs in all supported languages", async () => {
+  const { languages, translator } = await import("../atelier/copy.mjs");
+  const copy = languages.map(({ id }) => translator(id)("gateCoverage"));
+  assert.match(copy[0], /Path glob or work ID/u);
+  assert.match(copy[1], /路径 glob 或工单编号/u);
+  for (const text of copy) assert.match(text, /glob/iu);
+  assert.equal(new Set(copy).size, languages.length);
 });
 
 
@@ -312,7 +282,7 @@ test("INIT068: typed drafts share CLI data, preserve empty completion, and rejec
     const expected = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", kind, "--variant", variant], fixture.deviceEnv);
     const result = await request(url, `/api/work/draft?projectId=${fixture.projectId}&kind=${kind}&variant=${variant}`, readOptions(boot.token));
     assert.equal(result.body.ok, true);
-    for (const field of ["content", "missing", "contentTemplate", "contentPolicy", "contentRolloutReadiness", "inheritedContext"]) assert.deepEqual(result.body[field], expected[field]);
+    for (const field of ["content", "missing", "contentTemplate", "contentPolicy", "contentRolloutReadiness", "inheritedContext", "openingGuidance"]) assert.deepEqual(result.body[field], expected[field]);
     assert.equal(Object.hasOwn(result.body.content, "completion"), false);
     assert.ok(result.body.missing.includes("sources"));
     assert.ok(result.body.missing.includes("acceptance"));
@@ -374,4 +344,336 @@ test("INIT068: native content saves with admitted binding, reads back canonicall
   const stale = (await request(url, "/api/work/content", writeOptions(boot.token, "POST", { id: saved.record.id, revision: saved.record.revision, content: { ...content, body: "stale replacement" } }))).body;
   assert.equal(stale.ok, false);
   assert.deepEqual((await cli(["work-show", "--workspace", fixture.workspace, "--id", saved.record.id], fixture.deviceEnv)).content, content);
+});
+
+test("INIT-004: validation requires candidate-bound typed Owner visual evidence and reads it back", async t => {
+  const fixture = await scratch("init004-portal-validation-evidence-", "INIT004-VALIDATION-EVIDENCE");
+  const actor = "owner:portal-fixture";
+  const at = (second) => `2026-08-11T15:02:${String(second).padStart(2, "0")}Z`;
+  const initiative = await cli(["work-create", "--workspace", fixture.workspace, "--at", at(1), "--project-id", fixture.projectId, "--external-key", "INIT004-EVIDENCE-INIT", "--kind", "Initiative", "--status", "active", "--title", "Evidence initiative", "--actor", actor], fixture.deviceEnv);
+  const epic = await cli(["work-create", "--workspace", fixture.workspace, "--at", at(2), "--project-id", fixture.projectId, "--external-key", "INIT004-EVIDENCE-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--status", "active", "--title", "Evidence epic", "--actor", actor], fixture.deviceEnv);
+  const draft = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", "Story", "--parent-id", epic.record.id], fixture.deviceEnv);
+  const templatePath = join(fixture.base, "minimum-story.json");
+  await writeFile(templatePath, canonicalDocumentBytes(draft.contentTemplate));
+  const admitted = await cli(["template-admit", "--workspace", fixture.workspace, "--at", at(3), "--template", templatePath, "--owner", actor], fixture.deviceEnv);
+  const externalKey = "INIT004-EVIDENCE-STORY";
+  const storyId = `work:${createHash("sha256").update(`work\0${externalKey}`, "utf8").digest("hex").slice(0, 24)}`;
+  const machineRef = { workId: storyId, requirementId: "MACHINE", version: 1 };
+  const visualRef = { workId: storyId, requirementId: "VISUAL", version: 1 };
+  const candidate = "fixture-candidate-004";
+  const content = {
+    ...draft.content,
+    goal: "Verify actual evidence.", scope: "An isolated API fixture.", body: "Evidence fixture.",
+    sources: [{ id: "SOURCE", kind: "user-request", locator: "fixture:request", version: "1", extraction: "complete", text: "Bind all evidence to this work item's acceptance." }],
+    requirements: [
+      { id: "MACHINE", version: 1, text: "The current candidate is identified.", sourceIds: ["SOURCE"], shared: false, disposition: "required" },
+      { id: "VISUAL", version: 1, text: "The Owner visually inspects the dialog.", sourceIds: ["SOURCE"], shared: false, disposition: "required" },
+    ],
+    acceptance: [
+      { id: "A-MACHINE", version: 1, requirement: machineRef, scenario: "candidate identity", expected: "current candidate is explicit", method: "machine readback" },
+      { id: "A-VISUAL", version: 1, requirement: visualRef, scenario: "Owner visual review", expected: "Owner confirms the actual dialog", method: "Owner visual review" },
+    ],
+    evidence: [
+      { acceptanceId: "A-MACHINE", acceptanceVersion: 1, requirement: machineRef, codeVersion: candidate, locator: "artifact://fixture/candidate", actual: "Candidate fixture-candidate-004 was read from the work record.", outcome: "satisfied", kind: "machine" },
+      { acceptanceId: "A-VISUAL", acceptanceVersion: 1, requirement: visualRef, codeVersion: candidate, locator: "fixture:owner-review-pending", actual: "Owner review is pending.", outcome: "unverified", kind: "owner-visual" },
+    ],
+    completion: { result: "Candidate-bound machine evidence is present; visual evidence is pending.", codeVersion: candidate },
+    details: { ...draft.content.details, behavior: "Candidate-bound evidence is read back.", discretion: "The fixture chooses its own verification text.", evidenceStage: "development", decisionStage: "development" },
+  };
+  const created = await cli(["work-create", "--workspace", fixture.workspace, "--at", at(4), "--project-id", fixture.projectId, "--external-key", externalKey, "--kind", "Story", "--parent-id", epic.record.id, "--status", "active", "--title", "Evidence story", "--template-receipt", JSON.stringify(admitted.receipt), "--content", JSON.stringify(content), "--actor", actor], fixture.deviceEnv);
+  assert.equal(created.record.id, storyId, "the evidence references the engine's deterministic work id");
+  const story = created.record;
+  const { child, url } = await startPortal({ ...fixture, env: { TCRN_PORTAL_ACTOR: actor } });
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const pending = await cli(["work-transition", "--workspace", fixture.workspace, "--at", at(5), "--id", story.id, "--status", "pending-validate", "--expected-revision", String(story.revision), "--actor", actor], fixture.deviceEnv);
+  await cli(["work-transition", "--workspace", fixture.workspace, "--at", at(6), "--id", epic.record.id, "--status", "pending-validate", "--expected-revision", String(epic.record.revision), "--actor", actor], fixture.deviceEnv);
+  const missing = await request(url, "/api/work/validation", writeOptions(boot.token, "POST", { id: story.id, revision: pending.record.revision, status: "validated", summary: "Summary cannot stand in for Owner visual evidence." }));
+  assert.deepEqual([missing.response.status, missing.body.reasonCode], [409, "WORK_CONTENT_INCOMPLETE"]);
+  const work = (await request(url, `/api/work/content?id=${encodeURIComponent(story.id)}`, readOptions(boot.token))).body;
+  const invalidCandidate = await request(url, "/api/work/validation", writeOptions(boot.token, "POST", { id: story.id, revision: work.record.revision, status: "validated", summary: "Explicit but wrong candidate.", evidence: [{ acceptanceId: "A-VISUAL", acceptanceVersion: 1, requirement: visualRef, codeVersion: "wrong-candidate", locator: "artifact://fixture/owner-review.png", actual: "Owner saw the expected dialog.", outcome: "satisfied", kind: "owner-visual" }] }));
+  assert.deepEqual([invalidCandidate.response.status, invalidCandidate.body.reasonCode], [409, "WORK_CONTENT_INCOMPLETE"]);
+  const explicitEvidence = { acceptanceId: "A-VISUAL", acceptanceVersion: 1, requirement: visualRef, codeVersion: candidate, locator: "artifact://fixture/owner-review.png", actual: "Owner visually inspected the dialog and confirmed the displayed acceptance text.", outcome: "satisfied", kind: "owner-visual" };
+  const validated = await request(url, "/api/work/validation", writeOptions(boot.token, "POST", { id: story.id, revision: work.record.revision, status: "validated", summary: "Validation uses candidate-bound structured evidence.", evidence: [explicitEvidence] }));
+  assert.equal(validated.response.status, 200, JSON.stringify(validated.body));
+  assert.deepEqual([validated.body.evidence.persisted, validated.body.evidence.candidate, validated.body.evidence.acceptanceIds], [true, candidate, ["A-VISUAL"]]);
+  assert.equal(validated.body.evidence.readback[0].meaningDigest?.length, 64, "the returned digest is the engine's readback binding");
+  const receipt = validated.body.atelierReceipt;
+  const latestEvents = receipt ? null : await cli(["event-list", "--workspace", fixture.workspace, "--limit", "12", "--newest-first", "true"], fixture.deviceEnv);
+  assert.ok(receipt, JSON.stringify({ validation: validated.body, events: latestEvents?.records }));
+  assert.deepEqual([receipt.schemaVersion, receipt.workspaceId, receipt.actorId, receipt.actorSource, receipt.surface, receipt.surfaceSource, receipt.operation], ["atelier.activity-receipt.v1", (await cli(["status", "--workspace", fixture.workspace], fixture.deviceEnv)).workspaceId, actor, "portal-invocation-context", "atelier", "portal-write-context", "work.updated"]);
+  assert.equal(receipt.reasonCode, "WORKSPACE_COMMAND_COMPLETED");
+  assert.match(receipt.receiptDigest, /^[a-f0-9]{64}$/u);
+  assert.deepEqual([receipt.before.id, receipt.before.status, receipt.before.revision, receipt.after.id, receipt.after.status, receipt.after.revision], [story.id, work.record.status, validated.body.evidence.revision, story.id, "done", validated.body.record.revision]);
+  assert.ok(receipt.event.id && receipt.event.eventHash && receipt.event.payloadHash && receipt.event.streamId);
+  const readback = await request(url, `/api/work/content?id=${encodeURIComponent(story.id)}`, readOptions(boot.token));
+  const persisted = readback.body.content.evidence.find(entry => entry.acceptanceId === "A-VISUAL");
+  assert.deepEqual([readback.body.record.status, persisted.codeVersion, persisted.acceptanceVersion, persisted.kind, persisted.outcome], ["validated", candidate, 1, "owner-visual", "satisfied"]);
+  const activity = await request(url, `/api/activity?q=${encodeURIComponent(story.id)}`, readOptions(boot.token));
+  const actual = activity.body.records.find((event) => event.id === receipt.event.id);
+  assert.deepEqual(actual?.atelierReceipt, receipt, "activity carries the same retained receipt for the exact event identity");
+  const original = activity.body.records.find((event) => event.payload?.operation === "work.created" && event.payload?.record?.id === story.id);
+  assert.ok(original && !Object.hasOwn(original, "atelierReceipt"), "older raw events remain separate when they have no retained write receipt");
+});
+
+test("INIT-004: recall preview reports hook usage from the same snapshot without exposing injected text", async t => {
+  const fixture = await scratch("init004-portal-recall-preview-", "INIT004-RECALL-PREVIEW");
+  await cli(["knowledge-init", "--workspace", fixture.workspace, "--acknowledge-disposable", "true"], fixture.deviceEnv);
+  const oldMinute = await cli(["minutes-record", "--workspace", fixture.workspace, "--at", "2026-08-11T15:06:02Z", "--project-id", fixture.projectId,
+    "--external-key", "INIT004-RECALL-OLD", "--title", "Manticore amber staging decision", "--summary", "Manticore staging stays amber in vault seven.",
+    "--decisions", "Keep the manticore staging route amber in vault seven.", "--actor", "owner:recall-fixture"], fixture.deviceEnv);
+  const successor = await cli(["minutes-record", "--workspace", fixture.workspace, "--at", "2026-08-11T15:06:03Z", "--project-id", fixture.projectId,
+    "--external-key", "INIT004-RECALL-SUCCESSOR", "--title", "Manticore cobalt staging decision", "--summary", "Manticore staging moves to cobalt in vault nine.",
+    "--decisions", "Move the manticore staging route to cobalt in vault nine.", "--supersedes", "INIT004-RECALL-OLD#D1=D1", "--actor", "owner:recall-fixture"], fixture.deviceEnv);
+  await cli(["knowledge-capture", "--workspace", fixture.workspace, "--at", "2026-08-11T15:06:04Z", "--scope", "project", "--project-id", fixture.projectId,
+    "--external-key", "INIT004-RECALL-CARD", "--subject", "Aurora message ledger", "--summary", "Recall budget evidence for the Atelier hook.",
+    "--snippet", "A same-snapshot query should find this lesson.", "--tags", "recall,atelier", "--accountable-owner-id", "owner:recall-fixture",
+    "--source-references", oldMinute.id,
+    "--body", "PRIVATE_BODY_SENTINEL_004: detailed recall notes stay out of preview."], fixture.deviceEnv);
+  const callsFile = join(fixture.base, "recall-calls.jsonl");
+  const wrapper = join(fixture.base, "recall-wrapper.mjs");
+  const wrapperText = [
+    'import { appendFileSync } from "node:fs";',
+    'import { spawnSync } from "node:child_process";',
+    `const actual = ${JSON.stringify(join(portalRoot, "..", "scripts", "einzbern.mjs"))};`,
+    'const args = process.argv.slice(2);',
+    'if (args[0] === "recall") appendFileSync(process.env.TCRN_RECALL_CALLS, JSON.stringify({ at: args[args.indexOf("--at") + 1], view: args.includes("--view") ? args[args.indexOf("--view") + 1] : "full" }) + "\\n");',
+    'const child = spawnSync(process.execPath, [actual, ...args], { encoding: "utf8" });',
+    'if (child.stdout) process.stdout.write(child.stdout);',
+    'if (child.stderr) process.stderr.write(child.stderr);',
+    'process.exitCode = child.status ?? 1;',
+  ].join("\n");
+  await writeFile(wrapper, wrapperText, "utf8");
+  const { child, url } = await startPortal({ ...fixture, env: { TCRN_WORKFLOW_CLI: wrapper, TCRN_RECALL_CALLS: callsFile } });
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const metadataOnly = await request(url, "/api/settings", writeOptions(boot.token, "POST", {
+    libraryId: boot.library.libraryId, libraryPath: fixture.workspace, key: "retrieval.metadataOnly", value: "true",
+  }));
+  assert.equal(metadataOnly.response.status, 200, JSON.stringify(metadataOnly.body));
+  assert.ok(metadataOnly.body.atelierReceipt?.event?.eventHash, "metadata-only mode is written through the governed Atelier API");
+  const query = "Aurora message ledger recall budget";
+  const preview = await request(url, "/api/recall/preview", writeOptions(boot.token, "POST", { query }));
+  assert.equal(preview.response.status, 200, JSON.stringify(preview.body));
+  const calls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(calls.map((entry) => entry.view).sort(), ["full", "preview"]);
+  assert.equal(calls[0].at, calls[1].at, "preview and hook rendering use one instant");
+  const common = ["recall", "--workspace", fixture.workspace, "--at", calls[0].at, "--query", query, "--project-id", fixture.projectId];
+  const [enginePreview, hook] = await Promise.all([
+    cli([...common, "--view", "preview"], fixture.deviceEnv),
+    cli(common, fixture.deviceEnv),
+  ]);
+  assert.deepEqual([preview.body.workspaceId, preview.body.version, preview.body.headEventHash], [hook.workspaceId, hook.version, hook.headEventHash]);
+  assert.deepEqual([preview.body.workspaceId, preview.body.version, preview.body.headEventHash], [enginePreview.workspaceId, enginePreview.version, enginePreview.headEventHash]);
+  assert.deepEqual([preview.body.candidates, preview.body.nearMisses, preview.body.threshold, preview.body.tau], [enginePreview.candidates, enginePreview.nearMisses, enginePreview.threshold, enginePreview.tau]);
+  assert.equal(preview.body.perPromptBytes, hook.perPromptBytes);
+  assert.ok(preview.body.candidates.some((candidate) => candidate.key === "INIT004-RECALL-SUCCESSOR"), "metadata preview includes the successor candidate");
+  assert.ok(hook.context.some((line) => line.includes(successor.id)), "the actual hook receives that same successor candidate");
+  assert.equal(preview.body.candidates.length, enginePreview.candidates.length);
+  assert.equal(preview.body.injectedBytes, Buffer.byteLength(hook.context.join("\n"), "utf8"));
+  assert.equal(preview.body.injectionNeeded, hook.context.length > 0);
+  assert.equal(preview.body.injectionReasonCode, hook.reasonCode);
+  const invokePromptHook = async () => {
+    const prior = { EINZBERN_HOME: process.env.EINZBERN_HOME, EINZBERN_HOST: process.env.EINZBERN_HOST };
+    process.env.EINZBERN_HOME = fixture.deviceEnv.EINZBERN_HOME;
+    process.env.EINZBERN_HOST = "codex";
+    try {
+      return await runHookEvent({ event: "user-prompt-submit", libraryPath: fixture.workspace, cwd: fixture.proseRoot, payload: { prompt: query } });
+    } finally {
+      for (const [key, value] of Object.entries(prior)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+  const actual = JSON.parse(await invokePromptHook()).hookSpecificOutput;
+  assert.equal(actual.hookEventName, "UserPromptSubmit");
+  assert.equal(actual.additionalContext, hook.context.join("\n"));
+  assert.equal(preview.body.injectedBytes, Buffer.byteLength(actual.additionalContext, "utf8"), "the Portal metric matches the actual prompt hook's formatted and truncated lines");
+  assert.equal(Object.hasOwn(preview.body, "context"), false);
+  assert.equal(JSON.stringify(preview.body).includes("PRIVATE_BODY_SENTINEL_004"), false);
+
+  const budgetWrite = await request(url, "/api/settings", writeOptions(boot.token, "POST", {
+    libraryId: boot.library.libraryId, libraryPath: fixture.workspace, key: "injection.perPromptBytes", value: "1",
+  }));
+  assert.equal(budgetWrite.response.status, 200, JSON.stringify(budgetWrite.body));
+  await writeFile(callsFile, "", "utf8");
+  const constrained = await request(url, "/api/recall/preview", writeOptions(boot.token, "POST", { query }));
+  assert.equal(constrained.response.status, 200, JSON.stringify(constrained.body));
+  const constrainedCalls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(constrainedCalls.map((entry) => entry.view).sort(), ["full", "preview"]);
+  assert.equal(constrainedCalls[0].at, constrainedCalls[1].at);
+  const constrainedHook = await cli(["recall", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", constrainedCalls[0].at, "--query", query], fixture.deviceEnv);
+  assert.equal(constrained.body.perPromptBytes, 1);
+  assert.equal(constrained.body.injectedBytes, Buffer.byteLength(constrainedHook.context.join("\n"), "utf8"));
+  assert.equal(constrained.body.injectionNeeded, constrainedHook.context.length > 0);
+  assert.deepEqual([constrained.body.workspaceId, constrained.body.version, constrained.body.headEventHash], [constrainedHook.workspaceId, constrainedHook.version, constrainedHook.headEventHash]);
+  assert.equal(await invokePromptHook(), null);
+  assert.equal(constrained.body.injectedBytes, 0, "the isolated one byte budget admits no hook line");
+  assert.equal(Object.hasOwn(constrained.body, "context"), false);
+});
+
+test("INIT-004: work and minute APIs expose relation and title-search read models", async t => {
+  const fixture = await scratch("init004-portal-relations-minutes-", "INIT004-RELATIONS-MINUTES");
+  const parent = await cli(["work-create", "--workspace", fixture.workspace, "--at", "2026-08-11T15:03:00Z", "--project-id", fixture.projectId, "--external-key", "INIT004-REL-PARENT", "--kind", "Initiative", "--title", "Relations parent"], fixture.deviceEnv);
+  const child = await cli(["work-create", "--workspace", fixture.workspace, "--at", "2026-08-11T15:03:01Z", "--project-id", fixture.projectId, "--external-key", "INIT004-REL-CHILD", "--kind", "Epic", "--parent-id", parent.record.id, "--title", "Relations child"], fixture.deviceEnv);
+  const decisionsFile = join(fixture.base, "decision-metadata.json");
+  await writeFile(decisionsFile, JSON.stringify([{ text: "Keep the underlying relation projection.", title: "Projection decision", tags: ["independentuniquetag"] }]), "utf8");
+  const minute = await cli(["minutes-record", "--workspace", fixture.workspace, "--at", "2026-08-11T15:03:02Z", "--project-id", fixture.projectId, "--external-key", "INIT004-MINUTE-001", "--title", "Portal title search unique 004", "--summary", "A minutes title probe.", "--decisions-file", decisionsFile, "--actor", "owner:portal-fixture"], fixture.deviceEnv);
+  const { child: portalChild, url } = await startPortal(fixture);
+  t.after(async () => { if (portalChild.exitCode === null) { const exited = new Promise(resolve => portalChild.once("exit", resolve)); portalChild.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const work = await request(url, "/api/work", readOptions(boot.token));
+  const childRead = work.body.records.find(record => record.id === child.record.id);
+  assert.deepEqual(childRead.relations.forward.parent, parent.record.id);
+  const parentRead = work.body.records.find(record => record.id === parent.record.id);
+  assert.deepEqual(parentRead.relations.reverse.blocks, []);
+  const minutes = await request(url, "/api/minutes?q=Portal%20title%20search%20unique%20004", readOptions(boot.token));
+  assert.equal(minutes.body.records.some(record => record.id === minute.id && record.title === "Portal title search unique 004"), true);
+  const taggedMinutes = await request(url, "/api/minutes?q=independentuniquetag", readOptions(boot.token));
+  assert.equal(taggedMinutes.response.status, 200, JSON.stringify(taggedMinutes.body));
+  assert.deepEqual([taggedMinutes.body.total, taggedMinutes.body.records[0]?.id, taggedMinutes.body.records[0]?.decisions[0]?.tags],
+    [1, minute.id, ["independentuniquetag"]], "decision tags are searchable and return the matching minute record");
+  const evidenceDirectory = process.env.TCRN_MEMORY_INTEGRITY_EVIDENCE_DIR;
+  if (evidenceDirectory) {
+    await mkdir(evidenceDirectory, { recursive: true });
+    await writeFile(`${evidenceDirectory}/minutes-search-api.json`, `${JSON.stringify({
+      minute: { id: minute.id, storedDecision: minute.decisions?.[0] ?? null },
+      requests: [
+        { method: "GET", path: "/api/minutes?q=Portal%20title%20search%20unique%20004", status: minutes.response.status, body: minutes.body },
+        { method: "GET", path: "/api/minutes?q=independentuniquetag", status: taggedMinutes.response.status, body: taggedMinutes.body },
+      ],
+    }, null, 2)}\n`, "utf8");
+  }
+});
+
+test("STORY-030: minutes search respects the live metadata-only retrieval setting", async t => {
+  const fixture = await scratch("init004-minute-retrieval-", "INIT004-MINUTE-RETRIEVAL");
+  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const title = "SaffronRook";
+  const externalKey = "INIT004-MINUTE-208";
+  const decision = { title: "AzuriteFalcon", tags: ["HeliotropeIbis"], text: "ViridianOsprey" };
+  const summary = "MoonstoneFinch";
+  const decisionsFile = join(fixture.base, "decisions.json");
+  await writeFile(decisionsFile, JSON.stringify([decision]), "utf8");
+  const minute = await cli(["minutes-record", "--workspace", fixture.workspace, "--project-id", fixture.projectId,
+    "--at", "2026-08-11T15:03:02Z", "--external-key", externalKey, "--title", title,
+    "--summary", summary, "--decisions-file", decisionsFile, "--actor", TEST_ACTOR], fixture.deviceEnv);
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => {
+    const exited = new Promise(resolve => child.once("exit", resolve));
+    if (child.kill()) await exited;
+  });
+  const { boot } = await readBoot(url);
+  const assertSearch = async (query, ids) => {
+    const result = await request(url, `/api/minutes?status=valid&q=${encodeURIComponent(query)}`, readOptions(boot.token));
+    assert.equal(result.response.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.total, ids.length, query);
+    assert.deepEqual(result.body.records.map(record => record.id), ids, query);
+  };
+
+  await assertSearch(decision.text, [minute.id]);
+  await assertSearch(summary, [minute.id]);
+  const enabled = await request(url, "/api/settings", writeOptions(boot.token, "POST", {
+    key: "retrieval.metadataOnly", value: "true",
+  }));
+  assert.equal(enabled.response.status, 200, JSON.stringify(enabled.body));
+
+  for (const query of [title, externalKey, minute.id, `${minute.id}#D1`, decision.title, ...decision.tags]) {
+    await assertSearch(query, [minute.id]);
+  }
+  for (const query of [decision.text, summary, "PewterOkapi"]) await assertSearch(query, []);
+  const detail = await request(url, `/api/minutes/detail?id=${encodeURIComponent(minute.id)}`, readOptions(boot.token));
+  assert.equal(detail.response.status, 200, JSON.stringify(detail.body));
+  assert.equal(detail.body.record.decisions[0].text, decision.text);
+
+  const reset = await request(url, "/api/settings", writeOptions(boot.token, "POST", {
+    key: "retrieval.metadataOnly", reset: true,
+  }));
+  assert.equal(reset.response.status, 200, JSON.stringify(reset.body));
+  await assertSearch(decision.text, [minute.id]);
+  await assertSearch(summary, [minute.id]);
+});
+
+test("INIT-004 Stories044/046: filtered work and durable personal activity retain the selected records", async t => {
+  const fixture = await scratch("init004-memory-integrity-", "INIT004-MEMORY-INTEGRITY");
+  await appendHistoricalAttestationEnable(fixture.workspace, { occurredAt: "2026-08-11T15:00:03Z", actorId: "owner:archive-admin" });
+  const decisionWords = ["albatross", "badger", "crane", "dolphin", "egret", "falcon", "gecko", "heron", "ibis", "jackal", "kingfisher", "lemur", "manatee", "newt", "ocelot", "puffin", "quokka", "raven", "salamander", "tapir", "urchin", "vulture", "walrus", "xerus", "yak", "zebra"];
+  for (let index = 0; index < 26; index += 1) {
+    await cli(["minutes-record", "--workspace", fixture.workspace, "--at", `2026-12-01T00:${String(index).padStart(2, "0")}:00Z`,
+      "--project-id", fixture.projectId, "--external-key", `INIT004-ARCHIVE-${String(index).padStart(2, "0")}`,
+      "--title", `Asterquartz archive title ${index}`, "--summary", `Decision record ${index}.`, "--decisions", `Archive ${decisionWords[index]}.`,
+      "--actor", index % 2 === 0 ? TEST_ACTOR : "owner:archive-other"], fixture.deviceEnv);
+  }
+  const nativeActorEvents = await cli(["event-list", "--workspace", fixture.workspace, "--limit", "24", "--newest-first", "true", "--search", TEST_ACTOR], fixture.deviceEnv);
+  assert.ok(nativeActorEvents.records.some(record => record.payload?.actor === TEST_ACTOR), "native search finds actor-attributed writes");
+  let portal = await startPortal(fixture);
+  const portals = [portal];
+  t.after(async () => {
+    for (const instance of portals) if (!instance.child.killed && instance.child.exitCode === null) {
+      const exited = new Promise(resolve => instance.child.once("exit", resolve)); instance.child.kill(); await exited;
+    }
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const { boot } = await readBoot(portal.url);
+  const page = await request(portal.url, "/api/minutes?q=Asterquartz&offset=24&status=valid", readOptions(boot.token));
+  assert.equal(page.response.status, 200, JSON.stringify(page.body));
+  assert.equal(page.body.total, 26);
+  assert.equal(page.body.records.length, 2, "the title-only search continues after the first 24 matches");
+  const target = page.body.records[0];
+  const deepLink = await request(portal.url, `/api/minutes/detail?id=${encodeURIComponent(target.id)}`, readOptions(boot.token));
+  assert.equal(deepLink.response.status, 200, JSON.stringify(deepLink.body));
+  assert.deepEqual([deepLink.body.record.id, deepLink.body.record.title], [target.id, target.title]);
+  assert.equal(deepLink.body.record.decisions.length, 1, "the direct detail includes the actual decisions");
+
+  const write = await request(portal.url, "/api/settings", writeOptions(boot.token, "POST", {
+    libraryId: boot.library.libraryId, libraryPath: fixture.workspace, key: "injection.perPromptBytes", value: "1601",
+  }));
+  assert.equal(write.response.status, 200, JSON.stringify(write.body));
+  const receiptHash = write.body.atelierReceipt?.event?.eventHash;
+  assert.ok(receiptHash, "the in-process governed write has a process-local receipt");
+  const personal = await request(portal.url, "/api/activity?mine=true&offset=0", readOptions(boot.token));
+  assert.equal(personal.response.status, 200, JSON.stringify(personal.body));
+  assert.ok(personal.body.records.some(record => record.eventHash === receiptHash && record.atelierReceipt), "personal history includes the in-process receipt");
+  assert.ok(personal.body.records.every(record => (record.payload.actor ?? record.payload.actorId) === TEST_ACTOR), "another actor's event is excluded");
+
+  const stopped = new Promise(resolve => portal.child.once("exit", resolve));
+  portal.child.kill();
+  await stopped;
+  portal = await startPortal(fixture);
+  portals.push(portal);
+  const restartedBoot = await readBoot(portal.url);
+  const durable = await request(portal.url, "/api/activity?mine=true&offset=0", readOptions(restartedBoot.boot.token));
+  assert.equal(durable.response.status, 200, JSON.stringify(durable.body));
+  const persisted = durable.body.records.find(record => record.eventHash === receiptHash);
+  assert.ok(persisted, "the event remains in the durable personal history after restart");
+  assert.equal(persisted.atelierReceipt?.actorId, TEST_ACTOR, "the local activity receipt survives a portal restart");
+  const directActivity = await request(portal.url, `/api/activity?mine=true&id=${encodeURIComponent(receiptHash)}`, readOptions(restartedBoot.boot.token));
+  assert.deepEqual([directActivity.response.status, directActivity.body.record?.eventHash, directActivity.body.record?.atelierReceipt?.event?.eventHash],
+    [200, receiptHash, receiptHash], "a mine-scoped detail deep link survives restart with its receipt");
+  const allAfterRestart = await request(portal.url, "/api/activity", readOptions(restartedBoot.boot.token));
+  assert.ok(allAfterRestart.body.records.some(record => record.eventHash === receiptHash), "the original event remains visible in the whole-library stream");
+
+  const otherActor = "owner:archive-other";
+  const otherPortal = await startPortal({ ...fixture, env: { TCRN_PORTAL_ACTOR: otherActor } });
+  portals.push(otherPortal);
+  const otherBoot = await readBoot(otherPortal.url);
+  const otherMine = await request(otherPortal.url, "/api/activity?mine=true", readOptions(otherBoot.boot.token));
+  assert.equal(otherMine.response.status, 200, JSON.stringify(otherMine.body));
+  assert.ok(otherMine.body.records.length > 0 && otherMine.body.records.every(record =>
+    (record.payload?.actor ?? record.payload?.actorId ?? record.atelierReceipt?.actorId) === otherActor),
+  "the persisted receipt cache preserves the active actor's personal scope");
+  assert.equal(otherMine.body.records.some(record => record.eventHash === receiptHash), false);
+  const evidenceDirectory = process.env.TCRN_MEMORY_INTEGRITY_EVIDENCE_DIR;
+  if (evidenceDirectory) {
+    await mkdir(evidenceDirectory, { recursive: true });
+    await writeFile(`${evidenceDirectory}/activity-restart-api.json`, `${JSON.stringify({
+      actor: TEST_ACTOR, eventHash: receiptHash,
+      beforeRestart: { status: personal.response.status, records: personal.body.records },
+      afterRestart: { status: durable.response.status, records: durable.body.records },
+      directAfterRestart: { status: directActivity.response.status, body: directActivity.body },
+      allAfterRestart: { status: allAfterRestart.response.status, containsEvent: allAfterRestart.body.records.some(record => record.eventHash === receiptHash) },
+      otherActor: { actor: otherActor, status: otherMine.response.status, total: otherMine.body.total, containsOriginalActorEvent: otherMine.body.records.some(record => record.eventHash === receiptHash) },
+    }, null, 2)}\n`, "utf8");
+  }
 });

@@ -59,6 +59,8 @@ const CLASSIFIED_PRIVACY_MATCHES = new Set([
   "docs/verification/init053-owner-return-scope-inventory.json\u0000OWNER_PRIVATE_IDENTIFIER\u00001b58b39b82f7665f411664797bcc897a75d9a6222ee4a8c97234493324aab74f\u0000ea08e88222217b0cda6d5021955e9b41313993ca6fe8a768a074bd01a1881ab6",
   "packages/core/src/names.ts\u0000OWNER_PRIVATE_IDENTIFIER\u00001b58b39b82f7665f411664797bcc897a75d9a6222ee4a8c97234493324aab74f\u0000acbbf0306043799672e383fe5bdfc98bfe0a2b1675085c911fce83869dc4a4be",
   "dist/build/packages/core/src/names.js\u0000OWNER_PRIVATE_IDENTIFIER\u00001b58b39b82f7665f411664797bcc897a75d9a6222ee4a8c97234493324aab74f\u00003861c5826071f54b9b552ac3ff993b91181bf9d91d54dcdfd7f0790fc671bd56",
+  "portal/tests/atelier-frontend.test.mjs\u0000EMAIL_IDENTIFIER\u00009c8c943b43ebb35347ba29f97d60d710eb8035978d1ebfbd8e68ed454bbef603\u000052f92ea5de153eb9b71e8d5a4c9143708c4a6f911b6e43c2485778123a515cda",
+  "portal/tests/atelier-frontend.test.mjs\u0000EMAIL_IDENTIFIER\u00009c8c943b43ebb35347ba29f97d60d710eb8035978d1ebfbd8e68ed454bbef603\u0000ba78d99d9dd5ca057a39c0ce12ccf201b4b8b1bcd8755bfc7fe2a49095f3ac32",
   "tests/agents-sections.test.mjs\u0000EMAIL_IDENTIFIER\u0000732c098147f75109ac67eec4b33383fe9495028b44dd9b5c69540f080fa7efd8\u0000ef939f026250ca3b0dbf0951c7928e94cda9948a533bbc7c62d9938429cb85d1",
   "tests/agents-sections.test.mjs\u0000EMAIL_IDENTIFIER\u0000740ad4796e4e6c6060892b0c6776b532663dbf1ad24d624c30539ad9a2242a1d\u00001d61adc8379f3685b9f7e2b47fa9e833b03402b68459b4c142f774a2358a5d89",
   "tests/agents-sections.test.mjs\u0000EMAIL_IDENTIFIER\u0000740ad4796e4e6c6060892b0c6776b532663dbf1ad24d624c30539ad9a2242a1d\u00002f483715784d5afb94936391f64c9d70b217c0385cc84e98c038e72dbe7e820e",
@@ -897,10 +899,19 @@ const REVIEWED_COMMIT_IDENTITY_LINES = new Set([
   "440f297d0f42c14714fea2063ec660f0017f4809\u0000599e975185df05adbdd1d7a7f846beb540317c81d389db525e4f3462585f0aea",
 ]);
 
+// Repair-06's local candidate was committed with a reserved .invalid author address. It is not
+// an account identifier; classify only the exact author and committer lines of that commit.
+// Any other identity, commit, or changed line remains a finding.
+const CLASSIFIED_SYNTHETIC_COMMIT_IDENTITY_LINES = new Set([
+  "db4fe1e478e10355964baecc65ca3d083ed145dc\u0000a3b397a37d408cefad4a568bf78b681964511923221b6f96da378f55aba85c10",
+  "db4fe1e478e10355964baecc65ca3d083ed145dc\u0000b481a9d44418a72e5bdd25a827d9f3549684235cdcbca92fd9b27fe185a1fee4",
+]);
+
 function reviewedCommitIdentity(entry, line) {
   if (entry.kind !== "commit" || !entry.label.startsWith("git-commit:")) return null;
   const object = entry.label.slice("git-commit:".length);
-  if (!REVIEWED_COMMIT_IDENTITY_LINES.has(`${object}\u0000${privacyDigest(line)}`)) return null;
+  const identity = `${object}\u0000${privacyDigest(line)}`;
+  if (!REVIEWED_COMMIT_IDENTITY_LINES.has(identity) && !CLASSIFIED_SYNTHETIC_COMMIT_IDENTITY_LINES.has(identity)) return null;
   const role = /^(author|committer) /u.exec(line)?.[1];
   return role === undefined ? "[ALLOWED_REVIEWED_COMMIT_LINE]" : `${role} [ALLOWED_REVIEWED_COMMIT_IDENTITY]`;
 }

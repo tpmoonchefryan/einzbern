@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isProjectArtifactBinding, resolveProjectArtifactBinding } from "../../core/src/portable-path.js";
 import { MEMORY_LEASE_VARIABLE } from "../../../scripts/lib/memory-budget.mjs";
 import { readWorkContentImpact } from "../../core/src/work-requirements.js";
-import { WORK_ACCEPTANCE_STAGES, workContent, workContentDraft, workContentMissing } from "../../core/src/work-content.js";
+import { WORK_ACCEPTANCE_STAGES, WORK_OPENING_BY_KIND, WORK_OPENING_REUSE, workContent, workContentDraft, workContentMissing } from "../../core/src/work-content.js";
 import type { ContentWorkKind } from "../../core/src/work-content.js";
 import { workContentContext, workContentContextSegment } from "../../core/src/work-content-context.js";
 import { KnowledgeCoreError, readKnowledgeBodies } from "../../core/src/knowledge-core.js";
@@ -202,6 +202,7 @@ import {
   scopedWorkspaceState,
   designConfiguration,
   BUILT_IN_RULES,
+  previewAgentsSectionResolution,
   resolveAgentsSection,
   managedSectionRecordsFor,
   listVariables,
@@ -277,6 +278,7 @@ import {
 import type { CliIo } from "./cli-args.js";
 import { readRecallQuery, runRecallCli, runRecallCommand } from "./recall-fast.js";
 import { checkGateDeclaration, isGateName } from "../../core/src/gates-config.js";
+import { listRulesFromProjectState } from "../../core/src/rules.js";
 import { gateVerificationPlan } from "../../core/src/gates-run.js";
 import { RECALL_FIELD_WEIGHTS } from "../../core/src/recall.js";
 import { recallMetadataOnly } from "../../core/src/recall-inputs.js";
@@ -852,6 +854,7 @@ function workDraft(
   variant?: "standard" | "defect",
 ): Readonly<Record<string, unknown>> {
   const draft = workContentDraft(kind as ContentWorkKind, variant === undefined ? {} : { variant });
+  const opening = WORK_OPENING_BY_KIND[draft.kind];
   const content = kind === "Pack" ? draft : { ...draft, details: {
     ...draft.details, evidenceStage: "", decisionStage: "",
     ...(kind === "Initiative" ? { acceptanceScope: "initiative", decisionStage: "development" } : {}),
@@ -891,11 +894,12 @@ function workDraft(
     template: scopeTemplate,
     optional: true,
     content, missing: [...workContentMissing(content, "write"), ...(contentTemplate === null ? ["configured-template-unavailable"] : [])], inheritedContext,
+    ...(opening === undefined ? {} : { openingGuidance: { ...opening, reuseFirst: WORK_OPENING_REUSE } }),
     ...(kind === "Pack" ? {} : { acceptancePlanning: {
       stages: WORK_ACCEPTANCE_STAGES,
       evidenceStage: "Earliest stage at which each criterion can produce evidence.",
-      decisionStage: "Decision gated by those criteria. Split mixed stages into separate work.",
-      postRelease: "Use a linked follow-up outside the delivery tree. Set details.observationTrigger, verificationOwner and evidenceRecord.",
+      decisionStage: "The decision these criteria gate. Use work with a deadline that can accommodate the evidence.",
+      postRelease: "Keep related observations in the same Initiative when its final acceptance can occur after release. Link later work when the earlier deadline cannot accommodate it. Set details.observationTrigger, verificationOwner and evidenceRecord.",
     } }),
     contentPolicy: policy, contentTemplate,
     contentRolloutReadiness: workContentRolloutReadiness(state, policy?.rollout ?? null, { engineVersion: FRAMEWORK_VERSION, manifestMinEngineVersion: state.library?.minEngineVersion ?? null, requireCurrentBoundary: false }),
@@ -1819,6 +1823,13 @@ function listStatus(values: Readonly<Record<string, string>>): "declared" | "pen
   return status;
 }
 
+function optionalProposalReason(reason: string | undefined): string | undefined {
+  if (reason !== undefined && (!reason.trim() || reason.length > 2000 || !reason.isWellFormed())) {
+    fail("CLI_ARGUMENT_MALFORMED", "reason is non-empty text no longer than 2000 characters");
+  }
+  return reason;
+}
+
 // TCRN-CROSS-STORY-527 (TCRN-CROSS-SUB-478): the library a proposal verb writes and the scope it writes
 // in, found as rule-list finds them: --workspace names the library, else --project or the current
 // directory names a registered project and its library. `needRoot` asks for the project's root as well,
@@ -1977,7 +1988,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   // TCRN-CROSS-STORY-527 (MIN-257 D6, Q6; TCRN-CROSS-SUB-478): a model proposes a gate declaration
   // (--action set, the default, with gates-config-set's flags) or a gate's removal (--action remove);
   // the proposal waits for Atelier and is not a declaration. A model's run is not refused.
-  { name: "gates-config-propose", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "name", required: true, valueKind: "string" }, { name: "action", required: false, valueKind: "string" }, { name: "command", required: false, valueKind: "string" }, { name: "root", required: false, valueKind: "string" }, { name: "repository", required: false, valueKind: "string" }, { name: "covers", required: false, valueKind: "list" }, { name: "required", required: false, valueKind: "boolean" }, { name: "enabled", required: false, valueKind: "boolean" }, { name: "release-only", required: false, valueKind: "boolean" }, { name: "order", required: false, valueKind: "integer" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }, { name: "reuse", required: false, valueKind: "json" }] },
+  { name: "gates-config-propose", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "name", required: true, valueKind: "string" }, { name: "action", required: false, valueKind: "string" }, { name: "command", required: false, valueKind: "string" }, { name: "root", required: false, valueKind: "string" }, { name: "repository", required: false, valueKind: "string" }, { name: "covers", required: false, valueKind: "list" }, { name: "required", required: false, valueKind: "boolean" }, { name: "enabled", required: false, valueKind: "boolean" }, { name: "release-only", required: false, valueKind: "boolean" }, { name: "order", required: false, valueKind: "integer" }, { name: "actor", required: true, valueKind: "string" }, { name: "reason", required: false, valueKind: "string", valueShape: "Optional original proposal reason; distinct from proposal-reject --reason" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }, { name: "reuse", required: false, valueKind: "json" }] },
   { name: "gates-config-remove", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "name", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "gates-config-set", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "name", required: true, valueKind: "string" }, { name: "command", required: false, valueKind: "string" }, { name: "root", required: false, valueKind: "string" }, { name: "repository", required: false, valueKind: "string" }, { name: "covers", required: false, valueKind: "list" }, { name: "required", required: false, valueKind: "boolean" }, { name: "enabled", required: false, valueKind: "boolean" }, { name: "release-only", required: false, valueKind: "boolean" }, { name: "order", required: false, valueKind: "integer" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }, { name: "reuse", required: false, valueKind: "json" }] },
   { name: "gates-plan", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "base", required: false, valueKind: "string" }, { name: "base-by-root", required: false, valueKind: "json" }, { name: "release", required: false, valueKind: "boolean" }, { name: "work-id", required: false, valueKind: "list" }, { name: "project-id", required: false, valueKind: "string" }, { name: "checks-from", required: false, valueKind: "string" }] },
@@ -2041,9 +2052,10 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "project-delete", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "id", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "project-list", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "offset", required: false, valueKind: "integer" }] },
   { name: "project-update", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "id", required: true, valueKind: "string" }, { name: "name", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
-  // TCRN-CROSS-STORY-527 (Q6; TCRN-CROSS-SUB-478): Atelier settles a proposal (see rule-propose below).
+  // TCRN-CROSS-STORY-527 / Issue #55: Atelier settles proposals directly; the CLI accepts an
+  // Owner decision citation, and proposal-reject also supports main's optional rejection reason.
   { name: "proposal-approve", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
-  { name: "proposal-reject", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
+  { name: "proposal-reject", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "reason", required: false, valueKind: "string", valueShape: "Optional rejection reason, persisted with the rejected proposal" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "recall", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "host", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "query", required: true, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "tau", required: false, valueKind: "string" }, { name: "allow-trailing", required: false, valueKind: "boolean" }, { name: "status", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "view", required: false, valueKind: "enum", valueShape: "agent, candidates, or preview (omit for the full tcrn.recall.v1 response)" }] },
   { name: "recall-read", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "refs", required: true, valueKind: "list", valueShape: "comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>" }, { name: "full", required: false, valueKind: "boolean" }] },
   { name: "recover", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
@@ -2054,6 +2066,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "rule-disable", availability: "cli", mutates: true, flags: [{ name: "id", required: true, valueKind: "string" }, { name: "force", required: false, valueKind: "boolean" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "rule-enable", availability: "cli", mutates: true, flags: [{ name: "id", required: true, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "order", required: false, valueKind: "integer" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "rule-list", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "status", required: false, valueKind: "string" }] },
+  { name: "rules-reorder", availability: "cli", mutates: true, flags: [{ name: "orders", required: true, valueKind: "json", valueShape: "JSON array of {id,expectedOrder,order} positions; expectedOrder protects concurrent moves" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "rule-update", availability: "cli", mutates: true, flags: [{ name: "id", required: true, valueKind: "string" }, { name: "title", required: false, valueKind: "string" }, { name: "body", required: false, valueKind: "string" }, { name: "order", required: false, valueKind: "integer" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   // TCRN-CROSS-STORY-527 (MIN-257 D6, Q6; TCRN-CROSS-SUB-478): a model proposes enabling (--action
   // enable, the default, with an optional --order) or disabling a rule; the proposal waits for Atelier
@@ -2063,7 +2076,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "rule-propose", availability: "cli", mutates: true, flags: [{ name: "id", required: true, valueKind: "string" }, { name: "action", required: false, valueKind: "string" }, { name: "order", required: false, valueKind: "integer" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   // TCRN-CROSS-STORY-478 R3 (STORY-483 R2 reuses it): settle a managed section the user changed:
   // overwrite, keep or unmanage; --force overwrites a section the user kept.
-  { name: "rule-resolve", availability: "cli", mutates: true, flags: [{ name: "section", required: true, valueKind: "string" }, { name: "action", required: true, valueKind: "string" }, { name: "force", required: false, valueKind: "boolean" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
+  { name: "rule-resolve", availability: "cli", mutates: true, flags: [{ name: "section", required: true, valueKind: "string" }, { name: "action", required: true, valueKind: "string" }, { name: "force", required: false, valueKind: "boolean" }, { name: "preview", required: false, valueKind: "boolean" }, { name: "expected-preview", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "settings-catalog", availability: "cli", mutates: false, flags: [{ name: "work-content-observation", required: false, valueKind: "json", valueShape: "Optional machine-assembled rollout observation JSON; read-only unauthenticated preview, never persisted or approval" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }] },
   { name: "settings-remove", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "key", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "settings-set", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "key", required: true, valueKind: "string" }, { name: "value", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
@@ -2352,7 +2365,7 @@ const REGISTRY_RESOLVED_VERBS: ReadonlyMap<string, readonly string[]> = new Map(
 // The verbs that take --project or --workspace and, given neither, resolve the project from the current
 // directory (rule-list; TCRN-CROSS-STORY-527's rule-propose, proposal-approve and proposal-reject): the
 // registry does not put a --workspace in front of a --project.
-const PROJECT_OR_LIBRARY_VERBS: ReadonlySet<string> = new Set(["proposal-approve", "proposal-reject", "rule-list", "rule-propose", ...CONFIG_BACKUP_COMMAND_CATALOG.filter(entry => entry.flags.some(flag => flag.name === "project")).map(entry => entry.name)]);
+const PROJECT_OR_LIBRARY_VERBS: ReadonlySet<string> = new Set(["proposal-approve", "proposal-reject", "rule-list", "rule-propose", "rules-reorder", ...CONFIG_BACKUP_COMMAND_CATALOG.filter(entry => entry.flags.some(flag => flag.name === "project")).map(entry => entry.name)]);
 
 function hasFlag(arguments_: readonly string[], name: string): boolean {
   return arguments_.some((argument) => argument === `--${name}` || argument.startsWith(`--${name}=`));
@@ -2983,14 +2996,17 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   // kept. An enabled rule's version follows an explicit overwrite, and an older engine cannot
   // overwrite a version recorded by a newer one. A file it replaces is backed up first.
   if (command === "rule-resolve") {
-    const values = parseArguments(rest, ["project-id", "section", "action", "force", "at", "project", "actor", "timeout-ms"]);
+    const values = parseArguments(rest, ["project-id", "section", "action", "force", "preview", "expected-preview", "at", "project", "actor", "timeout-ms"]);
     required(values, ["section", "action", "at"]);
     const at = values.at ?? "";
     const force = booleanValue(values.force, "force");
     const project = await resolveAgentsProject(values.project ?? process.cwd());
     const section = values.section ?? "";
-    const ruleId = (values.action ?? "") === "overwrite" && section.startsWith("rule:") ? section.slice("rule:".length) : null;
-    const { change, state } = await namingSection(() => withWriteLock(project.libraryPath, at, async () => {
+    const action = (values.action ?? "") as SectionAction;
+    const ruleId = action === "overwrite" && section.startsWith("rule:") ? section.slice("rule:".length) : null;
+    const expectedPreview = values["expected-preview"];
+    if (expectedPreview !== undefined && !/^[0-9a-f]{64}$/u.test(expectedPreview)) fail("CLI_ARGUMENT_MALFORMED", "--expected-preview must be a SHA-256 digest");
+    const checkRuleVersion = async () => {
       if (ruleId !== null) {
         const status = (await listRules({ libraryRoot: project.libraryPath, projectRoot: project.projectRoot, ...await outputConfigurationOptions(values, project) })).find((rule) => rule.id === ruleId);
         if (status !== undefined && status.version !== null && status.recordedVersion !== null && status.recordedVersion > status.version) {
@@ -3001,12 +3017,26 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
           });
         }
       }
+    };
+    if (booleanValue(values.preview, "preview")) {
+      const preview = await namingSection(async () => {
+        await checkRuleVersion();
+        return previewAgentsSectionResolution(project.libraryPath, {
+          projectRoot: project.projectRoot, ...await outputConfigurationOptions(values, project), id: section, action, force, occurredAt: at,
+        });
+      });
+      io.write(canonicalJson({ reasonCode: "MANAGED_SECTION_PREVIEW_READY", ...preview }));
+      return;
+    }
+    const { change, state } = await namingSection(() => withWriteLock(project.libraryPath, at, async () => {
+      await checkRuleVersion();
       const resolved = await resolveAgentsSection(project.libraryPath, {
         projectRoot: project.projectRoot, ...await outputConfigurationOptions(values, project),
         id: section,
-        action: (values.action ?? "") as SectionAction,
+        action,
         force,
         occurredAt: at,
+        ...(expectedPreview === undefined ? {} : { expectedPreview }),
         ...(values.actor ? { actorId: values.actor } : {}),
       });
       let state = resolved.state;
@@ -3068,10 +3098,13 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const libraryId = native.metadata.workspaceId;
     const [registry, selection, roots] = await Promise.all([readRegistry(), readAgentsProjectRootSelection(libraryId), registeredAgentsProjectRoots(libraryId)]);
     const candidate = selection.projectPath ?? (selection.source === "unset" && roots.length === 1 ? roots[0] : undefined);
-    const projectRoot = candidate === undefined ? undefined
+    const selectedRoot = candidate === undefined ? undefined
       : await managedOutputBinding(libraryRoot, candidate, native).then((binding) => binding === "bound" ? candidate : undefined, () => undefined);
-    const outputProjectId = registry.entries.find(entry => entry.libraryId === libraryId && entry.projectPath === projectRoot)?.projectId;
-    const rules = await namingSection(() => listRules({ libraryRoot, ...(projectRoot === undefined ? {} : { projectRoot }), ...(outputProjectId === undefined ? {} : { configurationProjectId: outputProjectId }) }));
+    const outputProjectId = registry.entries.find(entry => entry.libraryId === libraryId && entry.projectPath === selectedRoot)?.projectId;
+    const ruleProjectId = projectId ?? outputProjectId;
+    const projectRoot = ruleProjectId === outputProjectId ? selectedRoot : undefined;
+    const ruleState = ruleProjectId === projectId ? state : await effectiveProjectState(native, ruleProjectId);
+    const rules = await namingSection(() => listRulesFromProjectState(ruleState, projectRoot));
     if (command === "pending-actions") {
       const scopedWork = native.work.filter((entry) => !entry.tombstone && (projectId === undefined || entry.projectId === projectId));
       const workIds = new Set(scopedWork.map((entry) => entry.id));
@@ -3105,9 +3138,10 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       catch (error) { const reason = (error as { reasonCode?: string }).reasonCode; if (reason === undefined) throw error; return { status: "unavailable", reason, source: null }; }
     })();
     io.write(canonicalJson({ reasonCode: "RULE_LIST_READY", schemaVersion: "einzbern.rule-list.v1", projectPath: projectRoot ?? null, projectId: projectId ?? null, outputProjectId: outputProjectId ?? null, libraryPath: libraryRoot,
+      workspaceId: libraryId, version: native.version, headEventHash: native.headEventHash,
       outputBindingStatus: projectRoot === undefined ? "unconfigured" : "bound", dotRuleSources, dotExtensionSource,
       catalog: BUILT_IN_RULES.map((rule) => ({ id: rule.id, version: rule.version, title: rule.title })),
-      rules: rules.map((rule) => ({ ...ruleStatusJson(rule) as Readonly<Record<string, JsonValue>>, source: state.configSources[JSON.stringify(["rule", rule.id])] ?? null })) }));
+      rules: rules.map((rule) => ({ ...ruleStatusJson(rule) as Readonly<Record<string, JsonValue>>, source: ruleState.configSources[JSON.stringify(["rule", rule.id])] ?? null })) }));
     return;
   }
 
@@ -3138,6 +3172,48 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       });
     }));
     writeRuleChange(io, project, change);
+    return;
+  }
+  if (command === "rules-reorder") {
+    const values = parseArguments(rest, ["project-id", "orders", "at", "project", "actor", "timeout-ms"]);
+    required(values, ["orders", "at"]);
+    const parsedOrders = argumentJsonValue(values.orders!, "orders");
+    if (!Array.isArray(parsedOrders) || parsedOrders.some((entry) => entry === null || typeof entry !== "object" || Array.isArray(entry) ||
+        typeof (entry as Record<string, unknown>).id !== "string" || typeof (entry as Record<string, unknown>).expectedOrder !== "number" ||
+        typeof (entry as Record<string, unknown>).order !== "number")) {
+      fail("CLI_ARGUMENT_MALFORMED", "orders");
+    }
+    const orders = parsedOrders as { readonly id: string; readonly expectedOrder: number; readonly order: number }[];
+    const permits = orders.map(({ id }) => assertModelWriteAllowed({ rule: id }, false, process.env));
+    const permit = permits.find((entry) => entry !== undefined);
+    const project = await resolveAgentsProject(values.project ?? process.cwd());
+    const { reorderRules } = await import("../../core/src/rules.js");
+    const change = await namingSection(async () => reorderRules({
+      libraryRoot: project.libraryPath,
+      projectRoot: project.projectRoot,
+      ...await outputConfigurationOptions(values, project),
+      orders,
+      occurredAt: values.at!,
+      ...(values.actor === undefined ? {} : { actorId: values.actor }),
+      ...await writeAuthorization(permit, project.libraryPath),
+    }));
+    io.write(canonicalJson({
+      reasonCode: "RULES_REORDERED",
+      workspaceId: change.state.metadata.workspaceId,
+      version: change.state.version,
+      headEventHash: change.state.headEventHash,
+      ...writtenIdsField(),
+      projectPath: project.projectRoot,
+      libraryPath: project.libraryPath,
+      rules: change.rules.map(ruleStatusJson),
+      action: change.action,
+      result: change.result,
+      written: change.written,
+      backupDir: change.backupPath === null ? null : dirname(change.backupPath),
+      backupPath: change.backupPath,
+      recorded: change.recorded,
+      outputBindingStatus: change.outputBindingStatus,
+    }));
     return;
   }
   if (command === "rule-enable") {
@@ -4706,7 +4782,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       .map((entry) => full ? workListSummary(entry) : search === undefined ? workSummary(entry) : workSearchSummary(entry, scopeBytes))
       // TCRN-CROSS-STORY-528 (SUB-458): each record's own lease, null when it holds none; active is
       // judged by this machine's clock as it reads, for reading only (MIN-256 R1 Q6).
-      .map((summary) => ({ ...summary, lease: workLeaseView(state, String(summary.id), now) }));
+      .map((summary) => ({ ...summary, relations: workRelations(state, String(summary.id)), lease: workLeaseView(state, String(summary.id), now) }));
     io.write(workListPageJson(state, records, values));
     return;
   }
@@ -4953,10 +5029,14 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       (values["project-id"] === undefined || entry.projectId === values["project-id"]) &&
       (workId === undefined || entry.linkedWorkIds.includes(workId) || decidedIn.includes(entry.id)));
     const byId = new Map(records.map(record => [record.id, record]));
-    const matches = search === undefined ? records : search.result.records.flatMap(hit => {
+    const titleMatches = search === undefined ? [] : records.filter(record => record.title.toLowerCase().includes(values.query!.toLowerCase()));
+    const matches = search === undefined ? records : [...new Map([
+      ...search.result.records.flatMap(hit => {
       const record = byId.get(hit.id);
       return hit.kind === "minutes" && record !== undefined ? [record] : [];
-    });
+      }),
+      ...titleMatches,
+    ].map(record => [record.id, record])).values()];
     io.write(canonicalJson(paginate(state, "minutes", matches, values)));
     return;
   }
@@ -5071,13 +5151,14 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   // takes none of them. The proposal waits for Atelier: gates-config-list, gates-plan and gates-run do
   // not see it, and gates-config-list --status pending lists it. A model's run is not refused.
   if (command === "gates-config-propose") {
-    const values = parseArguments(rest, ["project-id", ...shared, "name", "action", "command", "root", "repository", "covers", "required", "enabled", "release-only", "order", "reuse", "actor"]);
+    const values = parseArguments(rest, ["project-id", ...shared, "name", "action", "command", "root", "repository", "covers", "required", "enabled", "release-only", "order", "reuse", "actor", "reason"]);
     required(values, [...requiredShared, "name", "actor"]);
     const workspace = values.workspace ?? "";
     const at = values.at ?? "";
     const name = values.name ?? "";
     const action = values.action ?? "set";
     if (action !== "set" && action !== "remove") fail("CLI_ARGUMENT_MALFORMED", "action");
+    const reason = optionalProposalReason(values.reason);
     if (action === "remove" && ["command", "root", "repository", "covers", "required", "enabled", "release-only", "order", "reuse"].some((flag) => values[flag] !== undefined)) {
       fail("CLI_ARGUMENT_MALFORMED", "a gate's removal takes no declaration flags");
     }
@@ -5108,7 +5189,8 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
           ...(reuse === undefined ? {} : { reuse: reuse as JsonValue }),
         };
       }
-      return proposeChange(workspace, { occurredAt: at, ...configurationOptions(values), kind: "gate", target: name, action, payload, proposedBy: values.actor ?? "", actorId: values.actor ?? "" });
+      return proposeChange(workspace, { occurredAt: at, ...configurationOptions(values), kind: "gate", target: name, action, payload,
+        ...(reason === undefined ? {} : { reason }), proposedBy: values.actor ?? "", actorId: values.actor ?? "" });
     });
     writeState(io, written.state, undefined, undefined, { proposal: written.proposal });
     return;
@@ -5117,7 +5199,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   // only when --decided-in cites an active owner:governance decision naming this proposal or target.
   if (command === "proposal-approve" || command === "proposal-reject") {
     const approve = command === "proposal-approve";
-    const values = parseArguments(rest, ["project-id", "workspace", "project", "key", "proposed-at", "at", "actor", "decided-in", "timeout-ms"]);
+    const values = parseArguments(rest, ["project-id", "workspace", "project", "key", "proposed-at", "at", "actor", "reason", "decided-in", "timeout-ms"]);
     required(values, ["key", "proposed-at", "at", "actor"]);
     const key = values.key ?? "";
     const surface: WriteSurface = process.env[SURFACE_ENVIRONMENT_VARIABLE] === ATELIER_SURFACE ? "atelier" : "cli";
@@ -5131,7 +5213,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
         });
       }
       const match = /^(gate|rule):(.+)$/u.exec(key);
-      if (match === null) fail("PROPOSAL_INVALID", `${key} is not gate:<name> or rule:<id>`, { target: key });
+      if (match === null) throw new WorkflowCliError("PROPOSAL_INVALID", `${key} is not gate:<name> or rule:<id>`, { target: key });
       const placeForAuthorization = await proposalPlace(values, false);
       const state = await materializeWorkspace(placeForAuthorization.libraryRoot);
       let verified;
@@ -5147,6 +5229,8 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     try { assertStrictInstant(proposedAt); } catch { fail("CLI_ARGUMENT_MALFORMED", "proposed-at"); }
     const at = values.at ?? "";
     const actor = values.actor ?? "";
+    if (approve && values.reason !== undefined) fail("CLI_ARGUMENT_MALFORMED", "reason is only valid for proposal-reject");
+    const reason = optionalProposalReason(values.reason);
     const place = await proposalPlace(values, approve && key.startsWith("rule:"));
     const scope = place.projectId === undefined ? {} : { configurationProjectId: place.projectId };
     if (approve) {
@@ -5165,6 +5249,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const rejection = await withWriteLock(place.libraryRoot, at, () => rejectProposal(place.libraryRoot, {
       key, proposedAt, rejectedBy: actor, actorId: actor, occurredAt: at, ...scope,
       ...(authorization === undefined ? { authorization: { surface: "atelier" } } : { authorization }),
+      ...(reason === undefined ? {} : { rejectionReason: reason }),
     }));
     writeState(io, rejection.state, undefined, undefined, { proposal: rejection.proposal });
     return;

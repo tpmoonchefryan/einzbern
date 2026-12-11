@@ -246,28 +246,16 @@ test("local I/O budget dictionary matches the real helper validation and per-cal
   for (const value of ["0", "01", "-1", "2147483648"]) assert.throws(() => evaluate(probe, "localProbeTimeout()", { EINZBERN_LOCAL_PROBE_TIMEOUT_MS: value }), /EINZBERN_LOCAL_PROBE_TIMEOUT_MS_INVALID/u);
 });
 
-test("browser preference inventory matches actual read/write keys, valid values and system-theme consumer", async () => {
-  const text = await source("portal/index.html");
-  const keys = [...new Set([...text.matchAll(/tcrn(?:Read|Write)Preference\("([^"]+)"/gu)].map((match) => match[1]))].sort();
-  assert.deepEqual(keys, contract.entries.filter((entry) => entry.kind === "browser-storage").map((entry) => entry.key.replace("browser:", "")).sort());
-  const prefix = text.match(/TCRN_PORTAL_PREFERENCE_PREFIX = "([^"]+)"/u)?.[1];
-  for (const key of keys) assert.equal(byKey.get(`browser:${key}`).name, `${prefix}${key}`);
-  const headScript = text.match(/<script>([\s\S]*?)<\/script>/u)?.[1];
-  const storage = new Map();
-  const context = { window: { localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) } }, document: { documentElement: { dataset: {} } } };
-  vm.runInNewContext(headScript, context);
-  assert.equal(context.document.documentElement.dataset.tcrnTheme, "light");
-  const choices = byKey.get("browser:theme").allowedValues;
-  for (const value of [...choices, "system", "invalid"]) {
-    storage.set(`${prefix}theme`, value);
-    assert.equal(context.window.tcrnReadPreference("theme", choices, null), choices.includes(value) ? value : null);
-  }
-  context.window.localStorage.getItem = () => { throw new Error("unavailable"); };
-  assert.equal(context.window.tcrnReadPreference("theme", choices, "light"), "light");
-  const locales = await source("portal/locales.js");
-  assert.deepEqual([...locales.matchAll(/^  "([a-zA-Z-]+)": \{/gmu)].map((match) => match[1]).sort(), [...byKey.get("browser:locale").allowedValues].sort());
-  assert.match(text, /followSystemTheme = storedTheme === null && machineTheme === "system"/u);
-  assert.match(text, /systemTheme\?\.addEventListener\?\.\("change", applySystemTheme\)/u);
+test("Atelier preference inventory matches its active browser inputs", async () => {
+  const text = await source("portal/atelier/app.mjs");
+  const keys = [...new Set([...text.matchAll(/(?:preference|remember)\("([^"]+)"/gu)].map((match) => match[1]))].sort();
+  const defined = contract.entries.filter(({ kind }) => kind === "browser-storage");
+  assert.deepEqual(defined.map(({ key }) => key.slice("browser:".length)).sort(), keys);
+  for (const key of keys) assert.equal(byKey.get(`browser:${key}`).name, `atelier.${key}`);
+  const { languages } = await import("../portal/atelier/copy.mjs");
+  assert.deepEqual(languages.map(({ id }) => id).sort(), [...byKey.get("browser:locale").allowedValues].sort());
+  assert.match(text, /system.addEventListener\("change", listener\)/u);
+  assert.match(text, /themePreference === "dark" \|\| themePreference === "light" \? themePreference : systemTheme/u);
 });
 
 test("standalone installer flag parity and path/checksum contracts remain separate from setup and engine-update", async () => {

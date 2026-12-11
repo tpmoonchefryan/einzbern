@@ -179,21 +179,12 @@ test("Story649: historical absolute records, relative roots and existing machine
   }
 });
 
-test("F649-1: Atelier directory control stays editable and explicitly unset without local binding", async () => {
-  const { runInNewContext } = await import("node:vm");
-  const html = await readFile(new URL("../portal/index.html", import.meta.url), "utf8");
-  const start = html.indexOf("  const controlFor = (entry) => {");
-  const end = html.indexOf("\n  };", start) + "\n  };".length;
-  const render = runInNewContext(`${html.slice(start, end)}; controlFor`, {
-    esc: value => String(value), t: key => key === "config.unset" ? "Unset" : key,
-    controlId: (_, key) => key, settingLabel: key => key,
-  });
-  const result = render({ key: "workspace.generatedArtifactsPath", controlType: "text", currentValue: "binding:projectArtifacts/" + "a".repeat(64), deviceValue: null, deviceStatus: "unconfigured", defaultValue: "artifacts" });
-  assert.match(result, /value=""/u);
-  assert.match(result, /placeholder="Unset"/u);
-  assert.match(result, /data-device-path-status="unconfigured">Unset/u);
-  assert.match(result, /data-cli-action="settings-set"/u);
-  assert.doesNotMatch(result, /disabled|binding:projectArtifacts/u);
+test("F649-1: Atelier uses the device value or an empty field for an unresolved local binding", async () => {
+  const { settingValue } = await import("../portal/atelier/views-config.mjs");
+  const bound = { currentValue: "binding:projectArtifacts/" + "a".repeat(64), defaultValue: "artifacts" };
+  assert.equal(settingValue({ ...bound, deviceValue: null, deviceStatus: "unconfigured" }), "");
+  assert.equal(settingValue({ ...bound, deviceValue: "/fixture/output", deviceStatus: "ready" }), "/fixture/output");
+  assert.equal(settingValue({ defaultValue: "artifacts" }), "artifacts");
 });
 
 

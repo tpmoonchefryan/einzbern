@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
 import { R46_AT, R47_COORDINATION_KEYS, RETIRED_PERSONA_ACTIONS, TEST_ACTOR, appendHistoricalAttestationEnable, asDevice, assert, cli, cliRefusal, ensureProjectCoordination, execFileAsync, forgeOwnStream, join, managedSection, mkdir, mkdtemp, normalizedSection, portalRoot, readBoot, readFile, readOptions, realpath, registeredLibrary, request, rm, scratch, sectionDigest, startPortal, test, tmpdir, unordered, unregisterLibrary, withoutSource, writeFile, writeOptions } from "./portal-support.mjs";
-import { cachePath } from "../../scripts/lib/registry-lock.mjs";
+import { dirname } from "node:path";
+import { cachePath, lockPath, withFileLock } from "../../scripts/lib/registry-lock.mjs";
 
 
 
@@ -116,6 +117,93 @@ test("AGENTS.md save writes the file, judges it without rendering, and reads it 
   assert.equal(escapedWrite.body.reasonCode, "PORTAL_PATH_ESCAPE");
 });
 
+test("INIT-004: ordinary AGENTS.md edits preserve managed bytes and reject managed edits", async (t) => {
+  const fixture = await scratch("init004-portal-managed-prose-", "INIT004-MANAGED-PROSE");
+  await cli(["machine-settings-set", "--key", "agents.projectRoot", "--value", fixture.proseRoot, "--at", new Date().toISOString()], fixture.deviceEnv);
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const blockBody = "Owner-managed policy bytes.\n";
+  const block = `<!-- einzbern:section id=rule:portal-policy rev=1 digest=${sectionDigest(blockBody)} -->\n${blockBody}<!-- einzbern:section-end id=rule:portal-policy -->\n`;
+  const original = `# Before\n\n${block}\nOwner prose.\n`;
+  await writeFile(join(fixture.proseRoot, "AGENTS.md"), original);
+  const ordinaryEdit = `# Updated title\n\n${block}\nUpdated owner prose.\n`;
+  const saved = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: ordinaryEdit }));
+  assert.equal(saved.response.status, 200, saved.body.reasonCode);
+  assert.equal(saved.body.text.includes(block), true);
+  const managedEdit = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: ordinaryEdit.replace(blockBody, "Changed managed bytes.\n") }));
+  assert.deepEqual([managedEdit.response.status, managedEdit.body.reasonCode, managedEdit.body.sections], [409, "PORTAL_MANAGED_CONTENT_CONFLICT", ["rule:portal-policy"]]);
+  const editor = await request(url, "/api/agents-md?scope=managed-output", readOptions(boot.token));
+  assert.equal(editor.response.status, 200, editor.body.reasonCode);
+  assert.equal(editor.body.editorParts.map((part) => part.text).join(""), ordinaryEdit);
+  assert.deepEqual(editor.body.editorParts.find((part) => part.section), { section: "rule:portal-policy", text: block });
+  const managedOutputEdit = await request(url, "/api/agents-md?scope=managed-output", writeOptions(boot.token, "PUT", {
+    text: ordinaryEdit.replace(blockBody, "Changed managed bytes.\n"), expectedText: ordinaryEdit, expectedPath: editor.body.path,
+  }));
+  assert.deepEqual([managedOutputEdit.response.status, managedOutputEdit.body.reasonCode], [409, "PORTAL_MANAGED_CONTENT_CONFLICT"]);
+  assert.equal(await readFile(join(fixture.proseRoot, "AGENTS.md"), "utf8"), ordinaryEdit, "the refused write leaves the exact managed and prose bytes untouched");
+  const preview = await request(url, "/api/managed-output?projectPath=" + encodeURIComponent(fixture.proseRoot), readOptions(boot.token));
+  assert.deepEqual([preview.response.status, preview.body.directoryExists, preview.body.fileExists], [200, true, true]);
+  const unregistered = await request(url, "/api/managed-output?projectPath=" + encodeURIComponent(fixture.base), readOptions(boot.token));
+  assert.deepEqual([unregistered.response.status, unregistered.body.reasonCode], [400, "PORTAL_LIBRARY_REGISTRATION_INVALID"]);
+});
+
+test("INIT-004: library registration distinguishes an absent absolute path and a valid empty registry", async (t) => {
+  const fixture = await scratch("init004-portal-library-registry-", "INIT004-LIBRARY-REGISTRY");
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const invalid = await request(url, "/api/libraries/register", writeOptions(boot.token, "POST", { projectPath: join(fixture.base, "missing-project"), projectId: fixture.projectId }));
+  assert.deepEqual([invalid.response.status, invalid.body.reasonCode], [404, "PORTAL_PROJECT_PATH_NOT_FOUND"]);
+  await cli(["library-unregister", "--project", fixture.proseRoot, "--at", "2026-08-11T15:01:00Z", "--yes", "true"], fixture.deviceEnv);
+  await cli(["library-unregister", "--project", fixture.second.project, "--at", "2026-08-11T15:01:01Z", "--yes", "true"], fixture.deviceEnv);
+  const empty = await request(url, "/api/libraries", readOptions(boot.token));
+  assert.deepEqual([empty.response.status, empty.body.reasonCode, empty.body.libraries, empty.body.selected, empty.body.paths], [200, "PORTAL_LIBRARIES_READY", [], null, []]);
+});
+
+test("INIT-004: proposal rejection reason persists and reads back through the engine", async (t) => {
+  const fixture = await scratch("init004-portal-proposal-reason-", "INIT004-PROPOSAL-REASON");
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const proposed = await cli(["gates-config-propose", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--at", "2026-08-11T15:01:00Z", "--name", "portal-review", "--command", JSON.stringify(["node", "--version"]), "--covers", "src/**", "--actor", "agent:proposal-author"], fixture.deviceEnv);
+  const reason = "The proposed gate does not cover the agreed source boundary.";
+  const rejected = await request(url, `/api/proposals/${encodeURIComponent(proposed.proposal.key)}`, writeOptions(boot.token, "POST", { action: "reject", proposedAt: proposed.proposal.proposedAt, reason }));
+  assert.equal(rejected.response.status, 200, rejected.body.reasonCode);
+  assert.equal(rejected.body.proposal.rejectionReason, reason);
+  const readback = await cli(["gates-config-list", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--status", "rejected"], fixture.deviceEnv);
+  assert.equal(readback.records.find(record => record.key === proposed.proposal.key)?.rejectionReason, reason);
+});
+
+test("INIT-004: settings write returns a bounded real library-lock conflict without a late write", async (t) => {
+  const fixture = await scratch("init004-portal-settings-lock-", "INIT004-SETTINGS-LOCK");
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const before = (await cli(["settings-catalog", "--workspace", fixture.workspace, "--project-id", fixture.projectId], fixture.deviceEnv)).settings.find(setting => setting.key === "artifact.language").currentValue;
+  const path = lockPath(boot.library.libraryId, fixture.deviceEnv.EINZBERN_HOME);
+  await mkdir(dirname(path), { recursive: true });
+  let release;
+  let ready;
+  const locked = new Promise(resolve => { ready = resolve; });
+  const held = withFileLock(path, async () => new Promise(resolve => { release = resolve; ready(); }), { timeoutMs: 4000, command: "fixture-lock-holder" });
+  await locked;
+  let refused;
+  try {
+    refused = await request(url, "/api/settings", {
+      ...writeOptions(boot.token, "POST", { key: "artifact.language", value: before === "fr" ? "en" : "fr" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } finally {
+    release();
+    await held;
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const after = (await cli(["settings-catalog", "--workspace", fixture.workspace, "--project-id", fixture.projectId], fixture.deviceEnv)).settings.find(setting => setting.key === "artifact.language").currentValue;
+  assert.deepEqual([refused.response.status, refused.body.reasonCode], [409, "WORKSPACE_LOCKED"]);
+  assert.equal(after, before, "the refused browser request did not write after the lock was released");
+});
+
 
 
 test("INIT-053 AC2: batch enabled at v2 reads update-available at the route, and neither the read nor a save writes AGENTS.md", async (t) => {
@@ -186,10 +274,7 @@ test("INIT-056 SUB-539: Atelier model-policy API reads the engine source and wri
   const fixture = await scratch("tcrn-portal-model-policy-", "TCRN-PORTAL-MODEL-POLICY");
   const { child, url } = await startPortal(fixture);
   t.after(async () => { child.kill(); await rm(fixture.base, { recursive: true, force: true }); });
-  const { boot, page } = await readBoot(url);
-  assert.match(page, /data-page="engine-model-policy"/u, "Atelier exposes the engine-owned policy as a visible page");
-  assert.match(page, /data-engine-model-policy-host/u, "the visible policy page selects an engine host before reading or writing");
-  assert.match(page, /data-engine-model-policy-save/u, "the visible policy page uses the governed engine-policy write action");
+  const { boot } = await readBoot(url);
   const policy = {
     categories: [
       { id: "flagship", name: "Flagship", description: "", order: 10 },
@@ -263,6 +348,51 @@ test("INIT-056 SUB-539: Atelier model-policy API reads the engine source and wri
 
 });
 
+test("STORY-045 AC1: model-policy catalog retains configured dsh tiers and custom host identities", async (t) => {
+  const fixture = await scratch("tcrn-story-045-host-catalog-", "TCRN-STORY-045-HOST-CATALOG");
+  const policy = (host) => ({
+    categories: [{ order: 10, id: "main", name: "Main", description: "" }],
+    tiers: [
+      { order: 10, category: "main", runner: host, model: "audit-model-one", effort: "high", note: "seed" },
+      { order: 20, category: "main", runner: host, model: "audit-model-spare", effort: "high", note: "seed" },
+    ],
+    escalation: { enabled: false, threshold: 2, ceiling: "main" },
+  });
+  const decision = await cli([
+    "minutes-record", "--workspace", fixture.workspace, "--project-id", fixture.projectId,
+    "--at", "2026-12-01T12:00:00Z", "--external-key", "STORY-045-HOST-POLICY-AUTH",
+    "--title", "Authorize model policy fixture", "--summary", "Authorize isolated host policy fixtures.",
+    "--decisions", "Set models.engine-policy for the dsh and audit-host hosts in this isolated device.",
+    "--decided-by", "owner:governance", "--actor", TEST_ACTOR,
+  ], fixture.deviceEnv);
+  for (const host of ["dsh", "audit-host"]) {
+    const written = await cli([
+      "engine-model-policy-set", "--workspace", fixture.workspace, "--host", host,
+      "--policy", JSON.stringify(policy(host)), "--at", "2026-12-01T12:00:01Z",
+      "--actor", TEST_ACTOR, "--decided-in", `${decision.id}#D1`,
+    ], fixture.deviceEnv);
+    assert.equal(written.reasonCode, "ENGINE_MODEL_POLICY_WRITE_COMMITTED");
+  }
+
+  const { child, url } = await startPortal(fixture);
+  t.after(async () => { if (child.exitCode === null) { child.kill(); await new Promise(resolve => child.once("exit", resolve)); } await rm(fixture.base, { recursive: true, force: true }); });
+  const { boot } = await readBoot(url);
+  const vocabulary = await request(url, "/api/vocabulary", readOptions(boot.token));
+  const catalog = await request(url, "/api/model-policy", readOptions(boot.token));
+  const deepseek = await request(url, "/api/model-policy?host=dsh", readOptions(boot.token));
+  const custom = await request(url, "/api/model-policy?host=audit-host", readOptions(boot.token));
+
+  assert.equal(vocabulary.response.status, 200);
+  assert.equal(vocabulary.body.schemaVersion, "tcrn.vocabulary.v2");
+  assert.ok(vocabulary.body.modelPolicyHosts.includes("dsh"));
+  assert.equal(vocabulary.body.modelPolicyHosts.includes("deepseek-harness"), false);
+  assert.equal(catalog.response.status, 200);
+  assert.equal(catalog.body.hosts.dsh.tiers.length, 2);
+  assert.equal(catalog.body.hosts["audit-host"].tiers.length, 2);
+  assert.deepEqual([deepseek.body.selectedHost, deepseek.body.selectedStatus, ...deepseek.body.selectedPolicy.tiers.map(row => row.model)], ["dsh", "configured", "audit-model-one", "audit-model-spare"]);
+  assert.deepEqual([custom.body.selectedHost, custom.body.selectedStatus, ...custom.body.selectedPolicy.tiers.map(row => row.model)], ["audit-host", "configured", "audit-model-one", "audit-model-spare"]);
+});
+
 
 
 test("reconciliation includes custom variable names as well as registered settings", async (t) => {
@@ -325,21 +455,15 @@ test("rules routes expose state, enable a rule, judge a saved edit as user-modif
   const edited = original.replace(batchLine, editedLine);
   assert.equal([...edited].filter((character, index) => character !== [...original][index]).length, 1, "one character of the rule's text");
 
-  // AC2: the save is judged: user-modified, the file is the bytes saved, and nothing is pending
-  // or written to the library.
+  // Ordinary saves cannot edit a managed section. A user edit made outside Atelier remains
+  // recognizable, and the existing engine write still opens the keep/preserve conflict flow.
   const before = await libraryVersion();
   const saved = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: edited }));
-  assert.equal(saved.response.status, 200);
-  assert.equal(saved.body.reasonCode, "PORTAL_AGENTS_MD_WRITTEN");
-  assert.equal(batchOf(saved.body).state, "user-modified");
-  assert.deepEqual(saved.body.pending, []);
-  assert.equal(Object.hasOwn(saved.body, "render"), false);
-  assert.equal(saved.body.text, edited);
-  assert.equal(await readFile(agentsPath, "utf8"), edited, "AGENTS.md is the bytes saved; nothing rendered over them");
+  assert.deepEqual([saved.response.status, saved.body.reasonCode, saved.body.sections], [409, "PORTAL_MANAGED_CONTENT_CONFLICT", ["agents"]]);
+  assert.equal(await readFile(agentsPath, "utf8"), original, "the refused ordinary save leaves managed bytes untouched");
+  await writeFile(agentsPath, edited, "utf8"); // simulate an Owner's editor outside the Portal
+  assert.equal(batchOf((await request(url, "/api/rules", readOptions(boot.token))).body).state, "user-modified");
   assert.equal(await libraryVersion(), before, "a save writes nothing to the library");
-  const judged = await request(url, "/api/rules", readOptions(boot.token));
-  assert.equal(batchOf(judged.body).state, "user-modified");
-  assert.deepEqual(judged.body.pending, []);
 
   // An engine write renders the managed sections: the section the user changed is left as it is
   // and goes pending.
@@ -350,6 +474,20 @@ test("rules routes expose state, enable a rule, judge a saved edit as user-modif
   assert.equal(batchOf(pending.body).state, "pending");
   assert.deepEqual(pending.body.pending, [{ id: "agents", file: "AGENTS.md", ruleId: null }]);
   assert.equal(managedSection(await readFile(agentsPath, "utf8"), "agents").raw, managedSection(edited, "agents").raw);
+  const pendingText = await readFile(agentsPath, "utf8");
+  const pendingVersion = await libraryVersion();
+  const preview = await request(url, "/api/rules/resolve?section=agents", readOptions(boot.token));
+  assert.equal(preview.response.status, 200, preview.body.reasonCode);
+  assert.equal(preview.body.before, managedSection(edited, "agents").raw);
+  assert.ok(preview.body.after.includes(batchLine));
+  assert.notEqual(preview.body.before, preview.body.after);
+  assert.equal(await readFile(agentsPath, "utf8"), pendingText);
+  assert.equal(await libraryVersion(), pendingVersion);
+  await writeFile(agentsPath, pendingText + "\nManual prose after preview.\n");
+  const stale = await request(url, "/api/rules/resolve", writeOptions(boot.token, "POST", { section: "agents", action: "overwrite", expectedPreview: preview.body.digest }));
+  assert.deepEqual([stale.response.status, stale.body.reasonCode], [409, "MANAGED_SECTION_CHANGED_SINCE_PLAN"]);
+  assert.equal(await libraryVersion(), pendingVersion);
+  await writeFile(agentsPath, pendingText);
 
   // keep makes the section the user's: it reads user-modified, and the engine writes it no more.
   const kept = await request(url, "/api/rules/resolve", writeOptions(boot.token, "POST", { section: "agents", action: "keep" }));
@@ -396,10 +534,12 @@ test("switching the library moves the Rules page to its project, and a library r
   // second library, and nothing is rendered into it. Batch is enabled in the second library only,
   // so once the save takes its section out it reads removed-from-file (in the first, disabled).
   await cli(["rule-enable", "--project", fixture.second.project, "--id", "batch", "--at", "2026-08-11T15:30:00Z", "--actor", "agent:test"], { ...fixture.deviceEnv, EINZBERN_SURFACE: "atelier" });
-  const written = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: "# second project, edited\n" }));
+  const currentProse = await request(url, "/api/agents-md", readOptions(boot.token));
+  const editedProse = currentProse.body.text.replace("# second project\n", "# second project, edited\n");
+  const written = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: editedProse }));
   assert.equal(written.body.reasonCode, "PORTAL_AGENTS_MD_WRITTEN");
-  assert.equal(written.body.text, "# second project, edited\n");
-  assert.equal(written.body.rules.find((rule) => rule.id === "batch").state, "removed-from-file");
+  assert.equal(written.body.text, editedProse);
+  assert.equal(written.body.rules.find((rule) => rule.id === "batch").state, "enabled");
   assert.equal(await readFile(join(fixture.second.project, "AGENTS.md"), "utf8"), written.body.text);
   assert.equal(await readFile(join(fixture.proseRoot, "AGENTS.md"), "utf8"), "# first project\n", "the first project's rules are untouched");
   const catalog = await request(url, "/api/settings", readOptions(boot.token));
@@ -412,22 +552,6 @@ test("switching the library moves the Rules page to its project, and a library r
   const later = await request(url, "/api/library", writeOptions(boot.token, "POST", { library: third.library }));
   assert.equal(later.body.reasonCode, "PORTAL_LIBRARY_SELECTED");
   assert.equal(later.body.proseRoot, third.project);
-});
-
-
-
-test("i18n invariant policy does not waive translated text under the shortcut key", async (t) => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "tcrn-portal-i18n-shortcut-")));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  const sourcePath = join(base, "locales-mutated.js");
-  const source = await readFile(join(portalRoot, "locales.js"), "utf8");
-  assert.equal(source.split('"search.command": "⌘K"').length, 6);
-  await writeFile(sourcePath, source.replaceAll('"search.command": "⌘K"', '"search.command": "Keyboard command"'), "utf8");
-  let failure;
-  try { await execFileAsync(process.execPath, [join(portalRoot, "scripts", "i18n-proof.mjs")], { encoding: "utf8", env: { ...process.env, TCRN_PORTAL_LOCALES_SOURCE: sourcePath } }); } catch (error) { failure = error; }
-  assert.ok(failure);
-  const leg = JSON.parse(failure.stdout).legs.find((entry) => entry.leg === "translation-full-table");
-  assert.ok(leg.problems.some((problem) => problem.locale === "ja" && problem.unexpected.includes("search.command")));
 });
 
 
@@ -583,6 +707,12 @@ test("STORY-484 variable routes read back native values without resident snapsho
   assert.deepEqual(withoutSource(created.body.readback), { name: "deploy.host", type: "string", value: "build.example.com", description: "Build endpoint", exports: ["agents"] });
   assert.deepEqual(created.body.variables, [created.body.readback]);
   assert.equal(created.body.render.reasonCode, "AGENTS_RENDERED");
+  assert.equal(created.body.atelierReceipt?.surface, "atelier");
+  assert.equal(created.body.atelierReceipt?.operation, "config.record.set");
+  const mine = await request(url, "/api/activity?mine=true", readOptions(boot.token));
+  assert.equal(mine.response.status, 200);
+  assert.ok(mine.body.records.some((event) => event.eventHash === created.body.atelierReceipt.event.eventHash &&
+    event.atelierReceipt?.actorId === TEST_ACTOR && event.atelierReceipt?.surface === "atelier"));
   const resident = await readFile(join(fixture.proseRoot, "AGENTS.md"), "utf8");
   assert.doesNotMatch(resident, /deploy\.host|build\.example\.com|variables-custom/u);
 

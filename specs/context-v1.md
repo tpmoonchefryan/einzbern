@@ -103,7 +103,10 @@ policy-aware start checks as lifecycle admission; discovery is not implementatio
 
 `work-draft --kind <Initiative|Epic|Story|Subtask> --project-id <id>` supplies typed
 `content`, `missing`, applicable `contentPolicy` and `contentTemplate` alongside
-legacy compatibility fields. `--variant defect` is only valid for Story.
+legacy compatibility fields. For INIT, EPIC and STORY, `openingGuidance`
+describes the purpose, opening condition and first check for existing work.
+It comes from the engine and is also available through Atelier's draft endpoint.
+`--variant defect` is only valid for Story.
 `--parent-id` adds full inherited context and must resolve in the same project.
 Completion is not fabricated in drafts. `work-create` and `work-annotate` accept
 `--content <JSON>`; canonical content cannot be combined with legacy text inputs.

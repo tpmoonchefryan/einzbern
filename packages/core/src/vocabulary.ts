@@ -6,9 +6,13 @@ import {
   independenceFloorCovers,
 } from "./conference.js";
 import { EXECUTION_HOSTS } from "./execution-config.js";
+import { HOST_HOOK_HOSTS } from "./host-hooks.js";
 import { SETTINGS_CATALOG } from "./settings.js";
 
-export const VOCABULARY_VERSION = "tcrn.vocabulary.v1" as const;
+export const VOCABULARY_VERSION = "tcrn.vocabulary.v2" as const;
+
+/** First-party tabs in Atelier's model-policy editor; this is not a host allowlist. */
+export const MODEL_POLICY_HOST_TABS = Object.freeze([...HOST_HOOK_HOSTS.filter((host) => host !== "dsh"), "dsh"] as const);
 
 const INDEPENDENCE_FLOORS = Object.freeze(["none", "verification", "verification-and-risk", "all"] as const);
 
@@ -35,6 +39,8 @@ export function readVocabulary(): Readonly<{
   readonly schemaVersion: typeof VOCABULARY_VERSION;
   /** Known renderers, not the set of accepted configuration values. */
   readonly hosts: typeof EXECUTION_HOSTS;
+  /** Current first-party model-policy editor tabs; other lowercase host ids remain valid. */
+  readonly modelPolicyHosts: typeof MODEL_POLICY_HOST_TABS;
   readonly hostValueKind: "string";
   readonly effortValueKind: "string";
   readonly conferenceTypes: readonly {
@@ -60,6 +66,7 @@ export function readVocabulary(): Readonly<{
   return Object.freeze({
     schemaVersion: VOCABULARY_VERSION,
     hosts: EXECUTION_HOSTS,
+    modelPolicyHosts: MODEL_POLICY_HOST_TABS,
     hostValueKind: "string",
     effortValueKind: "string",
     conferenceTypes: Object.freeze(CONFERENCE_TYPES.map((value) => Object.freeze({

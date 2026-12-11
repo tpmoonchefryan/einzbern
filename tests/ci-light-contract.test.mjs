@@ -13,7 +13,7 @@ const executed = { exitCode: 0, signal: null, status: "executed" };
 const totals = (patch = {}) => Object.entries({ tests: 1, suites: 0, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 1, ...patch }).map(([key, value]) => `# ${key} ${value}\n`).join("");
 
 test("ci-light has an exact bounded roster, explicit full-P1 classification and honest coverage", () => {
-  assert.deepEqual(LIGHT_STEPS.map(row => row.id), ["format-check", "links", "test-wiring", "lint", "build", "contracts", "portal-proof", "ds-reconcile", "ds-proof", "no-sibling-dependency", "offline", "retrieval-eval", "archive", "privacy"]);
+  assert.deepEqual(LIGHT_STEPS.map(row => row.id), ["format-check", "links", "test-wiring", "lint", "build", "contracts", "portal-proof", "no-sibling-dependency", "offline", "retrieval-eval", "archive", "privacy"]);
   assert.deepEqual(Object.keys(P1_CLASSIFICATION).sort(), [...P1_TASKS].sort());
   assert.equal(P1_CLASSIFICATION.typecheck, "nested:build");
   assert.equal(P1_CLASSIFICATION.test, "notRunHere");

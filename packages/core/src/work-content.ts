@@ -5,6 +5,39 @@ import type { PackPlan, PackWorkReference, WorkRecord } from "../../protocol/src
 export const WORK_CONTENT_VERSION = "tcrn.work-content.v1" as const;
 export const WORK_CONTENT_KEY = "advisory:work-content" as const;
 export type ContentWorkKind = "Initiative" | "Epic" | "Story" | "Subtask" | "Pack";
+
+export const WORK_OPENING_REUSE = Object.freeze({
+  en: "Read the live INIT and its work tree. Keep development repairs in that INIT and reuse existing work.",
+  zh: "开单前先读在途 INIT 及其工单树。开发中发现的整改在原 INIT 内完成，优先补充能承接的现有工单及其验收判据。",
+});
+
+export const WORK_OPENING_BY_KIND: Readonly<Partial<Record<ContentWorkKind, {
+  readonly purpose: { readonly en: string; readonly zh: string };
+  readonly openWhen: { readonly en: string; readonly zh: string };
+}>>> = {
+  Initiative: {
+    purpose: { en: "Own a distinct delivery outcome and its overall acceptance.", zh: "承担一项独立交付目标及其整体验收。" },
+    openWhen: {
+      en: "Open when the outcome needs independent acceptance and no existing Initiative can own it. Record scope, authorization and observable completion criteria.",
+      zh: "目标需要独立验收且无现有 INIT 可承接时开立。写明范围、授权和可核验的完成条件。",
+    },
+  },
+  Epic: {
+    purpose: { en: "Own a bounded delivery responsibility and its integration within an Initiative.", zh: "承担同一 INIT 内一组有明确边界的交付及集成责任。" },
+    openWhen: {
+      en: "Open when a distinct group has identifiable deliverables, interfaces and dependencies and no existing Epic can own it.",
+      zh: "这组工作有独立交付、接口和依赖边界，且无现有 EPIC 可承接时开立。",
+    },
+  },
+  Story: {
+    purpose: { en: "Deliver a verifiable behavior or defect fix within an Epic.", zh: "承担 EPIC 内一项可核验的行为交付或缺陷修复。" },
+    openWhen: {
+      en: "Open when the result needs its own implementation boundary and acceptance criterion. For a defect, record actual and expected behavior, reproduction and regression.",
+      zh: "事项需要单独的实施边界和验收判据时开立。缺陷单记录实际与预期行为、复现及回归检查。",
+    },
+  },
+};
+
 export interface WorkSource {
   readonly id: string;
   readonly kind: "approved-draft" | "decision" | "parent-work" | "user-request";

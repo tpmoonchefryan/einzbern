@@ -225,7 +225,7 @@ test("INIT068 R13: helper distribution consumes the same typed navigation source
   const out = await scratch(context);
   await generated(out, "7.6.5");
   const body = await readFile(join(out, ...SKILL.split("/"), "SKILL.md"), "utf8");
-  for (const clause of ["work-draft", "work-content-context", "inherited constraints", "not a second acceptance copy", "privacy-publication", "unavailable remains unverified"]) assert.ok(body.includes(clause), clause);
+  for (const clause of ["work-list", "work-draft", "work-content-context", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "privacy-publication", "unavailable remains unverified"]) assert.ok(body.includes(clause), clause);
 });
 
 test("helper READMEs and install/doctor references separate install success from host readiness and pin release installs", async (context) => {

@@ -1,10 +1,25 @@
 {
   "schemaVersion": "einzbern.vendored-runtime.v1",
-  "source": "portal/ds-static-bridges.snapshot.js",
-  "sha256": "e44b14d7fa5342982849aa46c967ef00a460cf2ab127223e4abcac5df6f4a7f0",
+  "source": "portal/atelier/ds/react.mjs",
+  "sha256": "15777a65502a3316d2ee2bde58c5c8e6a16979257c11a708d4ffd3fb0f2bf638",
   "notices": "THIRD_PARTY_NOTICES.txt",
-  "noticesSha256": "4ed9fbf62ca58c4588755446b7563e411645d156b6a2542181641e4716d64af1",
+  "noticesSha256": "41cb3675ed99b51d32af2b48a8a07f43ec1e649e4fce44b22fc869ac9211d765",
   "components": [
+    {
+      "name": "@tcrn/ui-copy-state",
+      "version": "4.1.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "@tcrn/ui-react",
+      "version": "4.1.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "@tcrn/ui-tokens",
+      "version": "4.1.0",
+      "license": "Apache-2.0"
+    },
     {
       "name": "react",
       "version": "19.1.0",
@@ -13,6 +28,11 @@
     {
       "name": "react-dom",
       "version": "19.1.0",
+      "license": "MIT"
+    },
+    {
+      "name": "scheduler",
+      "version": "0.26.0",
       "license": "MIT"
     }
   ]

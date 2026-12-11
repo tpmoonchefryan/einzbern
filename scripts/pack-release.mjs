@@ -44,7 +44,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { constants as zlibConstants, gzipSync } from "node:zlib";
 
@@ -63,7 +63,13 @@ const RELEASE_MANIFEST_FILE = "manifest.json";
 // release fixes it to this constant, so Atelier always drives the engine it was packed with.
 const ATELIER_CLI = "../scripts/einzbern.mjs";
 // The files portal.mjs reads from its own directory to answer its GET routes.
-const ATELIER_STATIC_FILES = Object.freeze(["atelier-brand-mark.svg", "index.html", "locales.js", "tokens.css", "ds-static-bridges.snapshot.js"]);
+async function atelierStaticFiles() {
+  const portal = join(repositoryRoot, "portal");
+  const entries = await readdir(join(portal, "atelier"), { recursive: true, withFileTypes: true });
+  if (entries.some((entry) => !entry.isDirectory() && !entry.isFile())) fail("PACK_ATELIER_ASSET_INVALID", "Atelier assets must be regular files");
+  return ["index.html", ...entries.filter((entry) => entry.isFile())
+    .map((entry) => relative(portal, join(entry.parentPath, entry.name)).split(sep).join("/")).sort()];
+}
 // The portal's modules and how each is staged for the bundle: the names bridge imports the
 // TypeScript source of the names module, which the bundler does not read, so the stage carries
 // the build of that module in its place.
@@ -170,7 +176,9 @@ async function bundleAtelier(stage, coreBuild) {
   for (const module of REGISTRY_LOCK_MODULES) stagedRegistryLock = stagedRegistryLock.replace(registryLockBuildSpecifier(module), registryLockStagedSpecifier(module));
   await writeStaged(root, "package.json", `${JSON.stringify({ private: true, type: "module" }, null, 2)}\n`);
   await writeStaged(root, "portal/portal.mjs", portal.replace(BUNDLED_CLI_DECLARATION, `const BUNDLED_CLI = join(portalRoot, ${JSON.stringify(ATELIER_CLI)});`));
-  await copyStaged(root, "portal/locale-contract.mjs", join(repositoryRoot, "portal", "locale-contract.mjs"));
+  for (const name of ["copy.mjs", "authority-reader.mjs"]) {
+    await copyStaged(root, `portal/atelier/${name}`, join(repositoryRoot, "portal", "atelier", name));
+  }
   await copyStaged(root, "scripts/lib/runtime-capacity.mjs", join(repositoryRoot, "scripts", "lib", "runtime-capacity.mjs"));
   for (const name of ["memory-budget.mjs", "memory-worker-check.mjs", "storage-location.mjs", "windows-system.mjs"]) await copyStaged(root, `scripts/lib/${name}`, join(repositoryRoot, "scripts", "lib", name));
   await writeStaged(root, "scripts/lib/memory-executors.json", `${JSON.stringify(createMemoryExecutorContract(repositoryRoot))}\n`);
@@ -251,7 +259,7 @@ async function packRelease({ version: requested, out }) {
     const atelier = BRAND.portal.id;
     await writeStaged(tree, `${atelier}/portal.mjs`, await bundleAtelier(stage, join(repositoryRoot, "dist", "build", "packages", "core", "src")));
     await writeStaged(tree, "scripts/library-catalog-worker.mjs", (await bundleEntry(join(repositoryRoot, "scripts", "library-catalog-worker.mjs"))).code);
-    for (const file of ATELIER_STATIC_FILES) await copyStaged(tree, `${atelier}/${file}`, join(repositoryRoot, "portal", file));
+    for (const file of await atelierStaticFiles()) await copyStaged(tree, `${atelier}/${file}`, join(repositoryRoot, "portal", file));
     let rendered = "";
     await runCli(["skill-render", "--out", join(tree, "skill", BRAND.helper.id), "--version", version], {
       write: (value) => {

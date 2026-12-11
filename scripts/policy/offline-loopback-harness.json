@@ -1,4 +1,15 @@
 {
+  "portal/atelier/authority-reader.mjs": {
+    "note": "Atelier browser capability for the explicit Design Authority form. The only request checks the Storybook index over HTTPS without credentials, redirect following or a referrer; this is no engine transport allowance.",
+    "sourceSha256": "3540f4a18038f938892e07ad5aab7d8922d501771cd3a44d0802b01d9d1947f5",
+    "requiredSource": [
+      "if (origin.protocol !== \"https:\" || origin.username || origin.password) throw new Error(\"DESIGN_AUTHORITY_URL_INVALID\");"
+    ],
+    "fetchSites": [
+      "  const response = await fetch(url, {\n    credentials: \"omit\",\n    redirect: \"error\",\n    referrerPolicy: \"no-referrer\",\n    signal: AbortSignal.timeout(7000),\n  });"
+    ],
+    "moduleImports": []
+  },
   "portal/tests/disposable-portal-fetch.test.mjs": {
     "requiredSource": [
       "import { disposablePortalFetch } from \"./helpers/disposable-portal-fetch.mjs\";",
@@ -19,19 +30,9 @@
       }
     ]
   },
-  "portal/tests/ui-presence-support.mjs": {
-    "requiredSource": [
-      "import { disposablePortalFetch } from \"./helpers/disposable-portal-fetch.mjs\";",
-      "const fetch = disposablePortalFetch();"
-    ],
-    "fetchSites": [
-      "const nativeFetch = (input, options) => fetch(input, options).catch((error) => {"
-    ],
-    "moduleImports": []
-  },
   "tests/ci-light-evidence.test.mjs": {
     "note": "Exact-byte guard-negative test fixture, not a loopback server or network permission. The contiguous source requires pretransport guard/options assertions before blocked fetch, HTTP, socket and DNS probes. Extra calls, aliases, imports or changed assertions remain findings.",
-    "sourceSha256": "6c1c1ee0f72d3f819ce6d97ca7db2f98fb892c18a8cb521a784cd3eea9d354bf",
+    "sourceSha256": "f9cfca9f2a80bdd48fdb4ddc42fbff72feb8bf693c2b043c7b1a2a9a45c6ae15",
     "requiredSource": [
       "  const probe = `\nimport assert from 'node:assert/strict';\nimport { get } from 'node:http';\nimport { Socket } from 'node:net';\nimport { lookup } from 'node:dns/promises';\n// These checks happen before any attempted transport: a missing preload cannot\n// accidentally turn a negative guard test into a real network request.\nassert.equal(globalThis.__TCRN_OFFLINE_GUARD__, true, 'PRETRANSPORT_GUARD_MISSING');\nassert.equal(process.env.COREPACK_ENABLE_NETWORK, '0');\nassert.equal(process.env.npm_config_offline, 'true');\nassert.equal(process.env.TCRN_OFFLINE_PROOF, '1');\nassert.equal(process.env.NODE_OPTIONS, ${JSON.stringify(expectedNodeOptions)}, 'PRETRANSPORT_OPTIONS_CHANGED');\nawait assert.rejects(fetch('http://192.0.2.1/'), {code:'OFFLINE_NETWORK_BLOCKED'});\nassert.throws(() => get('http://192.0.2.1/'), {code:'OFFLINE_NETWORK_BLOCKED'});\nassert.throws(() => new Socket().connect(9, '192.0.2.1'), {code:'OFFLINE_NETWORK_BLOCKED'});\nawait assert.rejects(lookup('fixture.invalid'), {code:'OFFLINE_NETWORK_BLOCKED'});\nconsole.log('GUARDED_CHILD_BYTES');\n`;\n",
       "// Preserve the full harness's mandatory preload without admitting arbitrary options.\n  const controllerPolicyOption = \"--import=\" + new URL(\"../scripts/test-controller-child-policy.mjs\", import.meta.url).href;\n  const expectedNodeOptions = \"--import=\" + pathToFileURL(join(root, \"scripts/no-network.mjs\")).href\n    + ((process.env.NODE_OPTIONS ?? \"\").split(/\\s+/u).includes(controllerPolicyOption) ? \" \" + controllerPolicyOption : \"\");"

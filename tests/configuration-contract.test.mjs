@@ -6,6 +6,8 @@ import { configurationContract, annotateConfigValue } from "../dist/build/packag
 import { COMMAND_CATALOG } from "../dist/build/packages/cli/src/index.js";
 import { SETTINGS_CATALOG } from "../dist/build/packages/core/src/settings.js";
 import { MACHINE_SETTINGS_CATALOG } from "../dist/build/packages/core/src/machine-settings.js";
+import { MODEL_POLICY_HOST_TABS, readVocabulary } from "../dist/build/packages/core/src/vocabulary.js";
+import { HOST_HOOK_HOSTS } from "../dist/build/packages/core/src/host-hooks.js";
 
 test("configuration dictionary exhaustively derives registered keys and authoritative defaults from catalogs", () => {
   const contract = configurationContract();
@@ -49,6 +51,15 @@ test("typed readback is strict, lossless about absence and raw transport, and us
   assert.equal(language.rawValue, "zh-CN, en,en");
   const category = SETTINGS_CATALOG.find((entry) => entry.key === "models.category");
   assert.ok(Array.isArray(annotateConfigValue(category.key, category.defaultValue).semanticValue));
+});
+
+test("model-policy vocabulary preserves supported host ids, including DeepSeek's stored dsh id", () => {
+  const vocabulary = readVocabulary();
+  assert.equal(vocabulary.schemaVersion, "tcrn.vocabulary.v2");
+  assert.deepEqual(vocabulary.modelPolicyHosts, MODEL_POLICY_HOST_TABS);
+  assert.deepEqual([...vocabulary.modelPolicyHosts].sort(), [...HOST_HOOK_HOSTS].sort());
+  assert.ok(vocabulary.modelPolicyHosts.includes("dsh"));
+  assert.equal(vocabulary.modelPolicyHosts.includes("deepseek-harness"), false);
 });
 
 test("dictionary separates historical storage from effective host authority and device state from shared projections", () => {

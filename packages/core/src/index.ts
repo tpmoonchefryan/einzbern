@@ -776,6 +776,7 @@ export {
   managedOutputBinding,
   renderAgentsSections,
   resolveAgentsProject,
+  previewAgentsSectionResolution,
   resolveAgentsSection,
 } from "./agents-sections.js";
 export type { SectionAction } from "./agents-sections.js";

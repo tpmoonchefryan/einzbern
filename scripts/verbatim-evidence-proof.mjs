@@ -34,6 +34,15 @@ const EVIDENCE_ROOTS = [
   "docs/reports/init-053-einzbern/",
 ];
 const HISTORICAL_EVIDENCE = new Map([
+  ["docs/reports/init-028-design/evidence/INC-140-ci-portal-train.md", {
+    commit: "c9e658caad929f8866df547403ca06a4849a93c1",
+    committedAt: "2026-12-03T11:36:06Z",
+    bytes: 2848,
+    sha256: "fa06441dd28364da6b84da0127a38b6cdf94a49def3ee174287b6949f65edc0e",
+    command: "node scripts/verbatim-evidence-proof.mjs inc140-design-proof",
+    outputBytes: 493,
+    outputSha256: "001a4a6aa1cf723ab8e6011eca5e8318a1d9f96ae4b173c1cf6367d7f0c6d977",
+  }],
   ["docs/reports/init-028-design/evidence/INC-153-restore-and-docs.md", {
     commit: "390eb5a1578dcd1086bde6b7c717ab1553d054b9",
     committedAt: "2026-09-12T09:46:08+08:00",
@@ -70,13 +79,18 @@ const HISTORICAL_EVIDENCE = new Map([
 ]);
 const CURRENT_PORTAL_PROOF_FILES = [
   "portal/index.html",
-  "portal/locales.js",
+  "portal/atelier/api.mjs",
+  "portal/atelier/app.mjs",
+  "portal/atelier/atelier.css",
+  "portal/atelier/copy.mjs",
+  "portal/atelier/views-memory.mjs",
+  "portal/atelier/views-system.mjs",
   "portal/portal.mjs",
+  "portal/scripts/design-proof.mjs",
   "portal/scripts/i18n-proof.mjs",
   "portal/scripts/proof.mjs",
   "portal/tests/portal.test.mjs",
-  "portal/tests/ui-presence.test.mjs",
-  "portal/tests/ui-presence-support.mjs",
+  "portal/tests/atelier-frontend.test.mjs",
   "portal/tests/portal-support.mjs",
   "portal/tests/portal-work.test.mjs",
   "portal/tests/portal-configuration.test.mjs",
@@ -84,7 +98,7 @@ const CURRENT_PORTAL_PROOF_FILES = [
   "portal/tests/portal-library-catalog.test.mjs",
   "portal/tests/ui-work.test.mjs",
   "portal/tests/ui-configuration.test.mjs",
-  "portal/tests/ui-library.test.mjs",
+  "portal/tests/ui-shell-scope.test.mjs",
   "tests/helpers/register-portal-libraries.mjs",
   "scripts/portal-tests.mjs",
   "scripts/lib/test-roster.mjs",
@@ -174,14 +188,7 @@ async function i18nCurrentSummary() {
     maxBuffer: 8 * 1024 * 1024,
   });
   const report = JSON.parse(result.stdout);
-  const fields = ["source", "keyCount", "localeCount", "expectedStrings", "addedKeyCount", "baselineEqualCount", "gaps", "problems", "unreachable", "missingLocales", "extraLocales"];
-  const legs = report.legs.map((leg) => Object.fromEntries([
-    ["leg", leg.leg],
-    ["ok", leg.ok],
-    ["reasonCode", leg.reasonCode],
-    ...fields.filter((field) => Object.hasOwn(leg, field)).map((field) => [field, leg[field]]),
-  ]));
-  return { sourceCommand: "node portal/scripts/i18n-proof.mjs", ok: report.ok, reasonCode: report.reasonCode, legs };
+  return { sourceCommand: "node portal/scripts/i18n-proof.mjs", ...report };
 }
 
 function sha256(bytes) {

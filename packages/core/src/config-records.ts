@@ -18,6 +18,7 @@ import type { JsonValue } from "../../protocol/src/index.js";
 import { buildEventPayload, writeAuthorizationExtras } from "./actor-attestation.js";
 import type { WriteAuthorization } from "./actor-attestation.js";
 import { checkProposalRecordValue } from "./config-proposals.js";
+import { compareSemver } from "./format-version.js";
 import { checkGateRecordValue } from "./gates-config.js";
 import { checkManagedSectionRecordValue } from "./managed-sections.js";
 import { checkRuleRecordValue } from "./rules.js";
@@ -29,6 +30,8 @@ import { projectLineage } from "./project-scope.js";
 
 export const CONFIG_RECORD_SET_OPERATION = "config.record.set" as const;
 export const CONFIG_RECORD_REMOVED_OPERATION = "config.record.removed" as const;
+
+const PROPOSAL_REASON_MIN_READER_VERSION = "5.9.0";
 
 export const CONFIG_RECORD_REASON_CODES = Object.freeze([
   "CONFIG_RECORD_COLLECTION_UNKNOWN",
@@ -94,8 +97,8 @@ const CONFIG_RECORD_VALUE_CHECKS: Readonly<Record<ConfigRecordCollection, Config
   lease: checkLeaseRecordValue,
 
   // TCRN-CROSS-STORY-527 (MIN-257 D6, Q5; TCRN-CROSS-SUB-477): a change to a gate or a rule that waits
-  // for Atelier, {kind, action, payload, status, proposedBy, proposedAt, rejectedBy?, rejectedAt?},
-  // keyed gate:<name> or rule:<id> (config-proposals.ts). config/project.json does not show it.
+  // for Atelier, {kind, action, payload, status, proposedBy, proposedAt, reason?, rejectedBy?, rejectedAt?,
+  // rejectionReason?}, keyed gate:<name> or rule:<id> (config-proposals.ts). config/project.json does not show it.
   proposal: checkProposalRecordValue,
 });
 
@@ -256,6 +259,18 @@ export function setConfigRecordDelta(input: ConfigRecordSetInput): (state: Works
   }
   return (state) => {
     projectLineage(state, input.projectId);
+    // Earlier readers skip proposals with either reason field. The manifest floor
+    // excludes pre-5.9 engines. A 5.9.0 build that predates reason support must
+    // still be replaced with the engine shipped alongside the compatible Atelier.
+    if (record.collection === "proposal" && (record.value.reason !== undefined || record.value.rejectionReason !== undefined)) {
+      const minimum = state.library?.minEngineVersion;
+      if (minimum === undefined || compareSemver(minimum, PROPOSAL_REASON_MIN_READER_VERSION) < 0) {
+        fail("CONFIG_RECORD_VALUE_INVALID", "writing an original or rejection reason requires a library with compatible readers", {
+          collection: record.collection, key: record.key,
+          required: PROPOSAL_REASON_MIN_READER_VERSION, manifestMinimum: minimum ?? "unknown",
+        });
+      }
+    }
     if (input.collection === "chain" && input.key === "identity" && "value" in input && typeof (input.value as Record<string, unknown>)?.primaryProjectId === "string") projectLineage(state, (input.value as Record<string, unknown>).primaryProjectId as string);
     if (input.collection === "chain" && input.key === "identity" && "value" in input && (input.value as Record<string, unknown>)?.role === "coordination" && (input.value as Record<string, unknown>)?.coordinationLibraryId !== state.metadata.workspaceId) fail("CONFIG_RECORD_VALUE_INVALID", "coordination identity must refer to this library");
     if (input.collection === "chain" && ((input.key === "identity" && input.projectId !== undefined && !state.configRecords.some(record => record.collection === "chain" && record.key === "identity" && record.projectId === undefined && record.value.role === "shared")) || (input.key !== "identity" && input.projectId === undefined))) fail("CONFIG_RECORD_VALUE_INVALID", "chain identity is library scoped; common defaults require an explicit project");

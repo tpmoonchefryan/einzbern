@@ -7,6 +7,16 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
   "schemaVersion": "tcrn.init053-current-portal-proof.v1",
   "historicalEvidence": [
     {
+      "path": "docs/reports/init-028-design/evidence/INC-140-ci-portal-train.md",
+      "commit": "c9e658caad929f8866df547403ca06a4849a93c1",
+      "committedAt": "2026-12-03T11:36:06Z",
+      "bytes": 2848,
+      "sha256": "fa06441dd28364da6b84da0127a38b6cdf94a49def3ee174287b6949f65edc0e",
+      "command": "node scripts/verbatim-evidence-proof.mjs inc140-design-proof",
+      "outputBytes": 493,
+      "outputSha256": "001a4a6aa1cf723ab8e6011eca5e8318a1d9f96ae4b173c1cf6367d7f0c6d977"
+    },
+    {
       "path": "docs/reports/init-028-design/evidence/INC-153-restore-and-docs.md",
       "commit": "390eb5a1578dcd1086bde6b7c717ab1553d054b9",
       "committedAt": "2026-09-12T09:46:08+08:00",
@@ -40,23 +50,53 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
   "currentSources": [
     {
       "path": "portal/index.html",
-      "bytes": 549443,
-      "sha256": "3789d9d77e79e9859356b5007f67ab6d92d061a38c2cd90b0e044525786016ff"
+      "bytes": 822,
+      "sha256": "0654af2ede13225a542d92961d65681ec699dd50c3934dce3610c020e2d536e4"
     },
     {
-      "path": "portal/locales.js",
-      "bytes": 323596,
-      "sha256": "19ba40eaa2e529486fa57e8f4a37546d2c474dd28c5e89416a1275b1bb7cbabf"
+      "path": "portal/atelier/api.mjs",
+      "bytes": 7107,
+      "sha256": "51b6ed5b4b09a22154569cea44feabccb4186c80571c7045b051ed5dea932889"
+    },
+    {
+      "path": "portal/atelier/app.mjs",
+      "bytes": 42678,
+      "sha256": "a2061930f50cc1e177f7e811065e460d74a53bd97189740a902c012ed65d7e0b"
+    },
+    {
+      "path": "portal/atelier/atelier.css",
+      "bytes": 26256,
+      "sha256": "99d263cffbe223fce448e14123c153f3d462cf72acc3b5dd7036c15dadda2d4d"
+    },
+    {
+      "path": "portal/atelier/copy.mjs",
+      "bytes": 113335,
+      "sha256": "5280e36197d1a7abf9abd15a6eaad86db645eca43f84594aaa0f51398cb4fe41"
+    },
+    {
+      "path": "portal/atelier/views-memory.mjs",
+      "bytes": 59373,
+      "sha256": "50b163308c57a7e72dadcfcc2e0eb9ca6abf5bb313e58e204c897a1e4f863159"
+    },
+    {
+      "path": "portal/atelier/views-system.mjs",
+      "bytes": 82090,
+      "sha256": "096f9d70968e84b803c9f5084650f54160f29289e335991a4be3d279abbfedc4"
     },
     {
       "path": "portal/portal.mjs",
-      "bytes": 107259,
-      "sha256": "9a4e85c6b80c28a596592c0b963f5c9a45278de15e0b266d2201182db6cd9138"
+      "bytes": 159762,
+      "sha256": "ebcaf3e54c2a643e0abb82a00f97d4fe3c56fdcb507580a0a6c1bc985d21b341"
+    },
+    {
+      "path": "portal/scripts/design-proof.mjs",
+      "bytes": 3865,
+      "sha256": "ed13e6c908a5f735b2f209f85b1290739bca8f1433bf6487f8ffeb8f0e54e2ed"
     },
     {
       "path": "portal/scripts/i18n-proof.mjs",
-      "bytes": 16967,
-      "sha256": "3fbed5d5a041c72051f844406dff582aa53ac509d6f30f3f75f7305661578903"
+      "bytes": 1636,
+      "sha256": "06226040dbe62ec658e73bf999c82041be81132f1a2aa00f1a1f5ddf2c058b10"
     },
     {
       "path": "portal/scripts/proof.mjs",
@@ -65,63 +105,58 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/portal.test.mjs",
-      "bytes": 40696,
-      "sha256": "cb1127f8938d5463ba973bf22cca8beae618ee7829b2663a7cf734ee345a6b33"
+      "bytes": 40776,
+      "sha256": "bd1bfc09b1ff0c11abf548e20ad208d2b9eac53ba6fc1a5e1d2a13e13274e462"
     },
     {
-      "path": "portal/tests/ui-presence.test.mjs",
-      "bytes": 85362,
-      "sha256": "52d5de5a8a29626be64fb30fe251c8da8b8ae4a04cc1d98021814e05c65a7f7d"
-    },
-    {
-      "path": "portal/tests/ui-presence-support.mjs",
-      "bytes": 52055,
-      "sha256": "1fcbb4f719ba2a9ece3b940ee85f64e89f5191a5359c9da224f41fc518de83ed"
+      "path": "portal/tests/atelier-frontend.test.mjs",
+      "bytes": 18897,
+      "sha256": "33ecce1e0422468e91168290f99be58a9d29b6626339636b660bc770cc9da70e"
     },
     {
       "path": "portal/tests/portal-support.mjs",
-      "bytes": 20602,
-      "sha256": "fc0bd7a09516db26920932a241c7ccdad6aeec3d38dfd8ff3980e3bc9e702897"
+      "bytes": 20723,
+      "sha256": "37d8513a1a059de85da2e60f7308dc6be8ecf01c2b83ec6835afb43183e3d29c"
     },
     {
       "path": "portal/tests/portal-work.test.mjs",
-      "bytes": 29874,
-      "sha256": "3325d18ac08202bfa79f81b3b9c312be9d08c964492351ba6d7342404d1ee907"
+      "bytes": 57888,
+      "sha256": "8db82f3915be4a4cffd9073c4618e7711fcc82686486d0e8971f8b6992d38ec4"
     },
     {
       "path": "portal/tests/portal-configuration.test.mjs",
-      "bytes": 61983,
-      "sha256": "2c4d8f35d89b71bcd78d688015bafa97db3bc9b8e2160d9ef16c0e8ebe3dfb44"
+      "bytes": 73191,
+      "sha256": "b2e5cb53a5dcf19913b91673f7615a2c8ef6f5607e5c4df9aa56cde413b33815"
     },
     {
       "path": "portal/tests/portal-library.test.mjs",
-      "bytes": 32036,
-      "sha256": "fbdc7de507d2bcf8a2db75ec6601b8a79395cdc9d07accc479fcae4d94cb9d04"
+      "bytes": 38634,
+      "sha256": "c3fb10b74dcfba40c625bef37a7a88e5c6016227db2a9a819054b98bc530ea5d"
     },
     {
       "path": "portal/tests/portal-library-catalog.test.mjs",
-      "bytes": 35082,
-      "sha256": "6fa26544276b2c83a4aa80469a1338cae5b3dd909a0ed717fe5caca9bbbe12d1"
+      "bytes": 34278,
+      "sha256": "053eca906efb516bab2b3d0ad7c91a5444bcab4ab894c552920417117b958b4d"
     },
     {
       "path": "portal/tests/ui-work.test.mjs",
-      "bytes": 71863,
-      "sha256": "01b0302da6ae8935e2a49c1324b9b1007a3874d3776552254c6261f26ebb699c"
+      "bytes": 35769,
+      "sha256": "5246a816574fc346954bd38b7d55f1922fee1d85fc6be215a690d9555aad860d"
     },
     {
       "path": "portal/tests/ui-configuration.test.mjs",
-      "bytes": 127128,
-      "sha256": "02924119d186939ae1016e20db5e369f7eb318f5f27e737c79f5bd6d91706ccb"
+      "bytes": 113907,
+      "sha256": "119c5c5f6a528112ac913e1d7d492a067569821f449b4f0a6b6d58a10d71504a"
     },
     {
-      "path": "portal/tests/ui-library.test.mjs",
-      "bytes": 91511,
-      "sha256": "046e05dc417f9760add292c8fb3ea1102225eea9ff49b169eab3ea712cc7573e"
+      "path": "portal/tests/ui-shell-scope.test.mjs",
+      "bytes": 43773,
+      "sha256": "8d9f720b62153605db93e3ef826dcf9d39922a0ef02dfb13a2b4015663b27369"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",
-      "bytes": 2243,
-      "sha256": "9b04d75c13c86894003fc5261e925f66419c5f49cd653a806a00aa56acf4ddcf"
+      "bytes": 2240,
+      "sha256": "05d510779b40a8ebe0fc066ee580761a28726cb2ae8e88c316c6cd9351d1baaa"
     },
     {
       "path": "scripts/portal-tests.mjs",
@@ -160,8 +195,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "scripts/verify-portal.mjs",
-      "bytes": 5144,
-      "sha256": "6468d345bbf01b31efa6150d71aa1860a4711a183c7380b46845aeaadcc5dc50"
+      "bytes": 4083,
+      "sha256": "48772da37076d98a04665f368b7314334583053dbc5ecb7d83d45817d0c165e9"
     },
     {
       "path": "scripts/lib/windows-historical-coverage.mjs",
@@ -170,107 +205,27 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "scripts/verbatim-evidence-meta-proof.mjs",
-      "bytes": 5572,
-      "sha256": "41ed592413e7f7c77adef496e436c86ab66f05b68ddaabcfbc14505fa10c7c7e"
+      "bytes": 5439,
+      "sha256": "4bf8d3bf6ea41f1d2200e95c966daec5d1a432a3113bb82ae8d3527364ba2da3"
     },
     {
       "path": "scripts/verbatim-evidence-proof.mjs",
-      "bytes": 29068,
-      "sha256": "9cf653ac48af7d92e25a8b733652bf6b20ce64da6b06d90b96c7a9cd265586de"
+      "bytes": 29232,
+      "sha256": "065f50ba1d5b0f50f6408beed81b76805586e133c4904d5468cfeb66eb52502f"
     }
   ],
   "hostRoleScan": {
     "scan": "rg --no-line-number 'claude-code|codex|reviewer|role ===|host ===|host \\?' portal/index.html | sed 's/^ *//' | sort -u",
-    "exitCode": 0,
-    "matchCount": 21,
-    "matches": [
-      ": `<section class=\"tcrn-surface\" data-content-scope=\"custom-variables\"><div class=\"tcrn-surface__head\"><div class=\"tcrn-surface__head-content\"><h2>${esc(t(\"variables.title\"))}</h2><p class=\"tcrn-text\">${esc(t(\"variables.note\"))}</p><p class=\"tcrn-text\">${esc(t(\"variables.replaceNote\"))}</p>${independentConfigurationMetadata(\"variable\", { scope: state.settings?.chain?.role === \"coordination\" ? \"library\" : \"project\" })}</div></div><div class=\"tcrn-table-shell tcrn-variable-table\" role=\"table\" aria-label=\"${esc(t(\"variables.title\"))}\" data-variable-table=\"true\"><div class=\"tcrn-table-shell__head\" role=\"row\">${headers.map((label) => `<span role=\"columnheader\">${esc(label)}</span>`).join(\"\")}</div>${variableRow({ name: \"\", type: \"string\", value: \"\", description: \"\" }, true)}${rows}</div></section>${source?.withheld?.length ? `<p class=\"tcrn-text\">${esc(t(\"variables.withheld\", { count: source.withheld.length }))}</p>` : \"\"}`;",
-      ": target?.chain?.role === \"coordination\" ? t(\"projects.coordination\") : t(\"projects.unnamed\");",
-      "const catalog = state.modelPolicy?.selectedHost === host ? state.modelPolicy : null;",
-      "const chainRoleLabel = (role) => role === \"coordination\" ? t(\"chainIdentity.roleCoordination\") : role === \"project\" ? t(\"chainIdentity.roleProject\") : t(\"chainIdentity.undeclared\");",
-      "const collectionReadOnly = (key) => state.settings?.chain?.role === \"coordination\" && Array.isArray(state.settings?.settings) && currentSetting(key) === undefined;",
-      "const declared = BOOT.library?.chain?.role === \"project\" ? BOOT.library.chain.coordinationLibraryId : null;",
-      "const modelPolicyHostControl = (host, pending) => `<label class=\"tcrn-field\"><span class=\"tcrn-field__label\">${esc(t(\"modelPolicy.host\"))}</span><select class=\"tcrn-select\" data-engine-model-policy-host aria-label=\"${esc(t(\"modelPolicy.host\"))}\" ${pending ? \"disabled\" : \"\"}>${modelPolicyHosts().map((name) => `<option value=\"${esc(name)}\"${name === host ? \" selected\" : \"\"}>${esc(name)}</option>`).join(\"\")}</select></label>`;",
-      "const modelPolicyPendingFor = (host) => state.modelPolicyReadPending === true && state.modelPolicyReadTarget?.host === host && modelPolicyReadCurrent(state.modelPolicyReadTarget);",
-      "const readiness = state.modelPolicy?.selectedHost === host ? state.modelPolicy.peerReadiness : null;",
-      "const registered = (BOOT.libraries || []).filter((library) => library.chain?.role === \"coordination\" && library.libraryId !== own).map((library) => library.libraryId);",
-      "const state = { locale: storedLocale ?? (Object.keys(LOCALES).includes(BOOT.machineDefaults?.locale) ? BOOT.machineDefaults.locale : null) ?? BOOT.defaultLocale ?? \"en\", theme: document.documentElement.dataset.tcrnTheme, page: \"dashboard\", dashboardTab: \"overview\", settingGroup: \"general\", customRuleEditing: \"\", collections: { \"models.category\": { draft: null, dirty: false, findings: [], refusal: null }, \"models.tiers\": { draft: null, dirty: false, findings: [], refusal: null } }, collectionFocus: null, transientTargetTimer: null, settings: null, machineSettings: null, configBackups: null, modelPolicy: null, modelPolicyHost: \"codex\", modelPolicyDrafts: new Map(), modelPolicyWrites: new Map(), modelPolicyRead: 0, modelPolicyReadTarget: null, modelPolicyReadPending: false, modelPolicyLibraryId: BOOT.library?.libraryId ?? null, variables: null, vocabulary: null, status: null, work: null, workRead: { library: 0, readingFor: null, again: false }, knowledge: null, knowledgeRead: 0, knowledgeQuery: \"\", knowledgeStatus: \"valid\", knowledgeBody: null, librarySwitching: false, refreshAfterSwitch: false, registryStatus: BOOT.registryStatus ?? { ok: true, reasonCode: \"PORTAL_LIBRARY_CATALOG_CURRENT\" }, gates: [], gateResponse: null, lastGateRun: null, commands: [], selectedVocabulary: \"conferenceTypes\", receipt: null, operationDetailsOpen: false, agentsText: \"\", reconciliation: null, rules: null, pendingSection: \"\", searchIndex: [], searchResults: [], searchSelection: 0 };",
-      "const template = state.modelPolicy?.selectedHost === host ? state.modelPolicy.onboarding : null;",
-      "host.hidden = !designAuthorityUrl() || state.settings?.chain?.role === \"coordination\" || state.settingGroup !== settingGroup(\"design.authority\");",
-      "if (!state.chainDeclarePending) $(\"[data-chain-role]\", form).value = identity?.role === \"coordination\" ? \"coordination\" : \"project\";",
-      "if (host === \"codex\") {",
-      "if (role === \"coordination\") return own ? [own] : [];",
-      "output.push(`<p class=\"tcrn-text\" data-codex-peer-readiness=\"${readiness?.ready === true ? \"ready\" : \"not-ready\"}\">${esc(readiness?.ready === true ? t(\"modelPolicy.peerReady\") : t(\"modelPolicy.peerNotReady\"))}</p>`);",
-      "return [...new Set([\"codex\", \"claude-code\", \"dsh\", ...configured])].sort();",
-      "select.disabled = role === \"coordination\" || choices.length === 0;",
-      "select.hidden = state.settings?.chain?.role === \"coordination\";",
-      "target: configurationTarget(state.settings?.chain?.role === \"coordination\" ? \"library\" : \"project\"),"
-    ]
+    "exitCode": 1,
+    "matchCount": 0,
+    "matches": []
   },
   "i18n": {
     "sourceCommand": "node portal/scripts/i18n-proof.mjs",
     "ok": true,
-    "reasonCode": "I18N_CONTRACT_SATISFIED",
-    "legs": [
-      {
-        "leg": "contract-snapshot",
-        "ok": true,
-        "reasonCode": "I18N_CONTRACT_SNAPSHOT_READY",
-        "source": "portal/locale-contract.mjs"
-      },
-      {
-        "leg": "locale-set",
-        "ok": true,
-        "reasonCode": "LOCALE_SET_MATCHES_CONTRACT",
-        "missingLocales": [],
-        "extraLocales": []
-      },
-      {
-        "leg": "key-coverage",
-        "ok": true,
-        "reasonCode": "EVERY_KEY_TRANSLATED",
-        "keyCount": 774,
-        "localeCount": 5,
-        "expectedStrings": 3870,
-        "gaps": []
-      },
-      {
-        "leg": "translation-reality",
-        "ok": true,
-        "reasonCode": "TRANSLATIONS_DIFFER_FROM_ENGLISH",
-        "addedKeyCount": 0,
-        "gaps": []
-      },
-      {
-        "leg": "translation-full-table",
-        "ok": true,
-        "reasonCode": "FULL_LOCALE_TABLE_TRANSLATED",
-        "baselineEqualCount": {
-          "zh-CN": 33,
-          "ja": 21,
-          "ko": 21,
-          "fr": 21
-        },
-        "problems": []
-      },
-      {
-        "leg": "key-reachability",
-        "ok": true,
-        "reasonCode": "EVERY_LOCALE_KEY_REACHABLE",
-        "unreachable": []
-      },
-      {
-        "leg": "placeholders",
-        "ok": true,
-        "reasonCode": "PLACEHOLDERS_CONSISTENT",
-        "gaps": []
-      },
-      {
-        "leg": "setting-descriptions",
-        "ok": true,
-        "reasonCode": "EVERY_SETTING_DESCRIBED"
-      }
-    ]
+    "reasonCode": "ATELIER_COPY_VERIFIED",
+    "languages": 5,
+    "keys": 555
   }
 }
 ```

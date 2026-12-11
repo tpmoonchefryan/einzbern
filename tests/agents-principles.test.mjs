@@ -41,7 +41,8 @@ test("a bilingual catalog renders the approved eight one-line principles with on
   const [section] = parsed.sections;
   assert.equal(section.body.replaceAll("\r\n", "\n"), [navigation, "", ...enabled.map(r => r.principle.zh), ""].join("\n"));
   assert.equal(section.digest, section.bodyDigest);
-  assert.equal(section.digest, "f23f5d70145dd4e7223c2d3164c1a2f1639451344609923f47afaac878a2552e");
+  assert.match(section.body, /开单前查在途工单，整改归原 INIT 并优先补现有单/u);
+  assert.equal(section.digest, "c8b5eab67ab5aa2ba352a06af048e53c00605aafb6d5460dc05bea23e3aa787d");
   assert.equal(parsed.outside.join(""), "# Title\r\n\r\n\r\nKeep this note.\r\nEnd of file.");
   const next = await planPrinciples(project, { settings, configRecords: [...rules, record("agents", section.body)] });
   assert.equal(next.write, false);

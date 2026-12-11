@@ -1,12 +1,11 @@
-Vendored runtime components
+Vendored Atelier runtime and fonts
 
-The Atelier bridge snapshot includes React 19.1.0 and ReactDOM 19.1.0,
-including react.production.js, react-jsx-runtime.production.js and
-react-dom.production.js. These components are not dependencies resolved by
-this repository's pnpm lockfile. Their retained snapshot identity is recorded
-in scripts/policy/vendored-runtime.json and included in the generated SBOM.
+Atelier ships the TCRN Design System 4.1.0 under Apache-2.0. Its license is in
+atelier/atelier/ds/LICENSE.design-system.txt. The original font license notice is in
+atelier/atelier/ds/fonts/LICENSE.txt. The installed paths nest inside the versioned archive.
 
-Source license: https://github.com/facebook/react/blob/v19.1.0/LICENSE
+React, ReactDOM and Scheduler are distributed under the MIT license. Their individual
+license files accompany Atelier. The source and exact versions are bound in the SBOM.
 
 MIT License
 

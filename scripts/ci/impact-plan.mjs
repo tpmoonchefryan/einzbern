@@ -231,11 +231,23 @@ export function sourceDependencyGraph(texts, inputAudit) {
   const graph = new Map();
   graph.unresolved = [];
   const known = new Set(texts.keys());
+  const descendants = new Map();
+  for (const path of known) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      const directory = path.slice(0, slash);
+      if (!descendants.has(directory)) descendants.set(directory, []);
+      descendants.get(directory).push(path);
+    }
+  }
   const addKnown = (set, value, source, relative = false, directory = false) => {
     const path = rootValue(value, source, relative);
     if (path === null) return;
     const built = (path.startsWith("dist/build/") ? path.slice(11) : path).replace(/^(packages\/.*)\.js$/u, "$1.ts");
-    for (const candidate of known) if (candidate === path || candidate === built || (directory && path && candidate.startsWith(path.replace(/\/$/u, "") + "/"))) set.add(candidate);
+    if (known.has(path)) set.add(path);
+    if (known.has(built)) set.add(built);
+    if (directory && path) {
+      for (const child of descendants.get(path.replace(/\/$/u, "")) ?? []) set.add(child);
+    }
     // Documents are intentionally absent from reader sources, but are graph
     // inputs. Do not reduce them to basenames or share all documents' readers.
     if (/\.(?:md)$/iu.test(path) || path === "docs/wiki" || path === "docs/wiki/") set.add(path.replace(/\/$/u, ""));
@@ -330,6 +342,15 @@ export function sourceDependencyGraph(texts, inputAudit) {
         if (values[index] === "function") tagFunctions.add(values[name]);
       }
     }
+    const mergeBinding = (name, incoming) => {
+      if (incoming.length === 0) return false;
+      const previous = bindings.get(name) ?? [];
+      const combined = new Set(previous);
+      for (const value of incoming) combined.add(value);
+      if (combined.size === previous.length) return false;
+      bindings.set(name, sorted(combined));
+      return true;
+    };
     // File-local aliases and finite loop sets reach a fixed point. Names in
     // separate scopes are unioned, conservatively retaining possible inputs.
     for (let pass = 0; pass < 8; pass++) {
@@ -345,8 +366,7 @@ export function sourceDependencyGraph(texts, inputAudit) {
           while (values[start] === "(" && pairs.get(start) === closing - 1) { start++; closing--; }
           aliases.add(closing === start + 1 && tokens[start]?.kind === "identifier" ? values[start] : null); tagAliases.set(values[index], aliases);
         }
-        const next = sorted([...(bindings.get(values[index]) ?? []), ...evaluate(index + 2, end)]);
-        if (canonical(next) !== canonical(bindings.get(values[index]) ?? [])) { bindings.set(values[index], next); changed = true; }
+        if (mergeBinding(values[index], evaluate(index + 2, end))) changed = true;
       }
       for (const [opening, closing] of pairs) if (values[opening] === "[" && values[closing + 1] === "of") {
         let end = closing + 2;
@@ -354,8 +374,7 @@ export function sourceDependencyGraph(texts, inputAudit) {
         const items = evaluate(closing + 2, end);
         for (let index = opening + 1; index < closing; index++) if (tokens[index].kind === "identifier") {
           if (pass === 0) rememberBinding(values[index], closing + 2, end);
-          const next = sorted([...(bindings.get(values[index]) ?? []), ...items]);
-          if (canonical(next) !== canonical(bindings.get(values[index]) ?? [])) { bindings.set(values[index], next); changed = true; }
+          if (mergeBinding(values[index], items)) changed = true;
         }
       }
       if (!changed) break;
@@ -367,9 +386,12 @@ export function sourceDependencyGraph(texts, inputAudit) {
     // Bindings are complete for this source. Repeated token expressions have the
     // same fingerprint within each mode, including expressions with unknown paths.
     const ordinaryForms = new Map(), taggedForms = new Map();
+    const tokenForms = auditInput ? tokens.map((token) => canonical(token)) : [];
     const inputForm = (start, end, tagged = false) => {
+      // Each token is canonical JSON on its own and in an expression array.
+      const key = "[" + tokenForms.slice(start, end).join(",") + "]";
       const expression = tokens.slice(start, end);
-      const key = canonical(expression), cache = tagged ? taggedForms : ordinaryForms;
+      const cache = tagged ? taggedForms : ordinaryForms;
       const previous = cache.get(key);
       if (previous !== undefined) return previous;
       const aliases = new Map();

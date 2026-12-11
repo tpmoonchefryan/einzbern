@@ -218,19 +218,22 @@ needs an engine that knows `lease` before leases are written to it.
 ## Proposals
 
 The `proposal` collection (TCRN-CROSS-STORY-527, MIN-257 D6) holds the changes to a gate declaration
-or to a Command Spell rule that a model proposes and Atelier approves or rejects.
+or to a Command Spell rule that a model proposes. Atelier may approve or reject a proposal directly;
+the CLI may settle it when the caller cites a valid Owner decision for the gate or rule.
 `packages/core/src/config-proposals.ts` writes it; nothing else does.
 
 - The key names what the proposal would change, `gate:<gate name>` or `rule:<rule id>`, and the
   record is scoped as that gate or rule is (`projectId`, or the library when absent). A proposal
   belongs to its scope and is not inherited.
-- The value is exactly `{kind, action, payload, status, proposedBy, proposedAt}`, with `rejectedBy`
-  and `rejectedAt` as well when `status` is `rejected`. `kind` is the key's prefix; `action` is
-  `set` or `remove` for a gate and `enable` or `disable` for a rule; `payload` is the whole gate
-  declaration for `set` (checked as a gate record is), `{}` or `{order}` for `enable`, and `{}`
-  otherwise; `status` is `pending` or `rejected`; the actors are actor ids and the instants UTC.
-  Anything else is refused with `CONFIG_RECORD_VALUE_INVALID`, `details.refusedBy`
-  `PROPOSAL_INVALID` (or the gate declaration's own `GATES_CONFIG_INVALID`).
+- The value is `{kind, action, payload, status, proposedBy, proposedAt}` with optional `reason`;
+  when `status` is `rejected`, it also has `rejectedBy` and `rejectedAt`, and may have
+  `rejectionReason`. `kind` is the key's prefix; `action` is `set` or `remove` for a gate and
+  `enable` or `disable` for a rule; `payload` is the whole gate declaration for `set` (checked as a
+  gate record is), `{}` or `{order}` for `enable`, and `{}` otherwise; `status` is `pending` or
+  `rejected`; the actors are actor ids and the instants UTC. `reason` is the proposer's optional
+  non-empty explanation; `rejectionReason` is a separate optional non-empty explanation supplied
+  when rejecting. Anything else is refused with `CONFIG_RECORD_VALUE_INVALID`,
+  `details.refusedBy` `PROPOSAL_INVALID` (or the gate declaration's own `GATES_CONFIG_INVALID`).
 - Proposing sets the record, pending, at the write's instant; proposing the same target again
   replaces it, a rejected one included. A gate removal is proposed only for a gate the scope
   declares (`CONFIG_RECORD_NOT_FOUND`), a rule enable only for a rule the engine ships, a rule
@@ -238,9 +241,15 @@ or to a Command Spell rule that a model proposes and Atelier approves or rejects
 - Approving appends, in one append, the change the proposal names -- the same `config.record.set`
   or `config.record.removed` a direct write appends (for a rule, with its managed-section record,
   AGENTS.md written first and put back when the append fails) -- then the proposal's
-  `config.record.removed`. Every event of an approval carries `surface` `atelier`, `decidedIn`
-  `proposal:<key>@<proposedAt>` and `decidedInLibraryId`, this library's id.
+  `config.record.removed`. Atelier approval events carry `surface` `atelier`, `decidedIn`
+  `proposal:<key>@<proposedAt>` and `decidedInLibraryId`, this library's id. CLI approval events
+  carry `surface` `cli`, the verified `--decided-in` Owner decision, and `decidedInLibraryId` for
+  the library that holds that decision (the target library or its registered coordination library).
+  The CLI decision must be current, decided by `owner:governance`, and name the proposal target.
 - Rejecting rewrites the record as `rejected` with `rejectedBy` and `rejectedAt`; it stays readable.
+  Atelier rejection carries `surface` `atelier`. CLI rejection carries the verified Owner decision's
+  `surface` `cli`, `decidedIn` and `decidedInLibraryId`; a supplied `rejectionReason` is persisted
+  separately from the proposer's original `reason`.
 - An approval or a rejection names the `proposedAt` it read. A key with no proposal is
   `PROPOSAL_NOT_FOUND`; a rejected proposal is `PROPOSAL_NOT_PENDING` until it is proposed again; a
   proposal recorded since at another instant is `PROPOSAL_STALE` (`details.required` the recorded

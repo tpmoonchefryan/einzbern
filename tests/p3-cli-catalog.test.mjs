@@ -412,6 +412,8 @@ test("STORY-478 R3: agents-render and rule-resolve write, take --at and resolve 
     ["section", true, "string"],
     ["action", true, "string"],
     ["force", false, "boolean"],
+    ["preview", false, "boolean"],
+    ["expected-preview", false, "string"],
     ["at", true, "instant"],
     ["project", false, "string"],
     ["actor", false, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"],
@@ -536,6 +538,7 @@ test("integrated engine: non-decision valueShapes document projection selection,
     ["execution-record", { name: "target", required: true, valueKind: "integer", valueShape: "Exact zero-based target index in the preparation bindings." }],
     ["execution-record", { name: "process-return", required: true, valueKind: "string", valueShape: "Actual process artifact per specs/dispatch-admission-evidence-v1.md; native tool responses unsupported." }],
     ["execution-record", { name: "output", required: true, valueKind: "string", valueShape: "Create-new private local record, retaining raw and normalized failures/unavailability. No dispatch." }],
+    ["gates-config-propose", { name: "reason", required: false, valueKind: "string", valueShape: "Optional original proposal reason; distinct from proposal-reject --reason" }],
     ["knowledge-capture", {
       name: "host", required: false, valueKind: "string",
       valueShape: "Explicit host for configured artifact-language model policy; required by that policy, not inferred.",
@@ -546,8 +549,10 @@ test("integrated engine: non-decision valueShapes document projection selection,
     ["minutes-record", { name: "decisions-file", required: false, valueKind: "string", valueShape: "exactly-one-of(--decisions,--decisions-file)" }],
     ["minutes-show", { name: "id", required: false, valueKind: "string", valueShape: "exactly-one-of(--id,--external-key)" }],
     ["minutes-show", { name: "external-key", required: false, valueKind: "string", valueShape: "exactly-one-of(--id,--external-key)" }],
+    ["proposal-reject", { name: "reason", required: false, valueKind: "string", valueShape: "Optional rejection reason, persisted with the rejected proposal" }],
     ["recall", { name: "view", required: false, valueKind: "enum", valueShape: "agent, candidates, or preview (omit for the full tcrn.recall.v1 response)" }],
     ["recall-read", { name: "refs", required: true, valueKind: "list", valueShape: "comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>" }],
+    ["rules-reorder", { name: "orders", required: true, valueKind: "json", valueShape: "JSON array of {id,expectedOrder,order} positions; expectedOrder protects concurrent moves" }],
     ["settings-catalog", { name: "work-content-observation", required: false, valueKind: "json", valueShape: "Optional machine-assembled rollout observation JSON; read-only unauthenticated preview, never persisted or approval" }],
     ["work-annotate", { name: "content", required: false, valueKind: "json", valueShape: "tcrn.work-content.v1; cannot be combined with legacy scope/goal/acceptance/body" }],
     ["work-content-context", { name: "offset", required: false, valueKind: "integer", valueShape: "Nonnegative Unicode code-point offset within the document; default 0; nonzero requires digest" }],
@@ -578,7 +583,7 @@ test("527 Q6: the proposal verbs are cataloged with their required flags, and no
   assert.deepEqual(flags("gates-config-propose"), [
     ["workspace", false, "string"], ["at", true, "instant"], ["name", true, "string"], ["action", false, "string"], ["command", false, "string"], ["root", false, "string"],
     ["repository", false, "string"], ["covers", false, "list"], ["required", false, "boolean"], ["enabled", false, "boolean"], ["release-only", false, "boolean"], ["order", false, "integer"],
-    ["actor", true, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"], ["reuse", false, "json"],
+    ["actor", true, "string"], ["reason", false, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"], ["reuse", false, "json"],
   ]);
   assert.deepEqual(flags("rule-propose"), [
     ["id", true, "string"], ["action", false, "string"], ["order", false, "integer"], ["at", true, "instant"], ["workspace", false, "string"], ["project", false, "string"],
@@ -587,7 +592,8 @@ test("527 Q6: the proposal verbs are cataloged with their required flags, and no
   for (const name of ["proposal-approve", "proposal-reject"]) {
     assert.deepEqual(flags(name), [
       ["key", true, "string"], ["proposed-at", true, "instant"], ["at", true, "instant"], ["workspace", false, "string"], ["project", false, "string"],
-      ["actor", true, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"],
+      ["actor", true, "string"], ...(name === "proposal-reject" ? [["reason", false, "string"]] : []),
+      ["project-id", false, "string"], ["timeout-ms", false, "integer"],
     ], name);
   }
 });
@@ -597,7 +603,7 @@ test("529 GWT2 (TCRN-CROSS-SUB-480): every write that takes the library write lo
     "knowledge-article-create", "knowledge-article-refresh", "knowledge-batch", "knowledge-bodies-migrate", "knowledge-capture",
     "knowledge-create", "knowledge-init", "knowledge-rebase", "knowledge-recover", "knowledge-remove", "knowledge-reverify",
     "minutes-record", "minutes-supplement-batch", "project-bindings-remove", "project-bindings-set", "project-create", "project-delete", "project-update",
-    "proposal-approve", "proposal-reject", "recover", "rule-create", "rule-disable", "rule-enable", "rule-propose", "rule-resolve", "rule-update", "settings-remove", "settings-set", "template-admit",
+    "proposal-approve", "proposal-reject", "recover", "rule-create", "rule-disable", "rule-enable", "rule-propose", "rule-resolve", "rule-update", "rules-reorder", "settings-remove", "settings-set", "template-admit",
     "variable-remove", "variable-set", "work-annotate", "work-batch", "work-claim", "work-create", "work-delete",
     "work-gate-release", "work-release", "work-transition", "workspace-relocate"];
   const carriers = COMMAND_CATALOG.filter((entry) => entry.flags.some((flag) => flag.name === "timeout-ms")).map((entry) => entry.name);

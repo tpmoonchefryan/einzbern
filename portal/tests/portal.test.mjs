@@ -15,11 +15,7 @@ test("portal boots from the live engine and exposes the new read surfaces", asyn
   assert.equal(boot.library.libraryPath, fixture.workspace);
   assert.equal(boot.libraries.length, 2);
   for (const retired of ["partitionMode", "partitions", "selectedPartition", "container"]) assert.equal(Object.hasOwn(boot, retired), false, retired);
-  assert.match(page, /data-page="dashboard"/u);
-  assert.match(page, /data-page="variables"/u);
-  assert.match(page, /data-page="gates"/u);
-  assert.match(page, /data-page="vocabulary"/u);
-
+  assert.match(page, /src="\/atelier\/app\.mjs"/u);
   const settings = await request(url, "/api/settings", readOptions(boot.token));
   assert.equal(settings.body.reasonCode, "SETTINGS_CATALOG_READY");
   assert.equal(settings.body.modelPolicy.source.kind, "device-engine");
@@ -107,6 +103,62 @@ test("portal writes carry the actor under the engine's write lock, then return t
 
 
 
+test("STORY-046: an already-open Atelier reads settings receipts saved by another instance", async t => {
+  const fixture = await scratch("portal-shared-activity-", "PORTAL-SHARED-ACTIVITY");
+  const portals = [];
+  t.after(async () => {
+    await Promise.all(portals.map(async ({ child }) => {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      if (child.kill()) await exited;
+    }));
+    await rm(fixture.base, { recursive: true, force: true });
+  });
+  const open = async (actor) => {
+    const portal = await startPortal({ ...fixture, env: { TCRN_PORTAL_ACTOR: actor } });
+    portals.push(portal);
+    const { boot } = await readBoot(portal.url);
+    return {
+      read: path => request(portal.url, path, readOptions(boot.token)),
+      save: (key, value) => request(portal.url, "/api/settings", writeOptions(boot.token, "POST", { key, value })),
+    };
+  };
+  const otherActor = "owner:independent-operator";
+  const reader = await open(TEST_ACTOR);
+  const writer = await open(TEST_ACTOR);
+  const other = await open(otherActor);
+  const mine = "/api/activity?mine=true";
+  for (const instance of [reader, other]) {
+    const initial = await instance.read(mine);
+    assert.equal(initial.response.status, 200);
+    assert.deepEqual(initial.body.records, []);
+  }
+
+  const write = await writer.save("injection.perPromptBytes", "1651");
+  assert.equal(write.response.status, 200, JSON.stringify(write.body));
+  const receipt = write.body.atelierReceipt;
+  assert.equal(receipt.actorSource, "portal-invocation-context");
+  const detailPath = mine + "&id=" + encodeURIComponent(receipt.event.id);
+  const detail = await reader.read(detailPath);
+  assert.equal(detail.response.status, 200, JSON.stringify(detail.body));
+  assert.deepEqual(detail.body.record.atelierReceipt, receipt);
+  const rejected = await other.read(detailPath);
+  assert.equal(rejected.response.status, 404, JSON.stringify(rejected.body));
+
+  const otherWrite = await other.save("injection.perPromptBytes", "1652");
+  assert.equal(otherWrite.response.status, 200, JSON.stringify(otherWrite.body));
+  const otherReceipt = otherWrite.body.atelierReceipt;
+  assert.equal(otherReceipt.actorId, otherActor);
+  const [personal, otherPersonal, wholeLibrary] = await Promise.all([
+    reader.read(mine), other.read(mine), reader.read("/api/activity"),
+  ]);
+  for (const projection of [personal, otherPersonal, wholeLibrary]) {
+    assert.equal(projection.response.status, 200, JSON.stringify(projection.body));
+  }
+  assert.deepEqual(personal.body.records.map(record => record.atelierReceipt), [receipt]);
+  assert.deepEqual(otherPersonal.body.records.map(record => record.atelierReceipt), [otherReceipt]);
+  assert.ok([receipt, otherReceipt].every(entry => wholeLibrary.body.records.some(record => record.eventHash === entry.event.eventHash)));
+});
+
 test("the page boots with the shipped locale contract and needs nothing outside the portal", async (t) => {
   const fixture = await scratch("tcrn-portal-conservation-locale-", "TCRN-PORTAL-CONSERVATION-LOCALE");
   const { child, url } = await startPortal(fixture);
@@ -114,59 +166,22 @@ test("the page boots with the shipped locale contract and needs nothing outside 
   const response = await fetch(url);
   assert.equal(response.status, 200);
   const page = await response.text();
-  assert.ok(!page.includes("__PORTAL_BOOT__"));
-  const boot = JSON.parse(page.match(/const BOOT = (\{.*\});/u)[1]);
-  const { LOCALE_CONTRACT } = await import("../locale-contract.mjs");
-  assert.deepEqual(boot.supportedLocales, [...LOCALE_CONTRACT.supportedLocales]);
-  assert.equal(boot.fallbackLocale, LOCALE_CONTRACT.fallbackLocale);
-  assert.equal(boot.localeMetadata.length, LOCALE_CONTRACT.localeMetadata.length);
+  assert.ok(!page.includes("__ATELIER_BOOTSTRAP__"));
+  const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
+  const { localeMenu } = await import("../atelier/copy.mjs");
+  assert.deepEqual(boot.supportedLocales, ["zh-CN", "en", "ja", "ko", "fr"]);
+  assert.equal(boot.fallbackLocale, "en");
+  assert.deepEqual(boot.localeMetadata, localeMenu);
   assert.ok(boot.localeMetadata.every((entry) => entry.nativeName.length > 0));
-  const locales = await (await fetch(new URL("/locales.js", url))).text();
-  assert.match(locales, /window\.PORTAL_LOCALES/u);
-  for (const locale of LOCALE_CONTRACT.supportedLocales) assert.ok(locales.includes(`"${locale}"`) || locales.includes(`${locale}:`));
+  const localeModule = await fetch(new URL("/atelier/copy.mjs", url));
+  assert.equal(localeModule.status, 200);
+  assert.match(localeModule.headers.get("content-type"), /javascript/u);
+  for (const address of ["/atelier/ds/tokens.css", "/atelier/ds/components.css", "/atelier/atelier.css",
+    "/atelier/memory.css", "/atelier/system.css", "/atelier/configuration.css", "/atelier/app.mjs"]) {
+    const asset = await fetch(new URL(address, url));
+    assert.equal(asset.status, 200, address);
+  }
 });
-
-
-
-test("i18n proof turns red when the engine drops enum allowedValues", async (t) => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "tcrn-portal-conservation-i18n-")));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  const shim = join(base, "strip-catalog.mjs");
-  await writeFile(shim, `import { execFileSync } from "node:child_process"; const output = execFileSync(process.execPath, [process.env.TCRN_REAL_CLI, ...process.argv.slice(2)], { encoding: "utf8" }); const body = JSON.parse(output); if (process.argv[2] === "settings-catalog") for (const entry of body.settings ?? []) delete entry.allowedValues; process.stdout.write(JSON.stringify(body));\n`, "utf8");
-  let failure;
-  try { await execFileAsync(process.execPath, [join(portalRoot, "scripts", "i18n-proof.mjs")], { encoding: "utf8", env: { ...process.env, TCRN_WORKFLOW_CLI: shim, TCRN_REAL_CLI: CLI } }); } catch (error) { failure = error; }
-  assert.ok(failure);
-  const report = JSON.parse(failure.stdout);
-  assert.equal(report.ok, false);
-  assert.equal(report.reasonCode, "I18N_CONTRACT_VIOLATION");
-  const leg = report.legs.find((entry) => entry.leg === "setting-descriptions");
-  assert.equal(leg.reasonCode, "SETTING_ENUM_VALUES_GAP");
-  // TCRN-CROSS-STORY-484 R3 retired the other enum settings; artifact.language is the one left.
-  assert.ok(leg.enumMissingAllowedValues.includes("artifact.language"));
-});
-
-
-
-test("i18n full-table proof turns red when an existing translation regresses", async (t) => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "tcrn-portal-i18n-full-table-")));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  const sourcePath = join(base, "locales-mutated.js");
-  const source = await readFile(join(portalRoot, "locales.js"), "utf8");
-  const anchor = '"receipt.title": "エンジンの操作記録"';
-  assert.equal(source.split(anchor).length, 2, "the Japanese fixture matches exactly one current translation");
-  await writeFile(sourcePath, source.replace(anchor, '"receipt.title": "Engine operation record"'), "utf8");
-  let failure;
-  try {
-    await execFileAsync(process.execPath, [join(portalRoot, "scripts", "i18n-proof.mjs")], { encoding: "utf8", env: { ...process.env, TCRN_PORTAL_LOCALES_SOURCE: sourcePath } });
-  } catch (error) { failure = error; }
-  assert.ok(failure);
-  const report = JSON.parse(failure.stdout);
-  const leg = report.legs.find((entry) => entry.leg === "translation-full-table");
-  assert.equal(leg.reasonCode, "FULL_LOCALE_TABLE_REALITY_GAP");
-  assert.ok(leg.problems.some((problem) => problem.locale === "ja" && problem.unexpected.includes("receipt.title")));
-});
-
-
 
 // R46 I01 (approved contract item 2; EPIC-144 R3; Owner return 2): the name of a library and of a target
 // is its project's canonical name, end to end. A registration that names no project, and a coordination
@@ -312,13 +327,13 @@ test("portal serves live catalog, commits a governed write, and refuses an untok
   const { child, url } = await startPortal(fixture);
   t.after(async () => { child.kill(); await rm(fixture.base, { recursive: true, force: true }); });
   const { page, boot } = await readBoot(url);
-  assert.ok(!page.includes("__PORTAL_BOOT__"));
+  assert.ok(!page.includes("__ATELIER_BOOTSTRAP__"));
   assert.ok(boot.token.length >= 32);
   const catalog = await request(url, "/api/settings", readOptions(boot.token));
   const engineCatalog = await cli(["settings-catalog", "--workspace", fixture.workspace], fixture.deviceEnv);
   assert.deepEqual(catalog.body.settings, engineCatalog.settings);
   assert.ok(!page.includes("gate-close"));
-  assert.match(page, /data-setting-control/u);
+  assert.match(page, /<script type="module" src="\/atelier\/app\.mjs"><\/script>/u);
   assert.ok(catalog.body.settings.every((entry) => entry.controlType));
   const untokened = await request(url, "/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "retrieval.tau", value: "3" }) });
   assert.equal(untokened.response.status, 403);
@@ -368,10 +383,8 @@ test("STORY-379 read views use CLI projections and keep partial data visible", a
   const { child, url } = await startPortal(fixture);
   t.after(async () => { child.kill(); await rm(fixture.base, { recursive: true, force: true }); });
   const { page, boot } = await readBoot(url);
-  for (const tab of ["work", "knowledge"]) assert.match(page, new RegExp(`data-workspace-tab="${tab}"`, "u"));
   // TCRN-CROSS-STORY-485: gate configuration is its own destination, not a workspace tab.
   // TCRN-CROSS-STORY-482 R4: the evolution panel and the session audit left with their mechanisms.
-  for (const tab of ["gates", "evolution", "audit"]) assert.doesNotMatch(page, new RegExp(`data-workspace-tab="${tab}"`, "u"));
 
   const work = await request(url, "/api/work", readOptions(boot.token));
   assert.equal(work.body.reasonCode, "PORTAL_WORK_READY");

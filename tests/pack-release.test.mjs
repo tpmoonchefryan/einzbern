@@ -371,10 +371,11 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
   const paths = entries.map((entry) => entry.path.slice(RELEASE.length + 1));
   const readmes = (await readdir(repositoryRoot)).filter((name) => /^README(?:\.[A-Za-z-]+)?\.md$/u.test(name));
   const template = await filesUnder(join(repositoryRoot, "skill/mana-orchestrate"));
+  const atelierAssets = await filesUnder(join(repositoryRoot, "portal/atelier"));
   const expected = [
     "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/library-catalog-worker.mjs", "launchers/einzbern.mjs", "launchers/hook.mjs",
     "scripts/source-attestor-host.mjs", "scripts/build-source-lease.mjs", "native/linux-source-lease.c", "docs/design/continuous-source-attestor.md",
-    "atelier/portal.mjs", "atelier/ds-static-bridges.snapshot.js", "atelier/atelier-brand-mark.svg", "atelier/index.html", "atelier/locales.js", "atelier/tokens.css",
+    "atelier/portal.mjs", "atelier/index.html", ...atelierAssets.map((path) => `atelier/atelier/${path}`),
     "skill/mana-orchestrate/SKILL.md", ...template.map((path) => `skill/mana-orchestrate/${path}`),
     ...SPECIFICATIONS.map(name => `specs/${name}`), "docs/codex-native-controller.md", "docs/antigravity-swarm-controller.md", "docs/design/memory-admission.md", "docs/verification-evidence.md",
     "scripts/lib/memory-budget.mjs", "scripts/lib/memory-worker-check.mjs", "scripts/lib/storage-location.mjs", "scripts/lib/windows-system.mjs", "scripts/lib/memory-executors.json",
@@ -397,7 +398,9 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
     "devin-host-v1.md": ["UserPromptSubmit", "PreToolUse", "run_subagent", "devinProfile", "HOOK_DEVIN_IMPORT_YIELDED", "DEVIN_PROFILE_USER_EDITED"],
     "shared-submit-v1.md": ["completeInventoryDigest", "engineOutputMembers", "writerHandoff", "observedAt", "contentBase64", "memberSetDigest", "lastError"],
   })) for (const field of fields) assert.ok(byPath.get(`specs/${name}`).bytes.toString("utf8").includes(field), `${name} documents ${field}`);
-  assert.ok(byPath.get("atelier/ds-static-bridges.snapshot.js").bytes.equals(await readFile(join(repositoryRoot, "portal/ds-static-bridges.snapshot.js"))), "the archive retains exact published bridge bytes");
+  for (const path of atelierAssets) {
+    assert.ok(byPath.get(`atelier/atelier/${path}`).bytes.equals(await readFile(join(repositoryRoot, "portal/atelier", path))), path);
+  }
   assert.ok(byPath.get("THIRD_PARTY_NOTICES.txt").bytes.equals(await readFile(join(repositoryRoot, "THIRD_PARTY_NOTICES.txt"))), "the archive retains vendored runtime license notices");
   assert.ok(byPath.get("launchers/einzbern.mjs").bytes.equals(await readFile(join(repositoryRoot, "scripts/einzbern-launcher.mjs"))));
   assert.ok(byPath.get("launchers/hook.mjs").bytes.equals(await readFile(join(repositoryRoot, "scripts/einzbern-hook-launcher.mjs"))));
@@ -675,12 +678,12 @@ test("R45 U11: the packed Atelier carries the lock and device-home modules once 
 test("R45 U11: a registry-lock bridge whose lock or device-home re-export is not found exactly once is refused", async () => {
   const bridge = await readFile(join(repositoryRoot, "scripts/lib/registry-lock.mjs"), "utf8");
   const lockSpecifier = "\"../../dist/build/packages/core/src/file-lock.js\"";
-  const homeExport = "export { registryPath, cachePath } from \"../../dist/build/packages/core/src/device-home.js\";";
+  const homeSpecifier = "\"../../dist/build/packages/core/src/device-home.js\";";
   assert.equal(bridge.split(lockSpecifier).length, 2, "the bridge re-exports the lock build once");
-  assert.equal(bridge.split(homeExport).length, 2, "the bridge re-exports the device directory build once");
+  assert.equal(bridge.split(homeSpecifier).length, 2, "the bridge re-exports the device directory build once");
   const mutations = [
     ["absent", bridge.replace(lockSpecifier, "\"../../dist/build/packages/core/src/file-lock-renamed.js\"")],
-    ["doubled", bridge.replace(homeExport, `${homeExport}\nexport { deviceHome } from "../../dist/build/packages/core/src/device-home.js";`)],
+    ["doubled", bridge.replace(homeSpecifier, `${homeSpecifier}\nexport { deviceHome } from ${homeSpecifier}`)],
   ];
   for (const [name, mutated] of mutations) {
     assert.notEqual(mutated, bridge, `${name} must change the bridge`);
