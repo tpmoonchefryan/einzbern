@@ -6,7 +6,7 @@ Le Graal exauce les vœux ; Mana Orchestrate fait couler le mana au bon endroit,
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Français**
 
-![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
+![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20OpenCode%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
 
 [Il fait trois choses](#il-fait-trois-choses) · [Installation](#installation) · [Une fois en place](#une-fois-en-place) · [Comment nous réduisons votre consommation](#comment-nous-réduisons-votre-consommation) · [Version](#version) · [Ce qu'il contient](#ce-quil-contient)
 
@@ -17,7 +17,7 @@ Le Graal exauce les vœux ; Mana Orchestrate fait couler le mana au bon endroit,
 
 ---
 
-C'est le skill qui amène Einzbern dans Claude Code, Codex, Kiro, Antigravity et DeepSeek Harness. Einzbern est la mémoire de projet de ces hôtes : éléments de travail, connaissances et comptes rendus apparaissent devant le modèle avant le prompt qui en a besoin. Le mana est la mémoire en circulation ; orchestrer, c'est décider quand elle coule et vers où. Ce skill apprend au modèle quand appeler quelle fonction du moteur, et embarque l'assistant d'installation.
+C'est le skill qui amène Einzbern dans Claude Code, Codex, Kiro, Antigravity, OpenCode et DeepSeek Harness. Einzbern est la mémoire de projet de ces hôtes : éléments de travail, connaissances et comptes rendus apparaissent devant le modèle avant le prompt qui en a besoin. Le mana est la mémoire en circulation ; orchestrer, c'est décider quand elle coule et vers où. Ce skill apprend au modèle quand appeler quelle fonction du moteur, et embarque l'assistant d'installation.
 
 ## Il fait trois choses
 
@@ -90,6 +90,7 @@ Découvrir un répertoire hôte et écrire ses fichiers de configuration ne prou
 | **DeepSeek Harness** | Copie `~/.agents/skills` ; le rappel avant prompt passe par le plugin `dsh-mana-orchestrate` dans DSH (`setup` ne modifie pas les profils DSH). | `doctor` inspecte les profils en lecture seule ; l'installation du plugin et le chemin du lanceur se configurent dans DSH. |
 | **Kiro (CLI / IDE)** | Sélectionné uniquement lorsqu'un répertoire Kiro global ou projet existe déjà ; `setup` gère les Hooks autonomes et la copie du skill sans installer Kiro. | La présence de la config ou du CLI ne prouve pas l'exécution d'un hook IDE ni la disponibilité CLI. |
 | **Antigravity** | Sélectionné uniquement lorsqu'un répertoire Antigravity ou `.agents/hooks.json` existe déjà ; `setup` gère le groupe `"einzbern"` et la copie globale du skill sans installer Antigravity. | Écrire le groupe de hooks ne prouve pas l'exécution native ni la disponibilité de la délégation en essaim. |
+| **OpenCode** | Sélectionné uniquement lorsque `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` existe déjà ; `setup` gère le plugin pont local sans dépendance `plugins/einzbern/index.js` (sans toucher `opencode.json(c)`) et les profils `agents/einzbern-*.md`, en réutilisant la copie `~/.agents/skills` sans installer OpenCode. | Écrire le plugin local et les profils ne prouve pas l'exécution en session ni l'utilisation du modèle du profil. |
 
 ## Une fois en place
 

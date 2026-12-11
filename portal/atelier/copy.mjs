@@ -264,6 +264,7 @@ export const messages = {
   "vocabularyValue.kiro": ["Kiro", "Kiro", "Kiro", "Kiro", "Kiro"],
   "vocabularyValue.antigravity": ["Antigravity", "Antigravity", "Antigravity", "Antigravity", "Antigravity"],
   "vocabularyValue.devin": ["Devin", "Devin", "Devin", "Devin", "Devin"],
+  "vocabularyValue.opencode": ["OpenCode", "OpenCode", "OpenCode", "OpenCode", "OpenCode"],
   "vocabularyValue.deepseek-harness": ["DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness"],
   "vocabularyValue.dsh": ["DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness", "DeepSeek Harness"],
   "vocabularyDescription.strategy": ["Sets direction and intended outcomes", "确定方向和预期结果", "方向と目標を定めます", "방향과 목표 결과를 정합니다", "Définit la direction et les résultats attendus"],

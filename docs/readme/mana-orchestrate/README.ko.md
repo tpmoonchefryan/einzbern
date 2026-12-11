@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · **한국어** · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
+![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20OpenCode%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
 
 [하는 일은 세 가지](#하는-일은-세-가지) · [설치](#설치) · [설치한 뒤](#설치한-뒤) · [사용량을 줄이는 방법](#사용량을-줄이는-방법) · [버전](#버전) · [안에 있는 것](#안에-있는-것)
 
@@ -17,7 +17,7 @@
 
 ---
 
-Einzbern(아인츠베른)을 Claude Code, Codex, Kiro, Antigravity, DeepSeek Harness에 연결하는 스킬이다. Einzbern은 이 호스트들을 위한 프로젝트 기억으로, 작업 항목, 지식, 회의록이 필요한 프롬프트 앞에서 모델 앞에 나타난다. Mana는 흐르는 기억, Orchestrate는 그것을 언제 어디로 흘려보낼지 지휘하는 일. 이 스킬은 모델에게 엔진의 어느 기능을 언제 부를지 가르치고, 설치 마법사를 함께 담고 있다.
+Einzbern(아인츠베른)을 Claude Code, Codex, Kiro, Antigravity, OpenCode, DeepSeek Harness에 연결하는 스킬이다. Einzbern은 이 호스트들을 위한 프로젝트 기억으로, 작업 항목, 지식, 회의록이 필요한 프롬프트 앞에서 모델 앞에 나타난다. Mana는 흐르는 기억, Orchestrate는 그것을 언제 어디로 흘려보낼지 지휘하는 일. 이 스킬은 모델에게 엔진의 어느 기능을 언제 부를지 가르치고, 설치 마법사를 함께 담고 있다.
 
 ## 하는 일은 세 가지
 
@@ -90,6 +90,7 @@ Atelier에서 Storybook 읽기를 실행하면 브라우저가 사용자가 설�
 | **DeepSeek Harness** | `~/.agents/skills` 사본. 프롬프트 전 회상은 DSH 내부 `dsh-mana-orchestrate` 플러그인이 담당(`setup`은 DSH 프로필을 수정하지 않음). | `doctor`는 프로필을 읽기 전용으로 점검하며, 플러그인 설치와 런처 지정은 DSH에서 수행한다. |
 | **Kiro (CLI / IDE)** | 기존 전역/프로젝트 Kiro 설정 디렉터리가 있을 때만 `setup`이 독립 Hooks와 스킬 사본을 관리. Kiro 자체는 설치하지 않음. | 설정이나 CLI 존재는 IDE 훅 실행이나 CLI 파견 준비를 증명하지 않는다. |
 | **Antigravity** | 기존 Antigravity 설정 또는 `.agents/hooks.json`이 있을 때만 `setup`이 `"einzbern"` 훅 그룹과 전역 스킬 사본을 관리. 앱은 설치하지 않음. | 훅 그룹 기록은 네이티브 실행이나 스웜 파견 준비를 증명하지 않는다. |
+| **OpenCode** | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode`가 존재할 때만 `setup`이 무의존 로컬 브리지 플러그인 `plugins/einzbern/index.js`(`opencode.json(c)` 미수정)와 `agents/einzbern-*.md` 프로필을 관리하고 `~/.agents/skills` 사본을 재사용. 앱은 설치하지 않음. | 로컬 플러그인과 프로필 기록은 실제 세션 실행이나 프로필 모델 사용을 증명하지 않는다. |
 
 ## 설치한 뒤
 

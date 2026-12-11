@@ -99,6 +99,11 @@ at all, and doctor does not report it.
   of Devin's `config.json` and the `einzbern-*` subagent profiles of the device policy's `devin`
   host. An edited managed hook group or profile is preserved and reported as a conflict. A model
   policy change reaches the profiles at the next update or repair.
+- When OpenCode is selected, update and repair reconcile only the managed bridge plugin at
+  `plugins/einzbern/index.js` and the `einzbern-*` subagent profiles of the device policy's
+  `opencode` host, leaving `opencode.json(c)` and unrelated plugins/profiles untouched. An edited
+  managed plugin or profile is preserved and reported as a conflict. A model policy change reaches
+  the profiles at the next update or repair.
 - When upgrading from an engine whose update receipt has no `managedUpdates`, finish the same
   approved update with the newly installed engine: use `library-list` and `rule-list` to identify
   existing configured outputs, run `agents-render --project <registered output> --at <UTC>` for

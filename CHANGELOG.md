@@ -5,6 +5,12 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### OpenCode host
+
+- Add OpenCode (V2) as a supported single-conversation host (`specs/opencode-host-v1.md`).
+- Manage a zero-dependency local server bridge plugin at `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/einzbern/index.js` (leaving `opencode.json(c)` untouched) that bridges prompt recall, declined-navigation pointers and the `read` tool 32 KiB / 200-line window guard to the stable `engine/hook.mjs` with `EINZBERN_HOST=opencode`.
+- Render `mode: subagent` profiles under `agents/einzbern-<category>-<order>.md` from the device policy's `opencode` host (mapping explicit effort to OpenCode's `provider/model#variant` syntax), surface `opencodeProfile` from `execution-policy-resolve --host opencode`, accept `hostKind: "opencode"` / `toolName: "subagent"` in native dispatch records, and list OpenCode in Atelier's model-policy host tabs and Mana Orchestrate's host catalog.
+
 ## 5.9.3
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.9.3.

@@ -508,6 +508,47 @@ async function hooksPresentCheck(context: DoctorContext): Promise<DoctorCheck> {
     profiles: devinProfiles,
     causes: [...unique(devinCauses)],
   });
+  // OpenCode: its managed local server bridge plugin and the subagent profiles of the device policy.
+  const { opencodePluginFile, opencodeSelectionStatus, planOpenCodePlugin, planOpenCodeProfiles, probeOpenCodeHost } = await import("./opencode-host.js");
+  const opencodeEnv = { ...context.cloud.env } as NodeJS.ProcessEnv;
+  const opencodeSelection = opencodeSelectionStatus({ home: context.home, env: opencodeEnv, platform: context.platform });
+  const opencodeIdentity = probeOpenCodeHost({ home: context.home, env: opencodeEnv });
+  const opencodeCauses: string[] = [];
+  let opencodePluginState: string = "not-selected";
+  let opencodeProfiles: JsonValue = [];
+  if (opencodeSelection === "selected") {
+    needsLauncher = true;
+    try {
+      const plan = await planOpenCodePlugin({ home: context.home, env: opencodeEnv, platform: context.platform, deviceHome: context.deviceHome });
+      opencodePluginState = plan?.action ?? "missing";
+      if (plan === null || plan.action === "create") opencodeCauses.push("OPENCODE_PLUGIN_MISSING");
+      else if (plan.conflict) opencodeCauses.push("OPENCODE_PLUGIN_USER_EDITED");
+      else if (plan.changed) opencodeCauses.push("OPENCODE_PLUGIN_NOT_AS_EXPECTED");
+    } catch (error) {
+      opencodePluginState = "error";
+      opencodeCauses.push(causeOf(error));
+    }
+    try {
+      const policy = await readEngineModelPolicyFile(context.deviceHome);
+      const plan = await planOpenCodeProfiles({ home: context.home, env: opencodeEnv, platform: context.platform, tiers: Object.hasOwn(policy.hosts, "opencode") ? policy.hosts["opencode"]!.tiers : null });
+      opencodeProfiles = (plan?.files ?? []).map(file => ({ name: file.name, state: file.action }));
+      if (plan !== null && (plan.changed || plan.conflicts.length > 0)) opencodeCauses.push("OPENCODE_PROFILE_NOT_AS_EXPECTED");
+    } catch (error) {
+      opencodeCauses.push(causeOf(error));
+    }
+  }
+  causes.push(...opencodeCauses);
+  hosts.push({
+    host: "opencode",
+    applicability: opencodeSelection === "selected" ? "selected" : opencodeSelection === "not-selected" ? "not-selected" : "selection-unknown",
+    selection: opencodeSelection,
+    cliVersion: opencodeIdentity.cli.version,
+    cliStatus: opencodeIdentity.cli.status,
+    desktopVersion: opencodeIdentity.desktop.version,
+    plugin: { path: opencodePluginFile({ home: context.home, env: opencodeEnv, platform: context.platform }), state: opencodePluginState },
+    profiles: opencodeProfiles,
+    causes: [...unique(opencodeCauses)],
+  });
   // TCRN-CROSS-STORY-548 R4: DSH keeps no hook file; when this home has DSH profiles, its entry says
   // what each profile's plugin would run. A launcher other than this device directory's is red; a
   // profile without the plugin, or one that cannot be read, is a hint and leaves the check as it is.

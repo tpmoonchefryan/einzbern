@@ -11,7 +11,7 @@ import {
 
 const HOST_NAMES = new Map([
   ["claude-code", "Claude Code"], ["codex", "Codex"], ["kiro", "Kiro"],
-  ["antigravity", "Antigravity"], ["devin", "Devin"], ["dsh", "DeepSeek Harness"],
+  ["antigravity", "Antigravity"], ["devin", "Devin"], ["opencode", "OpenCode"], ["dsh", "DeepSeek Harness"],
 ]);
 const LEGACY_MODEL_POLICY_HOSTS = Object.freeze([...HOST_NAMES.keys()]);
 const MODEL_POLICY_HOST_ID = /^[a-z][a-z0-9._-]*$/u;

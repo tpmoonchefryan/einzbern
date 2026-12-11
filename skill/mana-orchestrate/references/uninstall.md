@@ -32,6 +32,11 @@ When Devin was selected, uninstall removes only the Einzbern commands from the `
 `config.json` and the unmodified `einzbern-*` subagent profiles, after a backup. An edited managed
 hook group stops the removal for review; an edited profile is left in place.
 
+When OpenCode was selected, uninstall removes only the unmodified managed bridge plugin at
+`plugins/einzbern/index.js` and the unmodified `einzbern-*` subagent profiles, after a backup,
+leaving `opencode.json(c)` and unrelated plugins/profiles untouched. An edited managed plugin stops
+the removal for review; an edited profile is left in place.
+
 ## Questions (one screen)
 
 There is one question, asked once for all managed sections together, never section by section.

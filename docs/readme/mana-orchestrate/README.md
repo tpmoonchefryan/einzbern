@@ -6,7 +6,7 @@
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
+![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20OpenCode%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
 
 [它做三件事](#它做三件事) · [安装](#安装) · [装好之后](#装好之后) · [我们如何节省你的用量](#我们如何节省你的用量) · [版本](#版本) · [里面有什么](#里面有什么)
 
@@ -17,7 +17,7 @@
 
 ---
 
-它是把 Einzbern 接进 Claude Code、Codex、Kiro、Antigravity 与 DeepSeek Harness 的 skill。Einzbern 是给这些宿主的项目记忆：工单、知识、纪要，在需要的那条 prompt 前出现在模型面前。Mana 是在其中流转的记忆，Orchestrate 是指挥它何时流向哪里。这个 skill 告诉模型什么时候该调引擎的哪个功能，并带着安装向导。
+它是把 Einzbern 接进 Claude Code、Codex、Kiro、Antigravity、OpenCode 与 DeepSeek Harness 的 skill。Einzbern 是给这些宿主的项目记忆：工单、知识、纪要，在需要的那条 prompt 前出现在模型面前。Mana 是在其中流转的记忆，Orchestrate 是指挥它何时流向哪里。这个 skill 告诉模型什么时候该调引擎的哪个功能，并带着安装向导。
 
 ## 它做三件事
 
@@ -90,6 +90,7 @@ npx skills add tpmoonchefryan/mana-orchestrate
 | **DeepSeek Harness** | `~/.agents/skills` 副本；每条 prompt 前召回由 DSH 内的 `dsh-mana-orchestrate` 插件承担，`setup` 不改写 DSH 配置。 | `doctor` 仅只读报告各 profile 插件状态与启动器路径，需在 DSH 内完成插件安装与指向。 |
 | **Kiro（CLI / IDE）** | 仅在检测到已有全局或项目 Kiro 配置目录时，由 `setup` 管理独立 Hooks 文件与 Skill 副本；不安装 Kiro。 | 发现配置或 CLI 存在，不代表 IDE Hook 已运行或 CLI 会话已就绪。 |
 | **Antigravity** | 仅在检测到已有 Antigravity 配置目录或项目 `.agents/hooks.json` 时，由 `setup` 管理 `"einzbern"` 钩子组与全局 Skill 副本；不安装 Antigravity。 | 写入钩子组不代表原生 hook 已执行或蜂群派工已就绪。 |
+| **OpenCode** | 仅在检测到已有 `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` 配置目录时，由 `setup` 管理零依赖本地桥接插件 `plugins/einzbern/index.js`（不改写 `opencode.json(c)`）与受管子代理档案 `agents/einzbern-*.md`，并复用 `~/.agents/skills` 副本；不安装 OpenCode。 | 写入本地插件与子代理档案不代表真实会话已触发插件或子代理使用了档案所列模型。 |
 
 ## 装好之后
 
