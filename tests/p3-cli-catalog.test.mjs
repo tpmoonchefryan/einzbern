@@ -485,9 +485,10 @@ test("STORY-480/605: setup writes and takes the wizard's flags; doctor reads and
 // schema-valid with it (the schema test above); the integrated engine also documents two JSON
 // inputs with valueShape, whose closed roster and exact contracts are checked separately below.
 // TCRN-CROSS-STORY-541 (TCRN-CROSS-SUB-510): twelve, with project-bindings-set and -remove,
-// work-gate-release and work-release. INIT-056 adds the engine-wide policy writer as the thirteenth.
-test("526 GWT5, 541 GWT1, INIT-056: the closed decided-in roster carries its documented valueShape", () => {
-  const optionalWrites = ["dot-extension-source-set", "config-restore-apply", "config-restore-plan", "gates-config-remove", "gates-config-set", "project-bindings-remove", "project-bindings-set", "rule-create", "rule-disable", "rule-enable", "rule-update", "settings-remove", "settings-set", "variable-remove", "variable-set", "work-gate-release", "work-release"];
+// work-gate-release and work-release. INIT-056 adds the engine-wide policy writer as the thirteenth;
+// INIT-116 adds proposal settlement, where an Owner decision can authorize the exact pending target.
+test("526 GWT5, 541 GWT1, INIT-056 and INIT-116: decided-in flags carry their documented valueShape", () => {
+  const optionalWrites = ["dot-extension-source-set", "config-restore-apply", "config-restore-plan", "gates-config-remove", "gates-config-set", "project-bindings-remove", "project-bindings-set", "proposal-approve", "proposal-reject", "rule-create", "rule-disable", "rule-enable", "rule-update", "settings-remove", "settings-set", "variable-remove", "variable-set", "work-gate-release", "work-release"];
   const writes = ["engine-model-policy-save", "engine-model-policy-set", ...optionalWrites].sort();
   const shaped = COMMAND_CATALOG.flatMap((entry) => entry.flags.filter((flag) => flag.name === "decided-in" && flag.valueShape !== undefined).map((flag) => [entry.name, flag.name]));
   assert.deepEqual(shaped, writes.map((name) => [name, "decided-in"]));
@@ -571,13 +572,15 @@ test("integrated engine: non-decision valueShapes document projection selection,
 });
 
 // TCRN-CROSS-STORY-527 (MIN-257 D6, Q6; TCRN-CROSS-SUB-478): a model proposes with gates-config-propose
-// and rule-propose; Atelier settles with proposal-approve and proposal-reject. All four write, name
-// who acts, and none takes --decided-in: a proposal cites no decision, and an approval is its own.
-test("527 Q6: the proposal verbs are cataloged with their required flags, and none takes --decided-in", () => {
+// and rule-propose; Atelier settles with proposal-approve and proposal-reject. The settlement verbs
+// may cite an Owner decision for the exact pending gate or rule (INIT-116 / PR #56).
+test("527 Q6, INIT-116: proposal and settlement verbs expose the correct decision flags", () => {
   const entry = (name) => COMMAND_CATALOG.find((candidate) => candidate.name === name);
   const flags = (name) => entry(name).flags.map((flag) => [flag.name, flag.required, flag.valueKind]);
   for (const name of ["gates-config-propose", "rule-propose", "proposal-approve", "proposal-reject"]) {
     assert.equal(entry(name)?.mutates, true, name);
+  }
+  for (const name of ["gates-config-propose", "rule-propose"]) {
     assert.equal(entry(name).flags.some((flag) => flag.name === "decided-in"), false, name);
   }
   assert.deepEqual(flags("gates-config-propose"), [
@@ -593,8 +596,11 @@ test("527 Q6: the proposal verbs are cataloged with their required flags, and no
     assert.deepEqual(flags(name), [
       ["key", true, "string"], ["proposed-at", true, "instant"], ["at", true, "instant"], ["workspace", false, "string"], ["project", false, "string"],
       ["actor", true, "string"], ...(name === "proposal-reject" ? [["reason", false, "string"]] : []),
-      ["project-id", false, "string"], ["timeout-ms", false, "integer"],
+      ["project-id", false, "string"], ["decided-in", false, "string"], ["timeout-ms", false, "integer"],
     ], name);
+    assert.deepEqual(entry(name).flags.find((flag) => flag.name === "decided-in"), {
+      name: "decided-in", required: false, valueKind: "string", valueShape: "minutes:<id>#D<n>",
+    }, name);
   }
 });
 

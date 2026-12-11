@@ -11987,6 +11987,12 @@
             "valueKind": "string"
           },
           {
+            "name": "decided-in",
+            "required": false,
+            "valueKind": "string",
+            "valueShape": "minutes:<id>#D<n>"
+          },
+          {
             "name": "timeout-ms",
             "required": false,
             "valueKind": "integer"
@@ -12038,6 +12044,12 @@
             "name": "project-id",
             "required": false,
             "valueKind": "string"
+          },
+          {
+            "name": "decided-in",
+            "required": false,
+            "valueKind": "string",
+            "valueShape": "minutes:<id>#D<n>"
           },
           {
             "name": "timeout-ms",
