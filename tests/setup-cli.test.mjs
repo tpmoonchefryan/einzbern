@@ -257,7 +257,7 @@ test("INIT115 CLI regression: uninstall reports an edited OpenCode profile, remo
   const editedProfile = Buffer.concat([await readFile(mainProfile), Buffer.from("\n<!-- user edits: keep CRLF too -->\r\n")]);
   await writeFile(mainProfile, editedProfile);
   const beforePlan = await snapshot([f.home, f.deviceHome, f.project]);
-  const uninstallAt = at();
+  const uninstallAt = "2026-12-11T15:30:10.123Z";
   const args = ["setup", "--mode", "uninstall", "--project", f.project, "--at", uninstallAt];
   const planned = await cli(args);
   assert.equal(planned.reasonCode, "SETUP_PLAN_READY");
@@ -278,6 +278,7 @@ test("INIT115 CLI regression: uninstall reports an edited OpenCode profile, remo
   assert.equal(run.status, 0, run.stderr || run.stdout);
   const applied = JSON.parse(run.stdout.trim().split("\n").at(-1));
   assert.equal(applied.reasonCode, "SETUP_APPLIED");
+  assert.equal(basename(applied.backupDir), "20261211T153010Z");
   assert.deepEqual(applied.warnings, planned.warnings);
   assert.deepEqual(applied.backups, planned.backups);
   for (const path of [plugin, economyProfile]) await assert.rejects(lstat(path), { code: "ENOENT" });

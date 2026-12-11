@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node
 import { spawnCommandSync as spawnSync } from "../../../skill/mana-orchestrate/scripts/process-launch.mjs";
 import { writeFileAtomic } from "./atomic-file.js";
 import { backupsPath, ensureDeviceDirectory } from "./device-home.js";
+import { utcStamp } from "./host-writable-roots.js";
 import type { ModelsTierRecord } from "./models-tiers.js";
 import { BRAND } from "./names.js";
 import { NAVIGATION_LINES } from "./navigation-lines.js";
@@ -391,7 +392,7 @@ export async function applyOpenCodePlugin(plan: OpenCodePluginPlan, input: { rea
   if (await regularFileText(plan.path, "OPENCODE_PLUGIN_PATH_UNSUPPORTED") !== plan.before) {
     throw new OpenCodeHostError("OPENCODE_PLUGIN_CONCURRENT_MODIFICATION", `${plan.path} changed after planning`, { path: plan.path });
   }
-  const stamp = input.at.replace(/[-:]/gu, "");
+  const stamp = utcStamp(input.at);
   if (plan.before !== null) {
     const backup = join(backupsPath(input.deviceHome), stamp, "host-plugins", OPENCODE_HOST, OPENCODE_PLUGIN_ENTRY);
     if (entryKind(backup) === null) {
@@ -557,7 +558,7 @@ export async function applyOpenCodeProfiles(plan: OpenCodeProfilesPlan, input: {
       throw new OpenCodeHostError("OPENCODE_PROFILE_CONCURRENT_MODIFICATION", `${file.path} changed after planning`, { path: file.path });
     }
   }
-  const stamp = input.at.replace(/[-:]/gu, "");
+  const stamp = utcStamp(input.at);
   for (const file of changed) {
     if (file.before !== null) {
       const backup = join(backupsPath(input.deviceHome), stamp, "host-profiles", OPENCODE_HOST, `${file.name}.md`);
