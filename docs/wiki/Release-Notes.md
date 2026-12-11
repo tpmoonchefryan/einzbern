@@ -4,6 +4,7 @@
 
 | 版本 | 发行说明 | 完整版本说明 |
 | --- | --- | --- |
+| 5.9.5 | [Einzbern 5.9.5](Release-Notes-5.9.5.md) | 引擎仓库 tag `v5.9.5` 中的 `docs/releases/5.9.5.md` |
 | 5.9.4 | [Einzbern 5.9.4](Release-Notes-5.9.4.md) | 引擎仓库 tag `v5.9.4` 中的 `docs/releases/5.9.4.md` |
 | 5.9.3 | [Einzbern 5.9.3](Release-Notes-5.9.3.md) | 引擎仓库 tag `v5.9.3` 中的 `docs/releases/5.9.3.md` |
 | 5.9.2 | [Einzbern 5.9.2](Release-Notes-5.9.2.md) | 引擎仓库 tag `v5.9.2` 中的 `docs/releases/5.9.2.md` |
