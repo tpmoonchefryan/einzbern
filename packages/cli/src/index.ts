@@ -2052,9 +2052,10 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "project-delete", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "id", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "project-list", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "offset", required: false, valueKind: "integer" }] },
   { name: "project-update", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "id", required: true, valueKind: "string" }, { name: "name", required: true, valueKind: "string" }, { name: "actor", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
-  // TCRN-CROSS-STORY-527 (Q6; TCRN-CROSS-SUB-478): Atelier settles a proposal (see rule-propose below).
-  { name: "proposal-approve", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
-  { name: "proposal-reject", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "reason", required: false, valueKind: "string", valueShape: "Optional rejection reason, persisted with the rejected proposal" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
+  // TCRN-CROSS-STORY-527 / Issue #55: Atelier settles proposals directly; the CLI accepts an
+  // Owner decision citation, and proposal-reject also supports main's optional rejection reason.
+  { name: "proposal-approve", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
+  { name: "proposal-reject", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "reason", required: false, valueKind: "string", valueShape: "Optional rejection reason, persisted with the rejected proposal" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "recall", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "host", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "query", required: true, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "tau", required: false, valueKind: "string" }, { name: "allow-trailing", required: false, valueKind: "boolean" }, { name: "status", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "view", required: false, valueKind: "enum", valueShape: "agent, candidates, or preview (omit for the full tcrn.recall.v1 response)" }] },
   { name: "recall-read", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "refs", required: true, valueKind: "list", valueShape: "comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>" }, { name: "full", required: false, valueKind: "boolean" }] },
   { name: "recover", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
@@ -5194,31 +5195,38 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     writeState(io, written.state, undefined, undefined, { proposal: written.proposal });
     return;
   }
-  // TCRN-CROSS-STORY-527 (MIN-257 D6, Q6; TCRN-CROSS-SUB-478): Atelier settles a proposal. Both run for
-  // Atelier only, as work-gate-release does: without EINZBERN_SURFACE=atelier they are refused with
-  // MODEL_WRITE_REFUSED before the library is opened. --proposed-at is the instant Atelier read; a
-  // proposal recorded since is PROPOSAL_STALE. proposal-approve writes the change the proposal names
-  // and removes it in one append, recorded with surface atelier and decidedIn
-  // proposal:<key>@<proposed-at> (Q5); a rule's approval also writes AGENTS.md, in the project
-  // --project names (or the one this device registered for the scope). proposal-reject keeps the
-  // proposal, rejected, recorded with surface atelier.
+  // TCRN-CROSS-STORY-527 / Issue #55: Atelier remains the direct path; a CLI model may settle
+  // only when --decided-in cites an active owner:governance decision naming this proposal or target.
   if (command === "proposal-approve" || command === "proposal-reject") {
     const approve = command === "proposal-approve";
-    const values = parseArguments(rest, ["project-id", "workspace", "project", "key", "proposed-at", "at", "actor", "reason", "timeout-ms"]);
+    const values = parseArguments(rest, ["project-id", "workspace", "project", "key", "proposed-at", "at", "actor", "reason", "decided-in", "timeout-ms"]);
     required(values, ["key", "proposed-at", "at", "actor"]);
     const key = values.key ?? "";
-    if (process.env[SURFACE_ENVIRONMENT_VARIABLE] !== ATELIER_SURFACE) {
-      throw new WorkflowCliError("MODEL_WRITE_REFUSED", `the proposal ${key} is ${approve ? "approved" : "rejected"} in Atelier; a model does not settle it through the CLI`, {
-        target: key,
-        remedy: MODEL_WRITE_REMEDY,
-      });
+    const surface: WriteSurface = process.env[SURFACE_ENVIRONMENT_VARIABLE] === ATELIER_SURFACE ? "atelier" : "cli";
+    let authorization: WriteAuthorization | undefined;
+    if (surface !== "atelier") {
+      const decidedIn = values["decided-in"];
+      if (decidedIn === undefined) {
+        throw new WorkflowCliError("MODEL_WRITE_REFUSED", `the proposal ${key} can be settled through the CLI only with --decided-in; otherwise settle it in Atelier`, {
+          target: key,
+          remedy: MODEL_WRITE_DECISION_REMEDY,
+        });
+      }
+      const match = /^(gate|rule):(.+)$/u.exec(key);
+      if (match === null) throw new WorkflowCliError("PROPOSAL_INVALID", `${key} is not gate:<name> or rule:<id>`, { target: key });
+      const placeForAuthorization = await proposalPlace(values, false);
+      const state = await materializeWorkspace(placeForAuthorization.libraryRoot);
+      let verified;
+      try {
+        verified = await verifyWriteAuthorization({ state, decidedIn, target: key });
+      } catch (error) {
+        if ((error as { details?: { reason?: string } }).details?.reason !== "target-not-named") throw error;
+        verified = await verifyWriteAuthorization({ state, decidedIn, target: match[2]! });
+      }
+      authorization = { surface: "cli", decidedIn: verified.decidedIn, decidedInLibraryId: verified.libraryId };
     }
     const proposedAt = values["proposed-at"] ?? "";
-    try {
-      assertStrictInstant(proposedAt);
-    } catch {
-      fail("CLI_ARGUMENT_MALFORMED", "proposed-at");
-    }
+    try { assertStrictInstant(proposedAt); } catch { fail("CLI_ARGUMENT_MALFORMED", "proposed-at"); }
     const at = values.at ?? "";
     const actor = values.actor ?? "";
     if (approve && values.reason !== undefined) fail("CLI_ARGUMENT_MALFORMED", "reason is only valid for proposal-reject");
@@ -5229,6 +5237,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       const approval = await namingSection(() => withWriteLock(place.libraryRoot, at, () => approveProposal({
         libraryRoot: place.libraryRoot, key, proposedAt, occurredAt: at, actorId: actor, ...scope,
         ...(place.projectRoot === undefined ? {} : { projectRoot: place.projectRoot }),
+        ...(authorization === undefined ? {} : { authorization }),
       })));
       const change = approval.ruleChange;
       writeState(io, approval.state, undefined, undefined, {
@@ -5238,7 +5247,8 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       return;
     }
     const rejection = await withWriteLock(place.libraryRoot, at, () => rejectProposal(place.libraryRoot, {
-      key, proposedAt, rejectedBy: actor, actorId: actor, occurredAt: at, ...scope, authorization: { surface: "atelier" },
+      key, proposedAt, rejectedBy: actor, actorId: actor, occurredAt: at, ...scope,
+      ...(authorization === undefined ? { authorization: { surface: "atelier" } } : { authorization }),
       ...(reason === undefined ? {} : { rejectionReason: reason }),
     }));
     writeState(io, rejection.state, undefined, undefined, { proposal: rejection.proposal });
