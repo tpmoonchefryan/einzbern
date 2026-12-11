@@ -213,6 +213,14 @@ profiles are preserved. A `config.json` that is not strict JSON is refused and l
 Devin reads the Skill copy under `~/.agents/skills`, so no further copy is installed. Setup does
 not install Devin. See `specs/devin-host-v1.md`.
 
+When OpenCode is selected by its existing user configuration directory
+(`${XDG_CONFIG_HOME:-$HOME/.config}/opencode`), fresh setup also manages only the zero-dependency
+local bridge plugin at `plugins/einzbern/index.js` (without touching `opencode.json(c)`) and
+renders one `mode: subagent` profile per tier row of the device policy's `opencode` host under
+`agents/` (with `#variant` for explicit effort). User-edited plugins or profiles are preserved and
+reported as conflicts. OpenCode discovers the Skill copy under `~/.agents/skills` automatically, so
+no further copy is installed. Setup does not install OpenCode. See `specs/opencode-host-v1.md`.
+
 ## Plan, final confirmation, apply
 
 1. Plan. Run `setup --mode fresh --project <dir> --at <UTC>`, with a flag for each answer already

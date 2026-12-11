@@ -594,6 +594,67 @@ async function devinPolicyTiers(deviceHome: string): Promise<readonly ModelsTier
   return Object.hasOwn(policy.hosts, "devin") ? policy.hosts["devin"]!.tiers : null;
 }
 
+// The opencode host's tier rows of the device model policy; null when the policy names no opencode host.
+async function opencodePolicyTiers(deviceHome: string): Promise<readonly ModelsTierRecord[] | null> {
+  const policy = await readEngineModelPolicyFile(deviceHome);
+  return Object.hasOwn(policy.hosts, "opencode") ? policy.hosts["opencode"]!.tiers : null;
+}
+
+// OpenCode's part of the host-hooks step: its managed local server bridge plugin and the subagent
+// profiles of the device policy. Nothing is planned when OpenCode's configuration directory does not exist.
+async function planOpenCode(recorder: SetupRecorder, home: string, deviceHome: string, install: boolean): Promise<void> {
+  const { opencodePluginFile, opencodeSelectionStatus, planOpenCodePlugin, planOpenCodeProfiles } = await import("./opencode-host.js");
+  if (opencodeSelectionStatus({ home }) !== "selected") return;
+  const target = opencodePluginFile({ home });
+  const plugin = await recorder.attempt("host-hooks", target, () => planOpenCodePlugin({ home, deviceHome, install }));
+  if (plugin !== null) {
+    if (plugin.conflict) recorder.block("host-hooks", plugin.path, "OPENCODE_PLUGIN_USER_EDITED", `${plugin.path} is not an unmodified Einzbern plugin; preserve and review it.`);
+    else if (plugin.action === "create") recorder.write("host-hooks", plugin.path, "create");
+    else if (plugin.action === "update") {
+      recorder.write("host-hooks", plugin.path, "update");
+      recorder.backup("host-hooks", plugin.path);
+    } else if (plugin.action === "remove") {
+      recorder.write("host-hooks", plugin.path, "move");
+      recorder.backup("host-hooks", plugin.path);
+    }
+  }
+  const profiles = await recorder.attempt("host-hooks", target, async () => planOpenCodeProfiles({ home, tiers: await opencodePolicyTiers(deviceHome), install }));
+  if (profiles === null) return;
+  for (const path of profiles.conflicts) recorder.block("host-hooks", path, "OPENCODE_PROFILE_USER_EDITED", `${path} is not an unmodified Einzbern profile; preserve and review it.`);
+  for (const file of profiles.files) {
+    if (file.action === "create") recorder.write("host-hooks", file.path, "create");
+    else if (file.action === "update") recorder.write("host-hooks", file.path, "update");
+    else if (file.action === "remove") recorder.write("host-hooks", file.path, "move");
+  }
+}
+
+async function applyOpenCode(recorder: SetupRecorder, input: { readonly home: string; readonly deviceHome: string; readonly at: string; readonly install?: boolean }): Promise<void> {
+  const { applyOpenCodePlugin, applyOpenCodeProfiles, opencodeSelectionStatus, planOpenCodePlugin, planOpenCodeProfiles } = await import("./opencode-host.js");
+  const { home, deviceHome, at } = input;
+  if (opencodeSelectionStatus({ home }) !== "selected") return;
+  const install = input.install ?? true;
+  const plugin = await planOpenCodePlugin({ home, deviceHome, install });
+  if (plugin !== null) {
+    await applyOpenCodePlugin(plugin, { at, deviceHome });
+    if (plugin.action === "create") recorder.write("host-hooks", plugin.path, "create");
+    else if (plugin.action === "update") {
+      recorder.write("host-hooks", plugin.path, "update");
+      recorder.backup("host-hooks", plugin.path);
+    } else if (plugin.action === "remove") {
+      recorder.write("host-hooks", plugin.path, "move");
+      recorder.backup("host-hooks", plugin.path);
+    }
+  }
+  const profiles = await planOpenCodeProfiles({ home, tiers: await opencodePolicyTiers(deviceHome), install });
+  if (profiles === null) return;
+  await applyOpenCodeProfiles(profiles, { at, deviceHome });
+  for (const file of profiles.files) {
+    if (file.action === "create") recorder.write("host-hooks", file.path, "create");
+    else if (file.action === "update") recorder.write("host-hooks", file.path, "update");
+    else if (file.action === "remove") recorder.write("host-hooks", file.path, "move");
+  }
+}
+
 // Devin's part of the host-hooks step: its user configuration's hooks and the subagent profiles of
 // the device policy. Nothing is planned when Devin's configuration directory does not exist.
 async function planDevin(recorder: SetupRecorder, home: string, deviceHome: string, navigation: AgentsNavigationChoice | null, install: boolean): Promise<void> {
@@ -645,6 +706,7 @@ export async function planHooks(recorder: SetupRecorder, home: string, deviceHom
   const { KIRO_USER_HOOKS_FILE, kiroSelectionStatus, planKiroHookScopes } = await import("./kiro-host.js");
   const { ANTIGRAVITY_USER_HOOKS_FILE, antigravityConfigRoot, antigravitySelectionStatus, planAntigravityHookScopes } = await import("./antigravity-host.js");
   await planDevin(recorder, home, deviceHome, navigation, install);
+  await planOpenCode(recorder, home, deviceHome, install);
   for (const host of HOST_HOOK_FILE_HOSTS) {
     const plan = await recorder.attempt("host-hooks", join(home, ...HOST_HOOK_FILES[host].split("/")),
       async () => readHostHooks(planHostHooks({ host, scope: "user", deviceHome, userHome: home, navigation, install, ...(codexAdmission ? { codexAdmission } : {}), enableHooksAuthorized }), { root: home, home }));
@@ -947,6 +1009,7 @@ export async function applyHooks(recorder: SetupRecorder, input: {
   const { antigravityConfigRoot, antigravitySelectionStatus, applyAntigravityHookPlans, planAntigravityHookScopes } = await import("./antigravity-host.js");
   const { home, deviceHome, at, navigation } = input;
   await applyDevin(recorder, { home, deviceHome, at, navigation, ...(input.install === undefined ? {} : { install: input.install }) });
+  await applyOpenCode(recorder, { home, deviceHome, at, ...(input.install === undefined ? {} : { install: input.install }) });
   for (const host of HOST_HOOK_FILE_HOSTS) {
     const hooks = await readHostHooks(planHostHooks({ host, scope: "user", deviceHome, userHome: home, navigation, install: input.install ?? true, ...(input.codexAdmission ? { codexAdmission: input.codexAdmission } : {}), enableHooksAuthorized: input.enableHooksAuthorized === true }), { root: home, home });
     await applyHostHooks(hooks, { at, backupRoot: backupsPath(deviceHome) });

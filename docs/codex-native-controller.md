@@ -97,7 +97,7 @@ supply a fresh project-bound `--codex-admission` from the raw result. SHA-256
 hash the returned hook `sourcePath` and current user config. Require `ok=true` and `hooks-present.detail.codexGuard.ready`; reobserve within five minutes. This
 admission covers the observed hook/config bytes and does not replace work
 authorization, source scope, Pack binding, policy or capacity.
-Claude Code, DSH and Devin keep their existing native paths. Dot policy and
+Claude Code, DSH, Devin and OpenCode keep their existing native paths. Dot policy and
 generic collection/conference behavior are unchanged.
 
 ## Legacy peer recovery for existing in-flight work

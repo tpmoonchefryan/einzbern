@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語** · [한국어](README.ko.md) · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
+![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square) ![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square) ![skill](https://img.shields.io/badge/skill-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Kiro%20%C2%B7%20Antigravity%20%C2%B7%20OpenCode%20%C2%B7%20DeepSeek%20Harness-informational?style=flat-square) ![engine](https://img.shields.io/badge/engine-Einzbern-9cf?style=flat-square)
 
 [やることは三つ](#やることは三つ) · [インストール](#インストール) · [入れたあと](#入れたあと) · [利用量を抑える仕組み](#利用量を抑える仕組み) · [バージョン](#バージョン) · [中身](#中身)
 
@@ -17,7 +17,7 @@
 
 ---
 
-Einzbern（アインツベルン）を Claude Code、Codex、Kiro、Antigravity、DeepSeek Harness に接続するスキルだ。Einzbern はこれらのホストのためのプロジェクト記憶で、作業項目、知識、議事録が、必要になるプロンプトの前にモデルの前へ現れる。Mana は巡る記憶、Orchestrate はそれをいつどこへ流すかの指揮。このスキルはモデルにエンジンのどの機能をいつ呼ぶかを教え、インストールウィザードを同梱する。
+Einzbern（アインツベルン）を Claude Code、Codex、Kiro、Antigravity、OpenCode、DeepSeek Harness に接続するスキルだ。Einzbern はこれらのホストのためのプロジェクト記憶で、作業項目、知識、議事録が、必要になるプロンプトの前にモデルの前へ現れる。Mana は巡る記憶、Orchestrate はそれをいつどこへ流すかの指揮。このスキルはモデルにエンジンのどの機能をいつ呼ぶかを教え、インストールウィザードを同梱する。
 
 ## やることは三つ
 
@@ -90,6 +90,7 @@ Atelier で Storybook の読み込みを実行すると、ブラウザーは設�
 | **DeepSeek Harness** | `~/.agents/skills` 複製。プロンプト前想起は DSH 内の `dsh-mana-orchestrate` プラグインが担当し、`setup` は DSH プロファイルを書き換えない。 | `doctor` は読み取り専用で状態を報告。プラグインの導入とランチャー設定は DSH 側で行う。 |
 | **Kiro（CLI / IDE）** | 既存のグローバル／プロジェクト Kiro 設定があるときのみ `setup` が独立 Hooks とスキル複製を管理。Kiro 本体は入れない。 | 設定や CLI の存在は IDE フック実行や CLI 派遣準備の証明ではない。 |
 | **Antigravity** | 既存の Antigravity 設定または `.agents/hooks.json` があるときのみ `setup` が `"einzbern"` フック群とグローバルスキル複製を管理。本体は入れない。 | フック群の書き込みはネイティブ実行やスウォーム派遣準備の証明ではない。 |
+| **OpenCode** | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` が存在するときのみ `setup` が依存ゼロのローカル橋渡しプラグイン `plugins/einzbern/index.js`（`opencode.json(c)` は変更しない）と `agents/einzbern-*.md` プロファイルを管理し、`~/.agents/skills` 複製を再利用する。本体は入れない。 | プラグインやプロファイルの書き込みは実セッションでの実行やモデル選択の証明ではない。 |
 
 ## 入れたあと
 

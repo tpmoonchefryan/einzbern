@@ -51,7 +51,7 @@ function fail(reasonCode: SkillRenderReasonCode, message: string, details: Reado
 }
 
 /** Description A, extended with coding-task discovery for Einzbern-managed projects. */
-export const SKILL_DESCRIPTION = "The Grail grants wishes; Mana Orchestrate makes the mana flow to the right place at the right moment. It brings Einzbern, project memory, into Claude Code, Codex, Kiro, Antigravity and DeepSeek Harness: recall before you start, write results back to the work item, record decisions as minutes, keep lessons as cards. Where Einzbern is not installed yet, it is the wizard: install, restore, update, migrate, uninstall, health check. Use for Einzbern-managed coding, work items, knowledge cards, minutes, .ether, Atelier, installation or updates." as const;
+export const SKILL_DESCRIPTION = "The Grail grants wishes; Mana Orchestrate makes the mana flow to the right place at the right moment. It brings Einzbern, project memory, into Claude Code, Codex, Kiro, Antigravity, OpenCode and DeepSeek Harness: recall before you start, write results back to the work item, record decisions as minutes, keep lessons as cards. Where Einzbern is not installed yet, it is the wizard: install, restore, update, migrate, uninstall, health check. Use for Einzbern-managed coding, work items, knowledge cards, minutes, .ether, Atelier, installation or updates." as const;
 
 /** One row of the navigation table: at this moment, run these verbs, like this. */
 export interface SkillNavigationEntry {
@@ -76,12 +76,12 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
   {
     moment: "Full text",
     verbs: ["work-show", "work-content-context", "minutes-show", "work-project-context", "execution-prepare", "execution-record", "execution-evidence"],
-    action: "each target's `handoff` for dispatch/gates (`EINZBERN_PROJECT_CONTEXT`); Unresolved targets block dependent work. `--execution-request`: `dispatchAdmitted=true`, selected runner/model/effort. Keep that selection and raw stdout/stderr/exit code. Validate with `execution-evidence --from-file <json>`. Evidence validation grants no execution permission. `specs/context-v1.md`, `specs/dispatch-admission-evidence-v1.md`.",
+    action: "each target's `handoff` for dispatch/gates (`EINZBERN_PROJECT_CONTEXT`); Unresolved targets block dependent work. `--execution-request`: `dispatchAdmitted=true`, selected runner/model/effort. Keep that selection, raw stdout/stderr/exit code; `execution-evidence --from-file <json>`. Evidence validation grants no execution permission. `specs/context-v1.md`, `specs/dispatch-admission-evidence-v1.md`.",
   },
   {
-    moment: "Native dispatch (Codex, Claude, dot, Kiro CLI, Antigravity, Devin)",
+    moment: "Native dispatch (Codex, Claude, dot, Kiro CLI, Antigravity, Devin, OpenCode)",
     verbs: ["execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence", "execution-codex-peer-record", "execution-codex-peer-evidence", "execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"],
-    action: "Class fallback/hard limits. normal prompt reports. Parent reads before dispatch, child reads before work. scope/permission, targets=[], machine-assembled raw returns/reports. Dot model selection is host-managed. Host Integrations/controller details: specs/kiro-host-v1.md, docs/antigravity-swarm-controller.md, specs/devin-host-v1.md. attempt association and failure outcomes: --binding/--prior; unknown/cancel/finality/review: specs/host-fallback-v1.md.",
+    action: "Class fallback/hard limits. normal prompt reports. Parent reads before dispatch, child reads before work. scope/permission, targets=[], machine-assembled raw returns/reports. Dot model selection is host-managed. Host Integrations/controller details: specs/kiro-host-v1.md, docs/antigravity-swarm-controller.md, specs/devin-host-v1.md, specs/opencode-host-v1.md. attempt association and failure outcomes: --binding/--prior; unknown/cancel/finality/review: specs/host-fallback-v1.md.",
   },
   {
     moment: "Shared submit",
@@ -176,7 +176,7 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "",
     "work-list --full true shows content. work-create/work-batch write. `minutes-record --decisions-file <json>` accepts {text,title,tags} entries or strings. Check verifiedReadback/localCommitted, delivery.",
     "",
-    "Codex: After user confirms scope, create one bound Economy root; own it through independent INIT acceptance. Resolve Economy and each bounded Main child separately from current policy; a child never sets root model. On accepted-handoff receipt, the splitting conversation exits and stops polling. Preserve in-flight peer support; reconcile unknown starts before retry. See docs/codex-native-controller.md.",
+    "Codex: After user confirms scope, create one bound Economy root; own it through independent INIT acceptance. Resolve Economy and each bounded Main child separately from current policy; a child never sets root model. On handoff receipt, the splitting conversation exits and stops polling. Keep in-flight peer; reconcile unknown starts before retry. See docs/codex-native-controller.md.",
     "",
     "```sh",
     "e() { node \"${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs\" \"$@\"; }",

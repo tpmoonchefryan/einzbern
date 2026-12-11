@@ -202,7 +202,7 @@ async function exerciseModelPage(t, browser, label, legacyEngineCli = null) {
   assert.equal(vocabulary.response.status, 200);
   assert.equal(catalog.response.status, 200);
   const tabs = await page.getByRole("tab").allTextContents();
-  assert.deepEqual(tabs, ["General", "Claude Code", "Codex", "Kiro", "Antigravity", "Devin", "DeepSeek Harness", "Audit host"]);
+  assert.deepEqual(tabs, ["General", "Claude Code", "Codex", "Kiro", "Antigravity", "Devin", "OpenCode", "DeepSeek Harness", "Audit host"]);
   assert.equal(catalog.body.hosts.dsh.tiers.length, 2);
   assert.equal(catalog.body.hosts["audit-host"].tiers.length, 2);
 

@@ -170,6 +170,11 @@ export async function runHookEvent({ event, payload, libraryPath, projectRoot, p
         // Devin documents the top-level decision for a blocked tool call.
         return reason === null ? null : `${JSON.stringify({ decision: "block", reason })}\n`;
       }
+      if (host === "opencode") {
+        const reason = opencodeReadGuardReason(body, directory);
+        noteRecall(deviceHome(process.env), event, directory, reason === null ? "HOOK_READ_GUARD_OBSERVED" : "HOOK_READ_GUARD_DENIED", host);
+        return reason === null ? null : `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } })}\n`;
+      }
       if (host === "codex" && !peerGuardObserved) {
         const { runCodexPeerHook } = await import("../dist/build/packages/core/src/codex-peer-hooks.js");
         const result = await runCodexPeerHook(name, body, deviceHome(process.env));
@@ -318,6 +323,22 @@ function devinReadGuardReason(payload, cwd) {
   if (input === null || typeof input !== "object" || Array.isArray(input) || typeof input.file_path !== "string") return null;
   if (/\.(?:png|jpe?g|gif|webp|bmp)$/iu.test(input.file_path)) return null;
   return readGuardReason({ ...payload, tool_name: "Read" }, cwd);
+}
+
+/**
+ * OpenCode names its file/directory reader `read`, with `path`, one-based `offset` and `limit`.
+ * Directories, images and PDFs are handled natively by OpenCode and are not held to the text window.
+ */
+function opencodeReadGuardReason(payload, cwd) {
+  if (payload?.tool_name !== "read") return null;
+  const input = payload.tool_input;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
+  const rawPath = typeof input.path === "string" && input.path.length > 0
+    ? input.path
+    : (typeof input.file_path === "string" && input.file_path.length > 0 ? input.file_path : null);
+  if (rawPath === null) return null;
+  if (/\.(?:png|jpe?g|gif|webp|bmp|pdf)$/iu.test(rawPath)) return null;
+  return readGuardReason({ ...payload, tool_name: "Read", tool_input: { ...input, file_path: rawPath } }, cwd);
 }
 
 /** Launcher-only role check before project resolution. No library recall or project access. */

@@ -154,7 +154,7 @@ test("device root and the two CLI home conventions stay distinct and preserve co
 });
 
 test("host declarations are untrusted context and internal handoff/lease controls are not editable settings", () => {
-  for (const host of ["claude-code", "codex", "dsh", "kiro", "antigravity", "devin"]) assert.equal(hookHost({ EINZBERN_HOST: host, CLAUDE_PROJECT_DIR: "/present" }), host);
+  for (const host of ["claude-code", "codex", "dsh", "kiro", "antigravity", "devin", "opencode"]) assert.equal(hookHost({ EINZBERN_HOST: host, CLAUDE_PROJECT_DIR: "/present" }), host);
   assert.equal(hookHost({ DEVIN_PROJECT_DIR: "/present", CLAUDE_PROJECT_DIR: "/present" }), "devin");
   assert.equal(hookHost({ EINZBERN_HOST: "unknown", CLAUDE_PROJECT_DIR: "/present" }), "claude-code");
   assert.equal(hookHost({ EINZBERN_HOST: "", CLAUDE_PROJECT_DIR: "" }), "codex");

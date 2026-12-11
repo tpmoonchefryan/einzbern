@@ -15,6 +15,7 @@ arguments are observations, not portable configuration to copy into another inst
 | Codex writable_roots | Directory containing .codex/config.toml |
 | Hook launcher | EINZBERN_HOME when set; otherwise the device's relative location from the current home |
 | Devin hook commands and subagent profiles | Devin's user configuration directory; commands bind the launcher as above and profiles hold no filesystem path |
+| OpenCode bridge plugin and subagent profiles | OpenCode's user configuration directory (`${XDG_CONFIG_HOME:-$HOME/.config}/opencode`); the managed plugin binds the launcher via `EINZBERN_HOME` or home-relative device path and profiles hold no absolute filesystem path |
 | Codex peer enrollment and role files (`codex-peer-roles/<session-sha256>/`) | Device directory; identities and retained receipts contain no filesystem pointers |
 | Dot binding root | Target root (stored as a dot) |
 | Other dot bindings and AGENTS readback | Dot target root |

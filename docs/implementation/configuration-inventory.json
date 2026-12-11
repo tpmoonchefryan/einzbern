@@ -1544,7 +1544,8 @@
           "dsh",
           "kiro",
           "antigravity",
-          "devin"
+          "devin",
+          "opencode"
         ],
         "defaultDescription": "devin when DEVIN_PROJECT_DIR is nonempty, else claude-code when CLAUDE_PROJECT_DIR is nonempty, otherwise codex",
         "precedence": [

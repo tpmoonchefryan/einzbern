@@ -16,6 +16,12 @@ Devin has no subagent-start event. It also runs the Claude Code
 registration it imports; the launcher lets that run answer nothing while Devin's
 own registration is installed. See `specs/devin-host-v1.md`.
 
+OpenCode V2 has no configuration-file command hooks; Einzbern manages a zero-dependency
+local server bridge plugin under `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/einzbern/index.js`
+that bridges `session.hook("prompt")`, `session.hook("context")` and `tool.hook("execute.before")`
+(for `read` only) to the stable `engine/hook.mjs` with `EINZBERN_HOST=opencode`. OpenCode has no
+subagent-start hook event. See `specs/opencode-host-v1.md`.
+
 ## Subagent first-work context (BL-34)
 
 The native SubagentStart envelope carries agent_type and agent_id. The hook uses
@@ -44,14 +50,17 @@ an observed/denied outcome without recording command text or file contents. Host
 without a dedicated Read surface do not acquire shell enforcement through aliases.
 Devin's dedicated reader is named `read` and takes the same path, offset and limit;
 under Devin that tool is held to the same window and a refusal uses Devin's
-`decision: block` answer.
+`decision: block` answer. OpenCode's reader is also named `read` and takes `path`,
+one-based `offset` and `limit`; under OpenCode regular text files larger than 32 KiB
+are held to the same window (directories, images and PDFs are left to OpenCode) and
+the bridge plugin rejects denied calls before execution.
 
 ## Codex peer coordination and retired collector hooks
 
 The current Codex contract is `docs/codex-native-controller.md`: independent main
 and economy conversations, with the economy coordinator directly dispatching and
 reading worker results. It is selected only for an explicit Codex host, never by
-an unknown-host fallback. Claude Code, DSH and Devin retain single-conversation
+an unknown-host fallback. Claude Code, DSH, Devin and OpenCode retain single-conversation
 coordination and native completion notifications; dot remains independent.
 
 A successful native SEND is retained as an unbound handoff observation even before

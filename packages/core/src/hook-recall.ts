@@ -98,9 +98,9 @@ export function hookHost(env: NodeJS.ProcessEnv = process.env): HostHookHost {
 }
 
 /**
- * The context a host reads from stdout for `event`. Claude Code, Codex and DSH use the shared JSON
- * additionalContext shape, which Devin documents too; Kiro CLI reads the same lines as plain text from its hook action;
- * Antigravity reads injectSteps[].systemMessage.systemMessage JSON.
+ * The context a host reads from stdout for `event`. Claude Code, Codex, DSH, Devin and OpenCode's
+ * managed bridge plugin use the shared JSON additionalContext shape; Kiro CLI reads the same lines
+ * as plain text from its hook action; Antigravity reads injectSteps[].systemMessage.systemMessage JSON.
  */
 export function hookProtocolOutput(host: HostHookHost, event: string, lines: readonly string[]): string {
   if (!HOST_HOOK_HOSTS.includes(host)) fail("HOOK_INPUT_INVALID", `host must be one of ${HOST_HOOK_HOSTS.join(", ")}`, { host: String(host) });
