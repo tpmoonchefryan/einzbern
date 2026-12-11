@@ -532,7 +532,8 @@ async function hooksPresentCheck(context: DoctorContext): Promise<DoctorCheck> {
       const policy = await readEngineModelPolicyFile(context.deviceHome);
       const plan = await planOpenCodeProfiles({ home: context.home, env: opencodeEnv, platform: context.platform, tiers: Object.hasOwn(policy.hosts, "opencode") ? policy.hosts["opencode"]!.tiers : null });
       opencodeProfiles = (plan?.files ?? []).map(file => ({ name: file.name, state: file.action }));
-      if (plan !== null && (plan.changed || plan.conflicts.length > 0)) opencodeCauses.push("OPENCODE_PROFILE_NOT_AS_EXPECTED");
+      if (plan?.changed) opencodeCauses.push("OPENCODE_PROFILE_NOT_AS_EXPECTED");
+      if (plan !== null && plan.conflicts.length > 0) opencodeCauses.push("OPENCODE_PROFILE_USER_EDITED");
     } catch (error) {
       opencodeCauses.push(causeOf(error));
     }

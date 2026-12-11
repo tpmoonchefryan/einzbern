@@ -518,6 +518,13 @@ export async function planOpenCodeProfiles(input: OpenCodeProfilesRequest): Prom
     const ownership = before === null ? null : opencodeProfileOwnership(before);
     if (after === null) {
       if (ownership === "owned") files.push({ name, path, action: "remove", before, after: null });
+      else if (before !== null) {
+        // A retired policy row does not make a hand-edited or foreign file ours to
+        // remove. Keep it visible as a conflict so plan/doctor can tell the user
+        // why it remains, while retaining the null desired state for safe cleanup.
+        files.push({ name, path, action: "conflict", before, after: null });
+        conflicts.push(path);
+      }
       continue;
     }
     if (before === null) files.push({ name, path, action: "create", before, after });
@@ -540,8 +547,9 @@ export async function planOpenCodeProfiles(input: OpenCodeProfilesRequest): Prom
 
 /** Write a profile plan. Replaced or removed files are backed up to the device directory first. */
 export async function applyOpenCodeProfiles(plan: OpenCodeProfilesPlan, input: { readonly at: string; readonly deviceHome: string }): Promise<void> {
-  if (plan.conflicts.length > 0) {
-    throw new OpenCodeHostError("OPENCODE_PROFILE_USER_EDITED", `${plan.conflicts[0]} is not an unmodified ${BRAND.engine.name} profile; preserve it for review`, { path: plan.conflicts[0]! });
+  const blockingConflict = plan.files.find(file => file.action === "conflict" && file.after !== null);
+  if (blockingConflict !== undefined) {
+    throw new OpenCodeHostError("OPENCODE_PROFILE_USER_EDITED", `${blockingConflict.path} is not an unmodified ${BRAND.engine.name} profile; preserve it for review`, { path: blockingConflict.path });
   }
   const changed = plan.files.filter(file => file.action === "create" || file.action === "update" || file.action === "remove");
   for (const file of changed) {

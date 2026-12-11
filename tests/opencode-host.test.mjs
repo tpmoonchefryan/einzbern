@@ -73,7 +73,7 @@ function policy(tiers) {
     escalation: { enabled: true, threshold: 2, ceiling: "main" },
   };
 }
-const savePolicy = (deviceHome, tiers) => applyEngineModelPolicySet({ home: deviceHome, host: "opencode", policy: policy(tiers), occurredAt: "2026-12-11T00:00:00Z", actor: "agent:opencode", authorization });
+const savePolicy = (deviceHome, tiers, occurredAt = "2026-12-11T00:00:00Z") => applyEngineModelPolicySet({ home: deviceHome, host: "opencode", policy: policy(tiers), occurredAt, actor: "agent:opencode", authorization });
 async function hookLog(deviceHome) {
   const text = await readFile(join(deviceHome, "log", "hook.ndjson"), "utf8").catch(() => "");
   return text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -324,7 +324,7 @@ test("INIT115-5: subagent profiles map #variant effort, preserve edits, back up 
   assert.equal(opencodeProfileOwnership(editedMain), "modified");
   assert.equal(opencodeProfileOwnership("---\nname: x\n---\n"), "foreign");
   const conflicted = await planOpenCodeProfiles({ home: f.home, env: {}, tiers: [tier(10, "main", "anthropic/claude-opus-5-5"), tier(20, "economy", "openai/gpt-5.4", "medium")] });
-  assert.deepEqual(conflicted.conflicts, [join(agents, "einzbern-main-10.md")]);
+  assert.deepEqual(conflicted.conflicts, [join(agents, "einzbern-custom.md"), join(agents, "einzbern-main-10.md")]);
   await assert.rejects(applyOpenCodeProfiles(conflicted, { at: "2026-12-11T00:00:20Z", deviceHome: f.deviceHome }), { reasonCode: "OPENCODE_PROFILE_USER_EDITED" });
 
   assert.deepEqual(await inspectOpenCodeProfile({ home: f.home, env: {}, tier: tier(20, "economy", "openai/gpt-5.4", "medium") }), { name: "einzbern-economy-20", status: "current" });
@@ -398,10 +398,37 @@ test("INIT115-6: setup, repair, doctor and uninstall handle OpenCode only where 
   // Restore plugin, edit one profile, then uninstall: unmodified plugin and unmodified profile go; edited profile and opencode.jsonc stay.
   await writeFile(f.pluginFile, renderOpenCodePlugin({ deviceHome: f.deviceHome, home: f.home }));
   const mainProfile = join(f.config, "agents", "einzbern-main-10.md");
-  await writeFile(mainProfile, `${await readFile(mainProfile, "utf8")}- mine\n`);
+  const editedMainProfile = Buffer.concat([await readFile(mainProfile), Buffer.from("- mine\r\n<!-- user bytes -->\r\n")]);
+  await writeFile(mainProfile, editedMainProfile);
+
+  // Removing the tier leaves a user-edited managed profile in place and names the
+  // exact conflict in both the public repair plan and doctor, without normalizing it.
+  await savePolicy(f.deviceHome, [tier(20, "economy", "openai/gpt-5.4", "high")], "2026-12-11T00:03:30Z");
+  const afterTierRemoval = await planOpenCodeProfiles({ home: f.home, env: {}, tiers: [tier(20, "economy", "openai/gpt-5.4", "high")] });
+  assert.deepEqual(afterTierRemoval.files.map((file) => [file.name, file.action]), [
+    ["einzbern-economy-20", "current"],
+    ["einzbern-main-10", "conflict"],
+  ]);
+  assert.deepEqual(afterTierRemoval.conflicts, [mainProfile]);
+  assert.equal(afterTierRemoval.files.find((file) => file.name === "einzbern-main-10").after, null);
+
+  const repair = new SetupRecorder(f.deviceHome, "2026-12-11T00:03:40Z");
+  await planHooks(repair, f.home, f.deviceHome, "written", true, undefined, false, f.project);
+  assert.ok(repair.blockers.some((blocker) => blocker.reasonCode === "OPENCODE_PROFILE_USER_EDITED" && blocker.path === mainProfile));
+  assert.deepEqual(await readFile(mainProfile), editedMainProfile, "setup planning preserves every edited profile byte");
+
+  const profileDrift = await doctorHost();
+  assert.deepEqual(profileDrift.causes, ["OPENCODE_PROFILE_USER_EDITED"]);
+  assert.deepEqual(profileDrift.profiles, [
+    { name: "einzbern-economy-20", state: "current" },
+    { name: "einzbern-main-10", state: "conflict" },
+  ]);
+  assert.deepEqual(await readFile(mainProfile), editedMainProfile, "doctor preserves every edited profile byte");
+
   await applyHooks(new SetupRecorder(f.deviceHome, "2026-12-11T00:04:00Z"), { home: f.home, projectRoot: f.project, deviceHome: f.deviceHome, at: "2026-12-11T00:04:00Z", navigation: null, install: false });
   assert.equal(existsSync(f.pluginFile), false);
   assert.deepEqual(await readdir(join(f.config, "agents")), ["einzbern-main-10.md"]);
+  assert.deepEqual(await readFile(mainProfile), editedMainProfile, "removing managed files preserves the retired user profile byte-for-byte");
   assert.equal(await readFile(join(f.config, "opencode.jsonc"), "utf8"), userConfig);
 });
 
