@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // TCRN-CROSS-STORY-527 (MIN-257 D6, Q5, Q24; TCRN-CROSS-SUB-477): changes to a gate declaration or to a
-// Command Spell rule that a model proposes and Atelier approves. A model may not write a gate or a
-// rule itself (the CLI refuses it, TCRN-CROSS-STORY-513 R1); it records a proposal instead, and the
-// proposal waits, outside the declarations, until Atelier approves or rejects it.
+// Command Spell rule that a model proposes and Atelier or a valid Owner decision settles. Without a
+// valid Owner decision, a model may not write a gate or a rule itself (the CLI refuses it,
+// TCRN-CROSS-STORY-513 R1); it records a proposal instead, and the proposal waits, outside the
+// declarations, until it is approved or rejected.
 //
 // A proposal is a record of the closed proposal collection (config-records.ts), keyed by what it would
 // change: gate:<gate name> or rule:<rule id>, in the scope (--project-id) of that gate or rule. Its value
@@ -22,14 +23,14 @@
 //   optional and distinct from reason; records written before either reason was supported remain readable.
 //
 // Proposing the same target again replaces the record, pending again with the new instant, whatever
-// state the last proposal was in. Approving writes the change the proposal names, with the
-// authorization Q5 settles (surface atelier, decidedIn proposal:<key>@<proposedAt>, decidedInLibraryId
-// this library), and removes the proposal in the same append: a gate through approveDeltas, a rule
-// through enableRule or disableRule, which write AGENTS.md before they append and put it back when the
-// append fails (rules.ts). Rejecting rewrites the record as rejected, so it stays readable, and a
-// rejected proposal is approved only once it is proposed again. An approval or a rejection names the
-// proposedAt it read; a proposal recorded since at another instant is PROPOSAL_STALE, so the change
-// Atelier showed is the one it approves.
+// state the last proposal was in. By default, approving writes the change the proposal names with the
+// Atelier authorization Q5 (surface atelier, decidedIn proposal:<key>@<proposedAt>, decidedInLibraryId
+// this library); a caller with an authorization passes it through instead. It then removes the proposal
+// in the same append: a gate through approveDeltas, a rule through enableRule or disableRule, which
+// write AGENTS.md before they append and put it back when the append fails (rules.ts). Rejecting rewrites
+// the record as rejected, so it stays readable, and a rejected proposal is approved only once it is
+// proposed again. An approval or a rejection names the proposedAt it read; a proposal recorded since at
+// another instant is PROPOSAL_STALE.
 //
 // A pending proposal is not a declaration: listGates, listRules, gates-plan, gates-run and the managed
 // sections read the gate and rule collections only, and config/project.json does not show proposals.
@@ -254,8 +255,8 @@ function pendingProposal(state: Pick<WorkspaceState, "configRecords">, key: stri
 }
 
 /** How an approval is recorded (Q5): from Atelier, citing the proposal in this library. */
-function approvalAuthorization(state: Pick<WorkspaceState, "metadata">, key: string, proposedAt: string): WriteAuthorization {
-  return { surface: "atelier", decidedIn: proposalDecision(key, proposedAt), decidedInLibraryId: state.metadata.workspaceId };
+function approvalAuthorization(state: Pick<WorkspaceState, "metadata">, key: string, proposedAt: string, authorization?: WriteAuthorization): WriteAuthorization {
+  return authorization ?? { surface: "atelier", decidedIn: proposalDecision(key, proposedAt), decidedInLibraryId: state.metadata.workspaceId };
 }
 
 const scopeOf = (projectId: string | undefined): { readonly projectId?: string } => (projectId === undefined ? {} : { projectId });
@@ -316,6 +317,7 @@ export interface ProposalSettleInput {
   readonly key: string;
   readonly proposedAt: string;
   readonly projectId?: string;
+  readonly authorization?: WriteAuthorization;
 }
 
 /**
@@ -343,7 +345,7 @@ export function rejectDelta(input: ProposalSettleInput & { readonly rejectedBy: 
 function settleDelta(input: ProposalSettleInput): (state: WorkspaceState) => MutationDelta {
   return (state) => {
     pendingProposal(state, input.key, input.projectId, input.proposedAt);
-    return removeConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt) })(state);
+    return removeConfigRecordDelta({ collection: PROPOSAL_COLLECTION, key: input.key, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt, input.authorization) })(state);
   };
 }
 
@@ -374,7 +376,7 @@ export function approveDeltas(input: ProposalSettleInput): readonly ((state: Wor
   return [
     (state) => {
       const proposal = pendingProposal(state, input.key, input.projectId, input.proposedAt);
-      const target = { name: named.target, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt) };
+      const target = { name: named.target, ...scopeOf(input.projectId), authorization: approvalAuthorization(state, input.key, input.proposedAt, input.authorization) };
       return (proposal.action === "set" ? setGateDelta({ ...target, gate: proposal.payload }) : removeGateDelta(target))(state);
     },
     settleDelta(input),
@@ -430,9 +432,10 @@ export interface ProposalApproval {
 }
 
 /**
- * Approve one pending proposal (Atelier's; the CLI runs it for Atelier only): write the change it
- * names and remove it, in one append, recorded with surface atelier and decidedIn
- * proposal:<key>@<proposedAt> in this library (Q5). A rule's change goes through enableRule or
+ * Approve one pending proposal: write the change it names and remove it, in one append. With no
+ * explicit authorization, record Atelier's surface and decidedIn proposal:<key>@<proposedAt> in this
+ * library (Q5); a caller that has verified an Owner decision may supply that authorization. A rule's
+ * change goes through enableRule or
  * disableRule, which write AGENTS.md first and put it back when the append fails, so the file, the
  * records and the settlement change together or not at all (Q24).
  *
@@ -455,7 +458,7 @@ export async function approveProposal(input: ProposalApprovalInput): Promise<Pro
     ...(input.crashAt === undefined ? {} : { crashAt: input.crashAt }),
     ...(input.viewBudgetBytes === undefined ? {} : { viewBudgetBytes: input.viewBudgetBytes }),
   };
-  const settle: ProposalSettleInput = { key: input.key, proposedAt: input.proposedAt, ...scopeOf(projectId) };
+  const settle: ProposalSettleInput = { key: input.key, proposedAt: input.proposedAt, ...scopeOf(projectId), ...(input.authorization === undefined ? {} : { authorization: input.authorization }) };
   // A library the append would refuse (an old layout, or one moved away) is refused before it is read,
   // as when the whole approval held the lock.
   await assertLibraryWritable(input.libraryRoot);
@@ -486,7 +489,7 @@ export async function approveProposal(input: ProposalApprovalInput): Promise<Pro
     id: named.target,
     ...(projectId === undefined ? {} : { configurationProjectId: projectId }),
     // The library's id, which the state the append is built on holds as well.
-    authorization: approvalAuthorization(native, input.key, input.proposedAt),
+    authorization: approvalAuthorization(native, input.key, input.proposedAt, input.authorization),
     alongside: [settleReadDelta(settle, proposal)],
     ...(input.backupRoot === undefined ? {} : { backupRoot: input.backupRoot }),
     ...(input.catalog === undefined ? {} : { catalog: input.catalog }),

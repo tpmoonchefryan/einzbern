@@ -3,11 +3,9 @@
 // TCRN-CROSS-SUB-478). A model proposes a gate declaration with gates-config-propose and a rule change
 // with rule-propose, and is not refused; gates-config-list and rule-list read the proposals with
 // --status pending or rejected, and their default lists do not show them. A pending gate is not
-// planned for a release, and a pending rule is neither enabled nor rendered. proposal-approve and
-// proposal-reject run for Atelier only: a model's run is MODEL_WRITE_REFUSED and appends nothing.
-// Atelier's approval declares the gate (or enables the rule and writes its section) with the
-// authorization Q5 settles; a rejected proposal is PROPOSAL_NOT_PENDING to an approval. Every
-// project, library and device directory here is a temporary one.
+// planned for a release, and a pending rule is neither enabled nor rendered. Proposal settlement is
+// available in Atelier or through the CLI with a valid Owner decision; a CLI call without one is
+// refused without appending. Every project, library and device directory here is temporary.
 
 import "./helpers/device-home.mjs";
 import { ATELIER_SURFACE, withSurface } from "./helpers/workspace-fixture.mjs";
@@ -18,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { MODEL_WRITE_REMEDY, runCli } from "../dist/build/packages/cli/src/index.js";
+import { MODEL_WRITE_DECISION_REMEDY, runCli } from "../dist/build/packages/cli/src/index.js";
 import { materializeWorkspace } from "../dist/build/packages/core/src/workspace.js";
 import { BUILT_IN_RULES } from "../dist/build/packages/core/src/rules-catalog.js";
 
@@ -121,7 +119,7 @@ test("527 GWT3: a pending gate is not planned for a release; a pending rule is n
   assert.equal((await refusal(["rule-propose", "--project", paths.project, "--id", RULE, "--action", "disable", "--order", "2", "--at", at(), "--actor", MODEL])).reasonCode, "CLI_ARGUMENT_MALFORMED");
 });
 
-test("527: proposal-approve and proposal-reject run for Atelier only; a model's run appends nothing", async (context) => {
+test("527: proposal-approve and proposal-reject without an Owner decision refuse and append nothing", async (context) => {
   const paths = await scratch(context);
   const proposed = await proposeGate(paths, "unit");
   const head = (await materializeWorkspace(paths.library)).version;
@@ -129,7 +127,7 @@ test("527: proposal-approve and proposal-reject run for Atelier only; a model's 
     for (const verb of ["proposal-approve", "proposal-reject"]) {
       const refused = await refusal([verb, "--workspace", paths.library, "--project-id", paths.projectId, "--key", "gate:unit", "--proposed-at", proposed.proposal.proposedAt, "--at", at(), "--actor", OWNER]);
       assert.equal(refused.reasonCode, "MODEL_WRITE_REFUSED", verb);
-      assert.deepEqual(refused.details, { target: "gate:unit", remedy: MODEL_WRITE_REMEDY }, verb);
+      assert.deepEqual(refused.details, { target: "gate:unit", remedy: MODEL_WRITE_DECISION_REMEDY }, verb);
     }
   });
   assert.equal((await materializeWorkspace(paths.library)).version, head);
@@ -140,7 +138,72 @@ test("527: proposal-approve and proposal-reject run for Atelier only; a model's 
   });
   assert.equal(run.status, 1);
   const printed = JSON.parse(run.stderr.trim());
-  assert.deepEqual([printed.reasonCode, printed.target, printed.remedy], ["MODEL_WRITE_REFUSED", "gate:unit", MODEL_WRITE_REMEDY]);
+  assert.deepEqual([printed.reasonCode, printed.target, printed.remedy], ["MODEL_WRITE_REFUSED", "gate:unit", MODEL_WRITE_DECISION_REMEDY]);
+});
+
+test("527: the CLI settles gate and rule proposals only with valid Owner decisions and records provenance", async (context) => {
+  const paths = await scratch(context);
+  const decision = await cli([
+    "minutes-record", "--workspace", paths.library, "--at", at(), "--project-id", paths.projectId,
+    "--title", "Proposal settlement authority", "--summary", "Owner authorizes the listed gate and rule proposals.",
+    "--decisions", `Approve gate:cli-unit; rule:${RULE}; and gate:cli-rejected now.`, "--decided-by", OWNER,
+    "--external-key", "proposal-settlement-authority", "--actor", OWNER,
+  ]);
+  const decidedIn = `${decision.id}#D1`;
+
+  const gate = await proposeGate(paths, "cli-unit");
+  const gateApproval = await asModel(() => settle("proposal-approve", paths, "gate:cli-unit", gate.proposal.proposedAt,
+    ["--workspace", paths.library, "--project-id", paths.projectId, "--decided-in", decidedIn]));
+  assert.deepEqual([gateApproval.approved.key, gateApproval.approved.status], ["gate:cli-unit", "pending"]);
+  const gatePlan = await cli(["gates-plan", "--workspace", paths.library, "--project", paths.project, "--project-id", paths.projectId, "--release", "true"]);
+  assert.ok(gatePlan.gates.some((entry) => entry.name === "cli-unit"), "the approved gate participates in the plan");
+
+  const gateState = await materializeWorkspace(paths.library);
+  const gateEvent = gateState.events.find((event) =>
+    event.payload.record?.collection === "gate" && event.payload.record?.key === "cli-unit");
+  assert.deepEqual(
+    [gateEvent.payload.surface, gateEvent.payload.decidedIn, gateEvent.payload.decidedInLibraryId],
+    ["cli", decidedIn, gateState.metadata.workspaceId],
+  );
+
+  const rule = await asModel(() => cli(["rule-propose", "--project", paths.project, "--id", RULE, "--at", at(), "--actor", MODEL]));
+  const ruleApproval = await asModel(() => settle("proposal-approve", paths, `rule:${RULE}`, rule.proposal.proposedAt,
+    ["--project", paths.project, "--decided-in", decidedIn]));
+  assert.equal(ruleApproval.rule.state, "enabled");
+  assert.equal(ruleApproval.written, true);
+  const ruleState = await materializeWorkspace(paths.library);
+  const ruleEvents = ruleState.events.slice(-3);
+  assert.deepEqual(ruleEvents.map((event) => event.payload.decidedIn), Array(3).fill(decidedIn));
+  assert.ok(ruleEvents.every((event) => event.payload.surface === "cli"));
+  assert.ok(ruleEvents.every((event) => event.payload.decidedInLibraryId === decision.workspaceId));
+
+  const rejectedProposal = await proposeGate(paths, "cli-rejected");
+  const rejected = await asModel(() => settle("proposal-reject", paths, "gate:cli-rejected", rejectedProposal.proposal.proposedAt,
+    ["--workspace", paths.library, "--project-id", paths.projectId, "--decided-in", decidedIn, "--reason", "The Owner declined this proposal."]));
+  assert.deepEqual([rejected.proposal.status, rejected.proposal.rejectionReason], ["rejected", "The Owner declined this proposal."]);
+  const rejectedEvent = (await materializeWorkspace(paths.library)).events.at(-1).payload;
+  assert.deepEqual(
+    [rejectedEvent.surface, rejectedEvent.decidedIn, rejectedEvent.decidedInLibraryId],
+    ["cli", decidedIn, decision.workspaceId],
+  );
+
+  const badDecision = await cli([
+    "minutes-record", "--workspace", paths.library, "--at", at(), "--project-id", paths.projectId,
+    "--title", "Invalid proposal authority", "--summary", "This decision was not made by the Owner.",
+    "--decisions", "Approve gate:bad-owner.", "--decided-by", MODEL,
+    "--external-key", "proposal-settlement-invalid-authority", "--actor", MODEL,
+  ]);
+  const badProposal = await proposeGate(paths, "bad-owner");
+  const beforeRefusal = (await materializeWorkspace(paths.library)).version;
+  const refused = await asModel(() => refusal([
+    "proposal-approve", "--workspace", paths.library, "--project-id", paths.projectId,
+    "--key", "gate:bad-owner", "--proposed-at", badProposal.proposal.proposedAt, "--at", at(), "--actor", OWNER,
+    "--decided-in", `${badDecision.id}#D1`,
+  ]));
+  assert.equal(refused.reasonCode, "MODEL_WRITE_AUTHORIZATION_INVALID");
+  assert.equal(refused.details.reason, "not-owner-decided");
+  assert.equal((await materializeWorkspace(paths.library)).version, beforeRefusal, "invalid authority appends nothing");
+  assert.deepEqual((await listGateRecords(paths, "pending")).records.map((record) => record.key), ["gate:bad-owner"]);
 });
 
 test("527 GWT2: Atelier's approval declares the gate with the proposal's authorization, and a rule's writes its section", async (context) => {

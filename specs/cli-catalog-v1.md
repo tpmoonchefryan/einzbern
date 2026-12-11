@@ -366,16 +366,19 @@ Proposals) instead of writing it, and a model's run is not refused. `gates-confi
 remove`; `rule-propose` takes `--action enable` (the default, with an optional `--order`) or
 `disable`. Both require `--actor`, recorded as the proposer. `proposal-approve` and
 `proposal-reject` settle one proposal by its `--key` (`gate:<name>` or `rule:<id>`) and the
-`--proposed-at` the caller read; they run for Atelier only (`MODEL_WRITE_REFUSED`, with
-`details.target` and `details.remedy`, otherwise, and nothing is appended). A proposal is the
-way for a model that holds no Owner decision; one that holds a decision naming the gate or the
-rule writes the change directly, `gates-config-set`, `gates-config-remove`, `rule-enable` or
-`rule-disable` with `--decided-in minutes:<id>#D<n>`, and proposes nothing. `rule-propose`,
-`proposal-approve` and `proposal-reject` take `--workspace` or `--project` as `rule-list` does;
-given neither, the current directory's registered project answers. `gates-config-list` and
-`rule-list` take `--status declared|pending|rejected`: `declared`, the default, keeps each list as
-it was; `pending` and `rejected` answer `WORKSPACE_LIST_READY` with `kind` `proposal` and the
-proposals of that kind and status in the scope.
+`--proposed-at` the caller read. Atelier can settle either command directly. A CLI settlement
+requires `--decided-in minutes:<id>#D<n>` to cite a valid decision made by `owner:governance`
+that names the gate or rule; an absent citation is `MODEL_WRITE_REFUSED`, and a missing, invalid,
+obsolete, non-Owner or non-matching decision is `MODEL_WRITE_AUTHORIZATION_INVALID`. A refusal
+appends nothing. `proposal-reject` also accepts an optional non-empty `--reason`, stored separately
+from the proposer's original reason. A proposal is the way for a model that holds no Owner decision;
+one that holds a decision naming the gate or the rule can instead write directly with
+`gates-config-set`, `gates-config-remove`, `rule-enable` or `rule-disable`, and proposes nothing.
+`rule-propose`, `proposal-approve` and `proposal-reject` take `--workspace` or `--project` as
+`rule-list` does; given neither, the current directory's registered project answers.
+`gates-config-list` and `rule-list` take `--status declared|pending|rejected`: `declared`, the
+default, keeps each list as it was; `pending` and `rejected` answer `WORKSPACE_LIST_READY` with
+`kind` `proposal` and the proposals of that kind and status in the scope.
 
 ## Optional Codex settings source on native preparation
 

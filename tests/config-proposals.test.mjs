@@ -22,8 +22,10 @@ import {
   listRules,
   materializeWorkspace,
   materializeWorkspaceFromGenesis,
+  recordMinutes,
   scopedWorkspaceState,
   setGate,
+  verifyWriteAuthorization,
 } from "../dist/build/packages/core/src/index.js";
 import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 import { buildEventPayload, parseProposalDecision, proposalDecision } from "../dist/build/packages/core/src/actor-attestation.js";
@@ -256,6 +258,65 @@ test("527 GWT3: a rule proposal does not enable the rule; its approval enables i
   assert.equal((await refusal(() => approveDeltas({ key: `rule:${other.id}`, proposedAt: second_.proposal.proposedAt }))).reasonCode, "PROPOSAL_INVALID", "a rule is approved with its file");
 });
 
+
+test("Issue #55: a separately authorized CLI decision settles gate and rule proposals with CLI provenance", async (context) => {
+  const paths = await scratch(context);
+  const minutes = await recordMinutes(paths.library, {
+    occurredAt: at(), projectId: paths.projectId, externalKey: "PROPOSAL-CLI-AUTH",
+    title: "Proposal CLI authorization", summary: "Owner authorizes proposal settlement.",
+    decisions: ["Authorize settling gate:cli-unit and its proposal.", `Authorize settling rule:${BUILT_IN_RULES[0].id} and its proposal.`],
+    decidedBy: [OWNER], linkedWorkIds: [],
+  });
+  const minutesId = minutes.minutes.find((entry) => entry.externalKey === "PROPOSAL-CLI-AUTH").id;
+  const gateProposal = await propose(paths, { kind: "gate", target: "cli-unit", action: "set", payload: gate() });
+  const gateState = await materializeWorkspace(paths.library);
+  const gateAuthorization = await verifyWriteAuthorization({ state: gateState, decidedIn: `${minutesId}#D1`, target: "gate:cli-unit" });
+  const gateApproval = await approve(paths, "gate:cli-unit", gateProposal.proposal.proposedAt, {
+    authorization: { surface: "cli", decidedIn: gateAuthorization.decidedIn, decidedInLibraryId: gateAuthorization.libraryId },
+  });
+  for (const event of gateApproval.state.events.slice(-2)) {
+    assert.equal(event.payload.surface, "cli");
+    assert.equal(event.payload.decidedIn, `${minutesId}#D1`);
+    assert.equal(event.payload.decidedInLibraryId, gateApproval.state.metadata.workspaceId);
+  }
+
+  const ruleId = BUILT_IN_RULES[0].id;
+  const ruleProposal = await propose(paths, { kind: "rule", target: ruleId, action: "enable" });
+  const ruleState = await materializeWorkspace(paths.library);
+  const ruleAuthorization = await verifyWriteAuthorization({ state: ruleState, decidedIn: `${minutesId}#D2`, target: `rule:${ruleId}` });
+  const ruleApproval = await approve(paths, `rule:${ruleId}`, ruleProposal.proposal.proposedAt, {
+    projectRoot: paths.project, backupRoot: paths.backups,
+    authorization: { surface: "cli", decidedIn: ruleAuthorization.decidedIn, decidedInLibraryId: ruleAuthorization.libraryId },
+  });
+  for (const event of ruleApproval.state.events.slice(-3)) {
+    assert.equal(event.payload.surface, "cli");
+    assert.equal(event.payload.decidedIn, `${minutesId}#D2`);
+    assert.equal(event.payload.decidedInLibraryId, ruleApproval.state.metadata.workspaceId);
+  }
+});
+
+test("Issue #55: a CLI rejection records its verified decision and cli surface", async (context) => {
+  const paths = await scratch(context);
+  const minutes = await recordMinutes(paths.library, {
+    occurredAt: at(), projectId: paths.projectId, externalKey: "PROPOSAL-CLI-REJECT",
+    title: "Proposal CLI rejection", summary: "Owner authorizes rejection.",
+    decisions: ["Reject proposal gate:cli-reject now."], decidedBy: [OWNER], linkedWorkIds: [],
+  });
+  const minutesId = minutes.minutes.find((entry) => entry.externalKey === "PROPOSAL-CLI-REJECT").id;
+  const proposed = await propose(paths, { kind: "gate", target: "cli-reject", action: "set", payload: gate() });
+  const state = await materializeWorkspace(paths.library);
+  const verified = await verifyWriteAuthorization({ state, decidedIn: `${minutesId}#D1`, target: "gate:cli-reject" });
+  const rejection = await rejectProposal(paths.library, {
+    key: "gate:cli-reject", proposedAt: proposed.proposal.proposedAt, rejectedBy: OWNER,
+    actorId: OWNER, occurredAt: at(), configurationProjectId: paths.projectId,
+    authorization: { surface: "cli", decidedIn: verified.decidedIn, decidedInLibraryId: verified.libraryId },
+  });
+  const event = rejection.state.events.at(-1).payload;
+  assert.equal(event.surface, "cli");
+  assert.equal(event.decidedIn, `${minutesId}#D1`);
+  assert.equal(event.decidedInLibraryId, rejection.state.metadata.workspaceId);
+});
+
 test("527: proposal is a closed collection whose records are checked, and a proposal is refused for what it would write", async (context) => {
   const paths = await scratch(context);
   assert.ok(CONFIG_RECORD_COLLECTIONS.includes(PROPOSAL_COLLECTION));
@@ -285,7 +346,6 @@ test("527 Q5: decidedIn may cite an approved proposal, proposal:<key>@<proposedA
   assert.deepEqual(buildEventPayload("config.record.set", record, undefined, { surface: "atelier", ...decided }), { operation: "config.record.set", record, surface: "atelier", ...decided });
   for (const extras of [
     { surface: "cli", ...decided },
-    { ...decided },
     { surface: "atelier", decidedIn: "proposal:gate:unit@yesterday", decidedInLibraryId: decided.decidedInLibraryId },
     { surface: "atelier", decidedIn: "proposal:variable:x@2026-10-14T09:00:01Z", decidedInLibraryId: decided.decidedInLibraryId },
   ]) {
