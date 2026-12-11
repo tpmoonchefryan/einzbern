@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### OpenCode host
+
+- During uninstall, identify a user-edited OpenCode profile in `warnings` and preserve it byte-for-byte while backing up and removing the unmodified managed bridge plugin and profiles. The plan and apply receipts now name each OpenCode backup's actual directory.
+
 ## 5.9.4
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.9.4.

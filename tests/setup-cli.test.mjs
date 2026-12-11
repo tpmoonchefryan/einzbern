@@ -33,6 +33,7 @@ import { ENGINE_FORMAT_VERSION } from "../dist/build/packages/core/src/format-ve
 import { AGENTS_PROJECT_ROOT_SETTING, applyMachineSettingSet, machineSettingsPath } from "../dist/build/packages/core/src/machine-settings.js";
 import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 import { SKILL_COPY_ROOTS, skillCopyPath } from "../dist/build/packages/core/src/skill-copies.js";
+import { opencodePluginFile, renderOpenCodePlugin, renderOpenCodeProfile } from "../dist/build/packages/core/src/opencode-host.js";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 
@@ -100,6 +101,13 @@ async function fixture(context) {
 }
 
 const setup = (f, mode, ...flags) => cli(["setup", "--mode", mode, "--project", f.project, "--at", at(), ...flags]);
+
+function spawnEinzbern(f, args) {
+  return spawnSync(process.execPath, [join(repositoryRoot, "scripts/einzbern.mjs"), ...args], {
+    encoding: "utf8",
+    env: { ...process.env, EINZBERN_HOME: f.deviceHome, HOME: f.home, USERPROFILE: f.home },
+  });
+}
 
 test("605: doctor CLI reports dot exclusions separately and preserves common failures and the traditional default", async (context) => {
   const f = await fixture(context);
@@ -220,6 +228,92 @@ test("480-AC1, AC2 through the CLI: setup plans without --yes and writes nothing
   for (const [flags, name] of [[["--managed-sections", "maybe"], "managed-sections"], [["--yes", "maybe"], "yes"], [["--cloud", "perhaps"], "cloud"]]) {
     await assert.rejects(setup(f, "uninstall", ...flags), (error) => error.reasonCode === "CLI_ARGUMENT_MALFORMED" && error.message === name, name);
   }
+});
+
+test("INIT115 CLI regression: uninstall reports an edited OpenCode profile, removes other managed files, and preserves user bytes", async (context) => {
+  const f = await fixture(context);
+  await setup(f, "fresh", "--yes", "true");
+
+  const config = join(f.home, ".config", "opencode");
+  const plugin = opencodePluginFile({ home: f.home, env: {} });
+  const agents = join(config, "agents");
+  const mainProfile = join(agents, "einzbern-main-10.md");
+  const economyProfile = join(agents, "einzbern-economy-20.md");
+  const userConfig = Buffer.from("// user-owned bytes\n{\"model\":\"openai/gpt-5.4\"}\n");
+  const unrelatedAgent = Buffer.from("---\nname: house-agent\nmode: subagent\n---\nKeep this file.\n");
+  const unrelatedPlugin = Buffer.from("export default { id: \"house-plugin\" };\n");
+  const mainTier = { order: 10, category: "main", runner: "opencode", model: "anthropic/claude-sonnet-5-5", effort: "default", note: "" };
+  const economyTier = { order: 20, category: "economy", runner: "opencode", model: "openai/gpt-5.4", effort: "high", note: "" };
+  await mkdir(join(config, "plugins", "einzbern"), { recursive: true });
+  await mkdir(join(config, "plugins", "house-plugin"), { recursive: true });
+  await mkdir(agents, { recursive: true });
+  await writeFile(join(config, "opencode.jsonc"), userConfig);
+  await writeFile(plugin, renderOpenCodePlugin({ home: f.home, deviceHome: f.deviceHome }));
+  await writeFile(join(config, "plugins", "house-plugin", "index.js"), unrelatedPlugin);
+  await writeFile(mainProfile, renderOpenCodeProfile(mainTier));
+  await writeFile(economyProfile, renderOpenCodeProfile(economyTier));
+  await writeFile(join(agents, "house-agent.md"), unrelatedAgent);
+
+  const editedProfile = Buffer.concat([await readFile(mainProfile), Buffer.from("\n<!-- user edits: keep CRLF too -->\r\n")]);
+  await writeFile(mainProfile, editedProfile);
+  const beforePlan = await snapshot([f.home, f.deviceHome, f.project]);
+  const uninstallAt = at();
+  const args = ["setup", "--mode", "uninstall", "--project", f.project, "--at", uninstallAt];
+  const planned = await cli(args);
+  assert.equal(planned.reasonCode, "SETUP_PLAN_READY");
+  assert.deepEqual(planned.blockers, []);
+  assert.deepEqual(planned.warnings, [{
+    reasonCode: "OPENCODE_PROFILE_PRESERVED_ON_UNINSTALL",
+    file: mainProfile,
+    message: `${mainProfile} is user-edited and will be preserved during uninstall.`,
+  }]);
+  assert.ok(planned.writes.some((entry) => entry.path === plugin && entry.action === "move"));
+  assert.ok(planned.writes.some((entry) => entry.path === economyProfile && entry.action === "move"));
+  assert.equal(planned.writes.some((entry) => entry.path === mainProfile), false);
+  assert.ok(planned.backups.some((entry) => entry.path === plugin));
+  assert.ok(planned.backups.some((entry) => entry.path === economyProfile));
+  assert.deepEqual(await snapshot([f.home, f.deviceHome, f.project]), beforePlan, "the real setup plan is read-only");
+
+  const run = spawnEinzbern(f, ["setup", "--mode", "uninstall", "--project", f.project, "--at", uninstallAt, "--yes", "true"]);
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  const applied = JSON.parse(run.stdout.trim().split("\n").at(-1));
+  assert.equal(applied.reasonCode, "SETUP_APPLIED");
+  assert.deepEqual(applied.warnings, planned.warnings);
+  assert.deepEqual(applied.backups, planned.backups);
+  for (const path of [plugin, economyProfile]) await assert.rejects(lstat(path), { code: "ENOENT" });
+  assert.deepEqual(await readFile(mainProfile), editedProfile, "the edited profile stays byte-for-byte identical");
+  assert.deepEqual(await readFile(join(config, "opencode.jsonc")), userConfig);
+  assert.deepEqual(await readFile(join(config, "plugins", "house-plugin", "index.js")), unrelatedPlugin);
+  assert.deepEqual(await readFile(join(agents, "house-agent.md")), unrelatedAgent);
+  const pluginBackup = applied.backups.find((entry) => entry.path === plugin);
+  const profileBackup = applied.backups.find((entry) => entry.path === economyProfile);
+  assert.equal(pluginBackup.into, join(applied.backupDir, "host-plugins", "opencode"));
+  assert.equal(profileBackup.into, join(applied.backupDir, "host-profiles", "opencode"));
+  assert.deepEqual(await readFile(join(pluginBackup.into, basename(plugin))), Buffer.from(renderOpenCodePlugin({ home: f.home, deviceHome: f.deviceHome })));
+  assert.deepEqual(await readFile(join(profileBackup.into, basename(economyProfile))), Buffer.from(renderOpenCodeProfile(economyTier)));
+});
+
+test("INIT115 CLI regression: an edited OpenCode bridge plugin still blocks uninstall", async (context) => {
+  const f = await fixture(context);
+  await setup(f, "fresh", "--yes", "true");
+  const config = join(f.home, ".config", "opencode");
+  await mkdir(config, { recursive: true });
+  const plugin = opencodePluginFile({ home: f.home, env: {} });
+  await mkdir(join(config, "plugins", "einzbern"), { recursive: true });
+  const editedPlugin = Buffer.from(`${renderOpenCodePlugin({ home: f.home, deviceHome: f.deviceHome })}// user edit\n`);
+  await writeFile(plugin, editedPlugin);
+
+  const plan = await cli(["setup", "--mode", "uninstall", "--project", f.project, "--at", at()]);
+  assert.deepEqual(plan.blockers.map(({ reasonCode, path }) => [reasonCode, path]), [["OPENCODE_PLUGIN_USER_EDITED", plugin]]);
+  const beforeApply = await snapshot([f.home, f.deviceHome, f.project]);
+  const run = spawnEinzbern(f, ["setup", "--mode", "uninstall", "--project", f.project, "--at", at(), "--yes", "true"]);
+  assert.equal(run.status, 1, run.stdout);
+  const refusal = JSON.parse(run.stderr.trim().split("\n").at(-1));
+  assert.equal(refusal.reasonCode, "SETUP_BLOCKED");
+  assert.ok(refusal.error.includes(plugin));
+  assert.match(refusal.error, /preserve and review/u);
+  assert.deepEqual(await snapshot([f.home, f.deviceHome, f.project]), beforeApply, "a truly conflicting edited bridge plugin still stops uninstall writes");
+  assert.deepEqual(await readFile(plugin), editedPlugin);
 });
 
 test("480-R5 through the CLI: after an apply the hook runs once with the project's name, and the receipt carries the lines it injected", async (context) => {

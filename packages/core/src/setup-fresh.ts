@@ -303,7 +303,12 @@ export class SetupRecorder {
 
   backup(step: SetupStep, path: string): void {
     const directory = BACKUP_DIRECTORIES[step];
-    if (directory !== undefined && !this.backups.some((entry) => entry.path === path)) this.backups.push({ path, into: join(this.backupRoot, directory) });
+    if (directory !== undefined) this.backupAt(path, join(this.backupRoot, directory));
+  }
+
+  // A host integration may keep its files in a more specific backup tree than the step default.
+  backupAt(path: string, into: string): void {
+    if (!this.backups.some((entry) => entry.path === path)) this.backups.push({ path, into });
   }
 
   // Where this run copies the originals of `step`.
@@ -612,19 +617,31 @@ async function planOpenCode(recorder: SetupRecorder, home: string, deviceHome: s
     else if (plugin.action === "create") recorder.write("host-hooks", plugin.path, "create");
     else if (plugin.action === "update") {
       recorder.write("host-hooks", plugin.path, "update");
-      recorder.backup("host-hooks", plugin.path);
+      recorder.backupAt(plugin.path, join(recorder.backupRoot, "host-plugins", "opencode"));
     } else if (plugin.action === "remove") {
       recorder.write("host-hooks", plugin.path, "move");
-      recorder.backup("host-hooks", plugin.path);
+      recorder.backupAt(plugin.path, join(recorder.backupRoot, "host-plugins", "opencode"));
     }
   }
   const profiles = await recorder.attempt("host-hooks", target, async () => planOpenCodeProfiles({ home, tiers: await opencodePolicyTiers(deviceHome), install }));
   if (profiles === null) return;
-  for (const path of profiles.conflicts) recorder.block("host-hooks", path, "OPENCODE_PROFILE_USER_EDITED", `${path} is not an unmodified Einzbern profile; preserve and review it.`);
+  recordOpenCodeProfileConflicts(recorder, profiles.conflicts, install);
   for (const file of profiles.files) {
     if (file.action === "create") recorder.write("host-hooks", file.path, "create");
     else if (file.action === "update") recorder.write("host-hooks", file.path, "update");
     else if (file.action === "remove") recorder.write("host-hooks", file.path, "move");
+    if (file.action === "update" || file.action === "remove") recorder.backupAt(file.path, join(recorder.backupRoot, "host-profiles", "opencode"));
+  }
+}
+
+function recordOpenCodeProfileConflicts(recorder: SetupRecorder, conflicts: readonly string[], install: boolean): void {
+  for (const path of conflicts) {
+    if (install) recorder.block("host-hooks", path, "OPENCODE_PROFILE_USER_EDITED", `${path} is not an unmodified Einzbern profile; preserve and review it.`);
+    else recorder.warnings.push({
+      reasonCode: "OPENCODE_PROFILE_PRESERVED_ON_UNINSTALL",
+      file: path,
+      message: `${path} is user-edited and will be preserved during uninstall.`,
+    });
   }
 }
 
@@ -639,19 +656,21 @@ async function applyOpenCode(recorder: SetupRecorder, input: { readonly home: st
     if (plugin.action === "create") recorder.write("host-hooks", plugin.path, "create");
     else if (plugin.action === "update") {
       recorder.write("host-hooks", plugin.path, "update");
-      recorder.backup("host-hooks", plugin.path);
+      recorder.backupAt(plugin.path, join(recorder.backupRoot, "host-plugins", "opencode"));
     } else if (plugin.action === "remove") {
       recorder.write("host-hooks", plugin.path, "move");
-      recorder.backup("host-hooks", plugin.path);
+      recorder.backupAt(plugin.path, join(recorder.backupRoot, "host-plugins", "opencode"));
     }
   }
   const profiles = await planOpenCodeProfiles({ home, tiers: await opencodePolicyTiers(deviceHome), install });
   if (profiles === null) return;
+  recordOpenCodeProfileConflicts(recorder, profiles.conflicts, install);
   await applyOpenCodeProfiles(profiles, { at, deviceHome });
   for (const file of profiles.files) {
     if (file.action === "create") recorder.write("host-hooks", file.path, "create");
     else if (file.action === "update") recorder.write("host-hooks", file.path, "update");
     else if (file.action === "remove") recorder.write("host-hooks", file.path, "move");
+    if (file.action === "update" || file.action === "remove") recorder.backupAt(file.path, join(recorder.backupRoot, "host-profiles", "opencode"));
   }
 }
 
