@@ -12,7 +12,7 @@ async function readWorkflow() {
 
 test("CI acquires pinned pnpm online only after pinned Node and verifies it before dependencies", async () => {
   const workflow = await readWorkflow();
-  const node = workflow.indexOf("uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1");
+  const node = workflow.indexOf("uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
   const bootstrap = workflow.indexOf("- name: Acquire exact pnpm under explicit online bootstrap policy");
   const version = workflow.indexOf("- name: Verify acquired pnpm version");
   const dependencies = workflow.indexOf("- name: Acquire exact dependencies explicitly");
