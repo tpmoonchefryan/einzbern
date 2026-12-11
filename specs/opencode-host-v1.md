@@ -40,7 +40,7 @@ OpenCode's `subagent` tool takes a named subagent profile. Built-in `general` an
 
 A tier row without a model gets no profile, and a device without an `opencode` policy gets none; dispatch then uses the built-in subagents. OpenCode discovers `~/.agents/skills` automatically, so no separate Skill copy is installed.
 
-Setup, update and repair reconcile the profiles with the policy. An unmodified engine copy is updated or, when its tier row is gone, removed after a backup under `backups/<UTC>/host-profiles/opencode/`. A file whose marker no longer matches, or that carries no marker, is kept and reported (`OPENCODE_PROFILE_USER_EDITED`). Policy edits reach profiles at the next reconcile; until then the affected profile reports `stale`.
+Setup, update and repair reconcile the profiles with the policy. An unmodified engine copy is updated or, when its tier row is gone, removed after a backup under `backups/<UTC>/host-profiles/opencode/`. A file whose marker no longer matches, or that carries no marker, is kept and reported (`OPENCODE_PROFILE_USER_EDITED`). During uninstall, such an edited or foreign managed-name profile is named in the plan warning `OPENCODE_PROFILE_PRESERVED_ON_UNINSTALL`; it does not block removal of the unmodified managed plugin and profiles, which are backed up before removal. Policy edits reach profiles at the next reconcile; until then the affected profile reports `stale`.
 
 `execution-policy-resolve --host opencode` returns the resolved tier row and `opencodeProfile: { name, status }`, where `status` is `current`, `missing`, `stale`, `modified` or `not-selected`.
 

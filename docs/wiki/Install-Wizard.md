@@ -50,6 +50,8 @@ einzbern setup --mode fresh|restore|update|repair|migrate|uninstall --project <�
 
 库放在项目外时，`fresh`、`restore` 与 `repair` 会把本机库的绝对路径写进项目的 `.claude/settings.local.json` 与 `.codex/config.toml`。其中已被 Git 跟踪（在索引中）的文件，计划会在任何写入之前逐个列入 `warnings`：每项含文件（相对项目根）、原因码 `HOST_WRITABLE_ROOTS_TRACKED_BY_GIT` 与说明，说明措辞与开发脚本 host-render 相同；`SETUP_APPLIED` 的 `warnings` 同样列出。警示不阻止应用：提交这些文件会公开本机的库路径，是否继续跟踪由用户决定，向导不改动 Git 索引。两个文件都未被跟踪，或库在项目内时，`warnings` 为空。
 
+OpenCode 卸载遇到用户编辑过的受管名称档案时，会在 `warnings` 里以 `OPENCODE_PROFILE_PRESERVED_ON_UNINSTALL` 列出具体路径并保留原字节。未编辑的受管插件和档案仍会先备份，再移出配置目录；用户配置和非受管文件保持原样。`backups[].into` 指向原文件实际备份目录。
+
 ## Coordination initialization
 
 Fresh installation creates one explicitly marked coordination library for this

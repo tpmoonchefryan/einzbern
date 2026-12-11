@@ -238,8 +238,8 @@ export interface SetupBlocker {
 // worded as scripts/host-render.mjs words it for the same file. The wizard changes nothing about
 // it: it never commits, unstages or ignores a file.
 export interface SetupWarning {
-  readonly reasonCode: "HOST_WRITABLE_ROOTS_TRACKED_BY_GIT" | "MANAGED_SECTION_REFRESH_INCOMPLETE";
-  // A tracked host file is relative to the project root; a managed refresh names its absolute output.
+  readonly reasonCode: "HOST_WRITABLE_ROOTS_TRACKED_BY_GIT" | "MANAGED_SECTION_REFRESH_INCOMPLETE" | "OPENCODE_PROFILE_PRESERVED_ON_UNINSTALL";
+  // A tracked host file is relative to the project root; managed outputs and preserved OpenCode profiles name absolute paths.
   readonly file: string;
   readonly message: string;
 }
