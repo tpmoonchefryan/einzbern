@@ -15,33 +15,12 @@ instruction files, and library records.
 Run `setup --mode uninstall` to remove traditional hooks and Skill copies shared by the device.
 The `--project <dir>` argument selects the project for registration cleanup and managed-section
 handling. Follow the engine invocation in SKILL.md. For both operations, use the project root and
-the current UTC instant written `YYYY-MM-DDTHH:MM:SSZ`. The dot target follows its own
-installation instructions.
-
-When Kiro was selected, uninstall also removes only its exact owned standalone Hook entries and
-moves the Skill copy only when its current bytes still match the recorded digest. Custom Hooks,
-Agents, user-edited Skills, trust, permissions and unrelated configuration remain. The removed
-Hook files and owned Skill copy are listed for backup in the uninstall plan.
-
-When Antigravity was selected, uninstall removes only the verified unedited `"einzbern"` top-level
-group from Antigravity's `hooks.json` files (backing up modified files first, preserving unrelated
-hook groups, and refusing overwrite if `"einzbern"` was edited) and moves the Antigravity Skill copy
-only when its current bytes still match the recorded digest. User-edited Skills remain intact.
-
-When Devin was selected, uninstall removes only the Einzbern commands from the `hooks` key of its
-`config.json` and the unmodified `einzbern-*` subagent profiles, after a backup. An edited managed
-hook group stops the removal for review; an edited profile is left in place.
-
-When OpenCode was selected, uninstall removes only the unmodified managed bridge plugin at
-`plugins/einzbern/index.js` and the unmodified `einzbern-*` subagent profiles, after a backup,
-leaving `opencode.json(c)` and unrelated plugins/profiles untouched. An edited managed plugin stops
-the removal for review; an edited profile is left in place.
+the current UTC instant written `YYYY-MM-DDTHH:MM:SSZ`. Preserve unrelated files, hand-edited integrations and user data. Inspect the plan for conflicts.
 
 ## Questions (one screen)
 
 There is one question, asked once for all managed sections together, never section by section.
-It is the same on both hosts: Claude Code asks it in one AskUserQuestion call, Codex asks it in
-the conversation. Skip it if the user already answered it, and never guess the answer.
+Skip it if the user already answered it. Never guess the answer.
 
 1. Managed sections. These are the sections Einzbern wrote into the project's instruction files.
    Keep them as they are, markers included, or take the markers out and leave their text in the

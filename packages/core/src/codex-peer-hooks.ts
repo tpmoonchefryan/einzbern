@@ -114,7 +114,7 @@ async function takeReceipt(file: string, sessionId: string): Promise<PeerTurn | 
 }
 
 /** Resolve polling from the actual caller, active enrollment and device settings. */
-export async function resolveCodexPollingPolicy(device: string, sessionId: string | undefined, agentId?: string): Promise<{
+export async function resolveCodexPollingPolicy(device: string, sessionId: string | undefined, agentId?: string, ownChild = false): Promise<{
   readonly mode: "single-conversation" | "dual-conversation" | "unknown";
   readonly scope: CodexPollingScope;
   readonly reasonCode: string;
@@ -143,6 +143,7 @@ export async function resolveCodexPollingPolicy(device: string, sessionId: strin
     const root = await readCodexRootScope(device, sessionId);
     if (root.status === "error") return { mode: "unknown", scope: "none", reasonCode: "CODEX_POLLING_ROOT_SCOPE_UNAVAILABLE", detail: root.reason };
     if (root.status === "active") return { mode: "single-conversation", scope: "native-children", reasonCode: "CODEX_POLLING_REGISTERED_ROOT" };
+    if (ownChild && !settings.allowNonCoordinatorPolling) return { mode: "single-conversation", scope: "native-children", reasonCode: "CODEX_POLLING_OWN_CHILD" };
   }
 
   return settings.allowNonCoordinatorPolling
@@ -175,8 +176,8 @@ export async function runCodexPeerHook(event: string, payload: unknown, device: 
       return denyPeer("CODEX_BATCH_DELIVERY_RETAINED", "This batch already has a delivery attempt. Read its batch ledger and reconcile the recipient receipt.");
     }
   }
-  const query = await runCodexQueryGuard(event, body, device, async () =>
-    (await resolveCodexPollingPolicy(device, sessionId, text(body.agent_id) ? body.agent_id : undefined)).scope);
+  const query = await runCodexQueryGuard(event, body, device, async ownChild =>
+    (await resolveCodexPollingPolicy(device, sessionId, text(body.agent_id) ? body.agent_id : undefined, ownChild)).scope);
   if (query.reasonCode !== "HOOK_PEER_NOT_APPLICABLE") return query;
   if (event === "PreToolUse" && tool === SEND) {
     const problem = await codexPeerReportDispatchProblem(device, body.session_id, SEND, body.tool_input);

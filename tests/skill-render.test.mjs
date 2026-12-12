@@ -35,7 +35,7 @@ const WIZARD_PHRASES = Object.freeze([
   "SETUP_PLAN_READY",
   "SETUP_APPLIED",
   "--yes true",
-  "AskUserQuestion",
+  "Ask the open questions together",
   "Questions (one screen)",
   "--managed-sections",
   "--rollback",
@@ -94,7 +94,7 @@ test("479-AC1: every verb the navigation table names is a verb of the current co
     ["recall", "recall-read", "rule-list"],
     ["work-list", "work-draft"],
     ["work-show", "work-content-context", "minutes-show", "work-project-context", "execution-prepare", "execution-record", "execution-evidence"],
-    ["execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence", "execution-codex-peer-record", "execution-codex-peer-evidence", "execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"],
+    ["guide", "user-switch", "execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence"],
     ["shared-submit-plan", "shared-submit-evidence", "shared-submit-advisory-read", "shared-submit-advisory-write"],
     ["work-transition", "work-annotate"],
     ["minutes-record"],
@@ -125,9 +125,9 @@ test("479-R1, 475-R4: the table records a decision as soon as it is judged one a
 test("C.1: generated navigation points Kiro Spec work to its reference and managed helper", async () => {
   const markdown = render();
   const startingWork = tableRows(markdown).find(([, verbs]) => verbs.includes("`recall`"));
-  assert.ok(startingWork[2].includes("`references/kiro-specs.md`"));
+  assert.ok(!startingWork[2].includes("kiro-specs.md"));
   assert.ok(startingWork[2].includes("Rephrase if useful. `recall-read --refs` is optional."));
-  const reference = await readFile(join(referenceDirectory, "kiro-specs.md"), "utf8");
+  const reference = await readFile(join(repositoryRoot, "docs/kiro-specs.md"), "utf8");
   assert.ok(reference.includes("scripts/kiro-specs.mjs"));
   assert.doesNotMatch(reference, /KIRO-OPEN-OPERATIONAL-VALIDATION:BEGIN/);
   assert.ok(reference.includes("SPEC_CURRENT"));
@@ -151,7 +151,7 @@ test("532 / DOT-R01: local queue guidance does not imply a distributed lock or p
   const table = lines.indexOf("| Moment | Verb | What to do |");
   const note = lines.findIndex((line) => line.startsWith("Local writes queue"));
   assert.ok(navigation > 0 && navigation < note && note < table);
-  for (const phrase of ["Local writes queue together", "not cross-device exclusion", "serial handoff", "Dot installs no native hook, lifecycle manager or sync service"]) {
+  for (const phrase of ["Local writes queue together", "not cross-device exclusion", "serial handoff"]) {
     assert.ok(lines[note].includes(phrase), phrase);
   }
   assert.ok(Buffer.byteLength(markdown, "utf8") < 6000, `${Buffer.byteLength(markdown, "utf8")} bytes`);
@@ -184,12 +184,12 @@ test("479-AC3: SKILL.md stays under 6000 bytes and carries none of the wizard te
 test("692-AC01: generated Skill gives a source-bound Codex doctor and copyable project/minutes examples", async () => {
   const markdown = render();
   for (const example of [
-    "e doctor --project . --codex-admission codex-admission.json",
+    "e guide --host \"$HOST\" --action execute",
     'e rule-list --workspace="$w" --project-id="$p"',
     'e work-show --workspace="$w" --external-key TCRN-CROSS-STORY-692',
     "printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json",
-    'e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s)',
-    "docs/codex-native-controller.md",
+    'e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:host --external-key m$(date +%s)',
+    "user-switch --action status",
   ]) {
     assert.ok(markdown.includes(example), example);
   }
@@ -199,17 +199,11 @@ test("692-AC01: generated Skill gives a source-bound Codex doctor and copyable p
   assert.ok(Buffer.byteLength(markdown, "utf8") <= 6000, `${Buffer.byteLength(markdown, "utf8")} bytes`);
 });
 
-test("INIT-112: generated Codex guidance gives new work one confirmed Economy root and keeps native project identity scoped", () => {
-  const markdown = render().replace(/\s+/gu, " ");
-  for (const requirement of [
-    "After user confirms scope, create one bound Economy root",
-    "own it through independent INIT acceptance",
-    "Resolve Economy and each bounded Main child separately from current policy",
-    "a child never sets root model",
-    "the splitting conversation exits and stops polling",
-    "docs/codex-native-controller.md",
-  ]) assert.ok(markdown.includes(requirement), requirement);
-  assert.ok(Buffer.byteLength(markdown, "utf8") < 6000);
+test("114: generated navigation and maintenance references use the same host-neutral interface", async () => {
+  for (const text of [render(), ...(await references()).map(row => row.text)]) {
+    assert.doesNotMatch(text, /codex|claude|kiro|antigravity|opencode|deepseek|devin|\bdot\b|\bdsh\b|Economy root/iu);
+  }
+  assert.ok(render().includes("guide --host"));
 });
 
 test("479-AC3: SKILL.md points to references/ for install-type tasks only, naming files that exist", async () => {
@@ -283,8 +277,8 @@ test("DOT-R01/R02: generated navigation separates native evidence, rules, schedu
   // INIT065 intentionally replaces the normal dot-only row with a general versioned path.
   // Legacy protocol behavior remains covered by native-tool-evidence and dispatch tests.
   const native = tableRows(markdown).find(([, verbs]) => verbs.includes("`execution-host-prepare`"))[2];
-  for (const phrase of ["normal prompt reports", "Class fallback", "hard limits", "Parent reads before dispatch, child reads before work", "targets=[]", "scope/permission", "machine-assembled raw returns/reports", "attempt association", "unknown/cancel/finality/review", "Dot model selection is host-managed", "attempt association and failure outcomes", "--binding", "--prior", "specs/host-fallback-v1.md"]) assert.ok(native.includes(phrase), phrase);
-  for (const phrase of ["Sessions read their live work", "at most five new sourced lessons", "repository-relative evidence paths", "No progress in AGENTS", "independent dot target", "Installation, policy changes, restoration and publication need their own approvals", "references/owner-extensions.md", "--decisions-file <json>", "--full true", "verifiedReadback"]) assert.ok(markdown.includes(phrase), phrase);
+  for (const phrase of ["guide --host", "user-switch --action status", "disabled receipt"]) assert.ok(native.includes(phrase), phrase);
+  for (const phrase of ["Reuse sufficient current context", "at most five new sourced lessons", "repository-relative evidence paths", "No progress in AGENTS", "Installation, policy changes, restoration and publication need their own approvals", "--decisions-file <json>", "--full true", "verifiedReadback"]) assert.ok(markdown.includes(phrase), phrase);
   const contract = await readFile(join(repositoryRoot, "specs", "host-fallback-v1.md"), "utf8");
   for (const phrase of ["normal prompt/report instructions", "never ask the user to hand-fill repeated metadata", "Unknown outcomes require reconciliation before duplicate invocation", "Cancel-accepted records host acknowledgement, not termination", "Pending/unknown tasks keep follow-up responsibility", "execution-host-record --binding <file> [--events <json-array>] [--prior <file>]", "associate it to the existing local attempt"]) assert.ok(contract.includes(phrase), phrase);
   assert.ok(markdown.includes("Read engine bundle `specs/` beside `scripts/`, not this Skill"),
@@ -294,7 +288,7 @@ test("DOT-R01/R02: generated navigation separates native evidence, rules, schedu
 });
 
 test("DOT-R02: dot install reference is complete, source-bound and separate from traditional hooks", async () => {
-  const text = await readFile(join(referenceDirectory, "owner-extensions.md"), "utf8");
+  const text = await readFile(join(repositoryRoot, "docs/owner-extensions.md"), "utf8");
   for (const phrase of ["--execution-target chatgpt-dot", "--dot-input", "DotAgentsOptions", "engineCommit", "unavailable", "Catalog membership is not enablement", "preInjection", "skip performs no target write", "SETUP_DOT_PARTIAL", "sessionRead: \"not-verified\"", "Parent/patrol observations cannot substitute", "00:00 Asia/Shanghai", "Two distinct successful checks at least 20 minutes apart", "pending-resume", "activeLimit", "recoveryDuration", "exact policy digest", "two stable content-tree observations", "not release certification", "SharedSubmitInput", "no acquire, force-expiry or remote CAS flag"]) assert.ok(text.includes(phrase), phrase);
   const dotSection = text.slice(text.indexOf("## Choose the installation target first"));
   assert.ok(dotSection.includes("do not ask the\nuser to hand-fill JSON"));
@@ -302,12 +296,12 @@ test("DOT-R02: dot install reference is complete, source-bound and separate from
   assert.ok(dotSection.includes("No retention amounts or cleanup permission"));
   assert.ok(dotSection.includes("sourceVersion") || dotSection.includes("Source identity is obtained asynchronously"));
   const install = await readFile(join(referenceDirectory, "install.md"), "utf8");
-  assert.ok(install.includes("owner-extensions.md"));
+  assert.ok(install.includes("independent targets"));
   assert.ok(install.indexOf("## Traditional target workflow") < install.indexOf("## Questions (one screen)"));
 });
 
 test("J01/J02/J03/J04/J09–J13: install guidance consumes reviewed source interfaces without promoting unknown or cached claims", async () => {
-  const text = (await readFile(join(referenceDirectory, "owner-extensions.md"), "utf8")).replace(/\s+/gu, " ");
+  const text = (await readFile(join(repositoryRoot, "docs/owner-extensions.md"), "utf8")).replace(/\s+/gu, " ");
   for (const phrase of [
     "actual engine bundle root contains `scripts/einzbern.mjs` and its sibling `specs/`",
     "contracts are not in this Skill's directory",
@@ -346,18 +340,12 @@ test("INIT065 generated normal Skill directs each native host to matching versio
   const { checkHostSkillCompatibility, HOST_SKILL_PROTOCOL_MARKER } = await import("../dist/build/packages/core/src/skill-render.js");
   const markdown = render();
   assert.ok(markdown.includes(HOST_SKILL_PROTOCOL_MARKER));
-  assert.ok(markdown.includes("Native dispatch (Codex, Claude, dot, Kiro CLI, Antigravity, Devin, OpenCode)"));
-  assert.ok(markdown.includes("specs/devin-host-v1.md"));
-  assert.ok(markdown.includes("specs/opencode-host-v1.md"));
-  assert.ok(markdown.includes("docs/antigravity-swarm-controller.md"));
-  assert.ok(markdown.includes("docs/antigravity-swarm-controller.md"));
-  assert.ok(markdown.includes("Parent reads before dispatch, child reads before work"));
-  assert.ok(markdown.includes("targets=[]"));
-  assert.ok(!markdown.includes("stop its dispatch"));
+  assert.ok(markdown.includes("Host guidance"));
+  assert.deepEqual(checkHostSkillCompatibility(markdown, catalogNames.filter(name => name !== "guide")).missing, ["guide"]);
   assert.equal(checkHostSkillCompatibility(markdown, catalogNames).compatible, true);
   assert.deepEqual(checkHostSkillCompatibility(markdown, catalogNames.filter(name => name !== "execution-host-record")).missing, ["execution-host-record"]);
-  assert.deepEqual(checkHostSkillCompatibility(markdown, catalogNames.filter(name => !name.startsWith("execution-codex-peer-"))).missing, ["execution-codex-peer-record", "execution-codex-peer-evidence"]);
-  assert.deepEqual(checkHostSkillCompatibility(markdown, catalogNames.filter(name => !name.startsWith("execution-antigravity-swarm-"))).missing, ["execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"]);
+  assert.deepEqual(checkHostSkillCompatibility(markdown + " `execution-codex-peer-record`", catalogNames.filter(name => !name.startsWith("execution-codex-peer-"))).missing, ["execution-codex-peer-record", "execution-codex-peer-evidence"]);
+  assert.deepEqual(checkHostSkillCompatibility(markdown + " `execution-antigravity-swarm-record`", catalogNames.filter(name => !name.startsWith("execution-antigravity-swarm-"))).missing, ["execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"]);
   assert.equal(checkHostSkillCompatibility("Historical skill", []).protocol, "legacy");
 });
 
@@ -370,14 +358,14 @@ test("MIN358 installed Skill navigates actual enabled rules without hard-coding 
 
 test("INIT068 R05/R08/R12–14: generated navigation uses typed native content and version-bound segmented reads", () => {
   const body = render();
-  for (const clause of ["work-list", "work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "Dot/local consumption separately", "unavailable remains unverified", "original source, behavior and assertions", "structure is not semantic acceptance", "privacy-publication", "specs/dot-rules-v1.md"]) assert.ok(body.includes(clause), clause);
+  for (const clause of ["work-list", "work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "Local consumption separately", "unavailable remains unverified", "original source, behavior and assertions", "structure is not semantic acceptance", "guide --host", "Refresh changed or missing evidence"]) assert.ok(body.includes(clause), clause);
   for (const name of ["work-draft", "work-content-context"]) assert.throws(() => render({ catalogNames: catalogNames.filter(entry => entry !== name) }), refusal("SKILL_NAVIGATION_VERB_UNKNOWN"));
 });
 
 test("dot blocker recovery is an on-demand E-owned workflow, not a patrol context payload", async () => {
   const body = render();
   const start = tableRows(body).find(([moment]) => moment === "Starting work")[2];
-  assert.ok(start.includes("Dot blocker/privacy-publication: `specs/dot-rules-v1.md`"));
+  assert.ok(start.includes("Reuse sufficient current context"));
   const spec = await readFile(join(repositoryRoot, "specs", "dot-rules-v1.md"), "utf8");
   for (const clause of ["task-targeted `recall`", "approved, implemented and verified", "sensitive material", "Current remote publication"]) {
     // The authoritative workflow carries detail; the high-frequency navigation remains compact.
@@ -391,9 +379,9 @@ test("dot blocker recovery is an on-demand E-owned workflow, not a patrol contex
 
 test("Codex peer navigation replaces collector helper within ordinary budget", () => {
   const body = render();
-  assert.ok(body.includes("docs/codex-native-controller.md"));
-  assert.ok(body.includes("Host Integrations"));
-  assert.ok(body.includes("controller details"));
+  assert.ok(!body.includes("docs/codex-native-controller.md"));
+  assert.ok(body.includes("Host guidance"));
+  assert.ok(body.includes("--action execute"));
   assert.equal(body.includes("isolated opt-in/same-live helper"), false);
   assert.ok(Buffer.byteLength(body) < 6000);
 });

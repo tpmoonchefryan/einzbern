@@ -49,7 +49,7 @@ const SOURCE_COREPACK_HOME = resolve(process.env.COREPACK_HOME ?? join(
   process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA ?? join(homedir(), process.platform === "win32" ? "AppData/Local" : ".cache"),
   "node/corepack",
 ));
-const REFERENCES = Object.freeze(["doctor.md", "install.md", "kiro-specs.md", "migrate.md", "owner-extensions.md", "restore.md", "uninstall.md", "update.md"]);
+const REFERENCES = Object.freeze(["doctor.md", "install.md", "migrate.md", "restore.md", "uninstall.md", "update.md"]);
 const SPECIFICATIONS = Object.freeze([
   "coding-style-v1.md",
   "installed-paths-v2.md", "work-practices-v1.md", "dot-task-recovery-v1.md", "batch-execution-v1.md", "resource-cleanup-v1.md", "unattended-execution-v1.md", "design-consumption-v1.md", "configuration-contract-v1.md", "settings-catalog-v1.md",
@@ -237,8 +237,8 @@ test("605: every contract referenced by the shipped Skill resolves to manifest-v
     if (!path.startsWith("skill/mana-orchestrate/") || !path.endsWith(".md")) continue;
     for (const [reference] of bytes.toString("utf8").matchAll(/\b(?:specs|docs)\/[A-Za-z0-9._/-]+\.md\b/gu)) references.add(reference);
   }
-  assert.ok(references.has("docs/codex-native-controller.md"));
-  assert.ok(references.has("docs/antigravity-swarm-controller.md"));
+  assert.ok(files.has("docs/codex-native-controller.md"));
+  assert.ok(files.has("docs/antigravity-swarm-controller.md"));
   assert.ok(references.has("specs/context-v1.md"));
   assert.ok(references.has("specs/work-content-v1.md"));
   assert.ok(references.has("specs/coding-style-v1.md"));
@@ -263,7 +263,7 @@ async function linkFixtureSource(source, destination) {
 test("605: a packaging-list omission is refused from the actual Skill reference before any archive is written", async () => {
   const source = await readFile(packScript, "utf8");
   const inputs = await readFile(join(repositoryRoot, "scripts/lib/release-package-inputs.mjs"), "utf8");
-  for (const reference of ["specs/context-v1.md", "specs/work-content-v1.md", "docs/codex-native-controller.md"]) {
+  for (const reference of ["specs/context-v1.md", "specs/work-content-v1.md", "specs/work-practices-v1.md"]) {
     const specification = reference.split("/").at(-1);
     const copy = join(base, `missing-${specification}`);
     await mkdir(join(copy, "scripts/lib"), { recursive: true });
@@ -377,7 +377,7 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
     "scripts/source-attestor-host.mjs", "scripts/build-source-lease.mjs", "native/linux-source-lease.c", "docs/design/continuous-source-attestor.md",
     "atelier/portal.mjs", "atelier/index.html", ...atelierAssets.map((path) => `atelier/atelier/${path}`),
     "skill/mana-orchestrate/SKILL.md", ...template.map((path) => `skill/mana-orchestrate/${path}`),
-    ...SPECIFICATIONS.map(name => `specs/${name}`), "docs/codex-native-controller.md", "docs/antigravity-swarm-controller.md", "docs/design/memory-admission.md", "docs/verification-evidence.md",
+    ...SPECIFICATIONS.map(name => `specs/${name}`), "docs/kiro-specs.md", "docs/owner-extensions.md", "docs/codex-native-controller.md", "docs/antigravity-swarm-controller.md", "docs/design/memory-admission.md", "docs/verification-evidence.md",
     "scripts/lib/memory-budget.mjs", "scripts/lib/memory-worker-check.mjs", "scripts/lib/storage-location.mjs", "scripts/lib/windows-system.mjs", "scripts/lib/memory-executors.json",
     ...readmes, "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt", "manifest.json",
   ];
@@ -566,7 +566,7 @@ test("481-R2: the skill directory holds SKILL.md for this version and its shippe
   assert.ok(markdown.startsWith("---\nname: mana-orchestrate\n"), "SKILL.md opens with its frontmatter");
   assert.ok(markdown.includes(`Einzbern ${FRAMEWORK_VERSION}`), "SKILL.md is rendered for this version");
   assert.deepEqual((await readdir(join(skill, "references"))).sort(), REFERENCES);
-  assert.deepEqual(await readFile(join(skill, "references/kiro-specs.md")), await readFile(join(repositoryRoot, "skill/mana-orchestrate/references/kiro-specs.md")));
+  assert.deepEqual(await readFile(join(tree, "docs/kiro-specs.md")), await readFile(join(repositoryRoot, "docs/kiro-specs.md")));
   assert.ok(existsSync(join(skill, "agents/openai.yaml")));
 });
 

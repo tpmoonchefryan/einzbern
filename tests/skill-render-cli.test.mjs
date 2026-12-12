@@ -96,8 +96,8 @@ test("479-R1: skill-render writes SKILL.md and copies the template's references,
   assert.equal(report.out, out);
   assert.equal(await exists(join(templateDirectory, "SKILL.md")), false, "the template keeps no SKILL.md");
   const copied = await templateFiles(templateDirectory);
-  assert.ok(copied.includes("agents/openai.yaml") && copied.filter((path) => path.startsWith("references/")).length === 8);
-  assert.ok(copied.includes("references/kiro-specs.md"));
+  assert.ok(copied.includes("agents/openai.yaml") && copied.filter((path) => path.startsWith("references/")).length === 6);
+  assert.ok(!copied.includes("references/kiro-specs.md"));
   assert.deepEqual([...report.files].sort(), ["SKILL.md", ...copied].sort());
   assert.deepEqual((await walk(out)).sort(), ["SKILL.md", ...copied].sort(), "the directory holds SKILL.md and the template's files, nothing else");
   for (const path of copied) {
@@ -127,7 +127,7 @@ test("479-AC1, AC3 through the CLI: every verb the generated table names is list
   const verbs = tableVerbs(markdown);
   // The full-text moment includes both project context and the packaged evidence entry.
   assert.deepEqual(verbs, SKILL_NAVIGATION.flatMap(entry => [...entry.verbs]), "CLI output preserves the complete current navigation contract");
-  assert.equal(verbs.length, 31, "core navigation includes existing-work discovery, typed drafts, host policy, configuration and peer receipts");
+  assert.equal(verbs.length, 29, "core navigation includes existing-work discovery, typed drafts, host policy, configuration and host guidance");
   for (const verb of ["work-list", "work-draft", "work-content-context"]) assert.ok(verbs.includes(verb), `${verb} appears in installed navigation`);
   assert.equal(verbs.filter(verb => verb === "rule-list").length, 1, "the normal installed starting-work row names current rule state exactly once");
   assert.ok(verbs.includes("execution-evidence"), "the installed workflow names its public evidence entry");
@@ -140,14 +140,14 @@ test("479-AC1, AC3 through the CLI: every verb the generated table names is list
   assert.equal(recall.flags.find(({ name }) => name === "at").required, true);
   assert.match(markdown, /specs\/work-practices-v1\.md/);
   assert.match(markdown, /specs\/batch-execution-v1\.md/);
-  assert.match(markdown, /Sessions read their live work/u);
-  assert.match(markdown, /docs\/codex-native-controller\.md/u);
-  assert.ok(markdown.includes("e doctor --project . --codex-admission codex-admission.json"));
+  assert.match(markdown, /Reuse sufficient current context/u);
+  assert.doesNotMatch(markdown, /codex/iu);
+  assert.ok(markdown.includes("e guide --host \"$HOST\" --action execute"));
   assert.ok(markdown.includes('e rule-list --workspace="$w" --project-id="$p"'));
   assert.ok(markdown.includes('e work-show --workspace="$w" --external-key TCRN-CROSS-STORY-692'));
   assert.ok(markdown.includes("printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json"));
-  assert.ok(markdown.includes('e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s)'));
-  assert.ok(markdown.includes("docs/codex-native-controller.md"));
+  assert.ok(markdown.includes('e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:host --external-key m$(date +%s)'));
+  assert.ok(!markdown.includes("docs/codex-native-controller.md"));
   const controller = await readFile(join(repositoryRoot, "docs", "codex-native-controller.md"), "utf8");
   for (const phrase of ['owning App Server JSON-RPC `initialize` and `hooks/list` for `$PWD`', "fresh project-bound `--codex-admission` from the raw result", "SHA-256", "returned hook `sourcePath`", "reobserve within five minutes", "Require `ok=true` and `hooks-present.detail.codexGuard.ready`"]) assert.ok(controller.includes(phrase), phrase);
   assert.ok(Buffer.byteLength(markdown, "utf8") < 6000, "J17 preserves the ordinary Skill quality budget");

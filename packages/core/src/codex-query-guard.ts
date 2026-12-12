@@ -142,7 +142,7 @@ function inProgress(tool: unknown, result: ObjectValue | null, target: Target): 
   return matches.length === 1 && object(matches[0]?.latestTurn)?.status === "inProgress";
 }
 
-export async function runCodexQueryGuard(event: string, body: ObjectValue, device: string, pollingScope: () => Promise<CodexPollingScope>): Promise<{ reasonCode: string; output: string | null }> {
+export async function runCodexQueryGuard(event: string, body: ObjectValue, device: string, pollingScope: (ownChild?: boolean) => Promise<CodexPollingScope>): Promise<{ reasonCode: string; output: string | null }> {
   const unchanged = { reasonCode: "HOOK_PEER_NOT_APPLICABLE", output: null };
   if (!text(body.session_id)) return unchanged;
   if (event === "SubagentStart" && text(body.agent_id)) {
@@ -201,9 +201,10 @@ export async function runCodexQueryGuard(event: string, body: ObjectValue, devic
     if (event === "PreToolUse") {
       if (state.blocked || state.pending !== null) return denied();
       if (state.continuation) {
-        const scope = await pollingScope();
+        const ownChild = state.continuation === "native-child" && await allNativeChildren();
+        const scope = await pollingScope(ownChild);
         if (scope === "none" || (scope === "native-children" &&
-            (state.continuation === "conversation" || !await allNativeChildren()))) return denied();
+            !ownChild)) return denied();
       }
       state.pending = { key: queryKey(body), turnId: text(body.turn_id) ? body.turn_id : null };
       await saveState(file, state);
@@ -218,7 +219,7 @@ export async function runCodexQueryGuard(event: string, body: ObjectValue, devic
     if (running) state.continuation = await allNativeChildren() ? "native-child" : "conversation";
     await saveState(file, state);
     if (running) {
-      const scope = await pollingScope();
+      const scope = await pollingScope(state.continuation === "native-child");
       if (scope === "authorized-conversations" || (scope === "native-children" && state.continuation === "native-child")) {
         return { reasonCode: state.continuation === "native-child" ? "HOOK_QUERY_CHILD_IN_PROGRESS" : "HOOK_QUERY_CONVERSATION_IN_PROGRESS", output: null };
       }

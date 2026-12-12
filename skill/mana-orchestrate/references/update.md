@@ -12,8 +12,7 @@ verbs below the way SKILL.md says to invoke the engine. Supply two flags yoursel
 
 ## Questions (one screen)
 
-Ask the whole list at once, in one message. The list is the same on both hosts: Claude Code asks
-it in one AskUserQuestion call, Codex asks it in the conversation as one numbered message. Skip a
+Ask the open questions together using the current host. Ask
 question the request already answers, never ask again for an answer the user already gave, and
 never guess an answer.
 
@@ -83,27 +82,10 @@ at all, and doctor does not report it.
   retire intact recorded legacy variable sections without changing the stored configuration.
   Edited, user-owned and unmanaged text remains protected and is reported for a scoped decision.
 - Owner text outside section markers, locally edited or user-owned sections, removed markers,
-  disabled rules, generation-disabled targets and independent dot targets retain their choices.
+  disabled rules, generation-disabled targets and independent targets retain their choices.
   No new per-project AGENTS.md is created where no managed output was registered. Missing outputs
   and refused writes are reported individually; other available outputs still refresh.
-- When Kiro is selected, update and repair keep its standalone Hooks in the active global or
-  workspace scope and refresh its Skill copy from recorded ownership evidence. A managed Hook
-  whose trigger or action was edited is preserved and reported as a conflict; other Kiro Agents,
-  trust, permissions and hooks remain intact.
-- When Antigravity is selected, update and repair reconcile only the top-level `"einzbern"` group
-  into `${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json` (retiring redundant unedited
-  `"einzbern"` entries from the current and registered workspace `.agents/hooks.json` files on the device) and refresh its Skill copy from recorded
-  ownership evidence. User-edited `"einzbern"` entries or commands are preserved and reported as a
-  conflict; all other Antigravity hook groups, skills, rules and plugins remain intact.
-- When Devin is selected, update and repair reconcile only the Einzbern commands in the `hooks` key
-  of Devin's `config.json` and the `einzbern-*` subagent profiles of the device policy's `devin`
-  host. An edited managed hook group or profile is preserved and reported as a conflict. A model
-  policy change reaches the profiles at the next update or repair.
-- When OpenCode is selected, update and repair reconcile only the managed bridge plugin at
-  `plugins/einzbern/index.js` and the `einzbern-*` subagent profiles of the device policy's
-  `opencode` host, leaving `opencode.json(c)` and unrelated plugins/profiles untouched. An edited
-  managed plugin or profile is preserved and reported as a conflict. A model policy change reaches
-  the profiles at the next update or repair.
+- Preserve unrelated host files, user edits and custom profiles. Report conflicts and inspect the selected host’s managed updates before applying.
 - When upgrading from an engine whose update receipt has no `managedUpdates`, finish the same
   approved update with the newly installed engine: use `library-list` and `rule-list` to identify
   existing configured outputs, run `agents-render --project <registered output> --at <UTC>` for
@@ -131,7 +113,7 @@ what a rollback goes back to) and the staging of the current version; any other 
 not a staging and stays too. Of the other entries of `backups/` it clears only one that holds the
 skill copies alone (`skill-copies`), and only when, read further down without following a link,
 all they hold is each host's copy as an update replaced it (`<host skill root>/mana-orchestrate`
-under `.claude/skills` or `.agents/skills`), which a release places again (`skill-copies-backup`).
+in the selected skill directory), which a release places again (`skill-copies-backup`).
 One that holds an original a write replaced (`host-hooks`, `writable-roots`, `managed-sections`,
 `crest-bodies`, `launchers`, `registry`, `registry.json`) stays (`holds-originals`), and so does
 one whose `skill-copies` holds anything the migration moved there, the old helper's copies or the
@@ -185,31 +167,3 @@ holds an original stays, the `launchers` and `registry` a write replaced and the
 and install markers the migration moved among them, and so does a backup it does not know.
 Emptying a session's trash is not part of this task: `trash-empty.mjs --yes` runs only after the
 Owner authorized the report its plan made, and deletes only what the named trash directories hold.
-
-## Codex peer dispatch readiness
-
-Read the installed bundle's `docs/codex-native-controller.md` for the exact
-scoped worker, durable role lifecycle and native-observation contracts. Independent
-main/economy chats remain distinct from `collaboration.spawn_agent` workers.
-Use the existing `--codex-admission` observation conduit for setup, doctor,
-peer-record and worker prepare. Machine-assemble current public app-server
-`hooks/list` raw output and hook/config byte observations; do not ask the Owner
-to fill JSON. Native registration, enabled/current trust and role recovery must
-be confirmed before a dependent worker batch. Unknown, missing, disabled or
-untrusted state is not-ready even when file reconciliation passes. Old
-`subagentStop` observations are legacy only and no such hook is installed.
-
-Normal fresh/update/repair reports `codexGuard` in its self-check, preserves
-user hooks/settings and durable `device:codex-peer-roles/`, and does not grant
-trust. Re-observe after changes. Enrollment failures retain factual receipts
-and return nonzero; recover only from validated retained evidence. Role retirement
-or method change uses peer-record with the exact live Owner decision and actual
-actor, followed by readback; terminal batches never retire roles implicitly.
-Use owned isolated homes for validation. Source/fixture results and old prototypes
-do not certify current native installation readiness.
-
-When effective configuration enables AGENTS generation, update and repair restore
-a missing whole `AGENTS.md` from the current managed sections, including when
-other devices already recorded them. Existing file edits retain their managed
-section conflict handling. Inspect each file receipt’s `exists` and `sha256`.
-`hostLoad: "unverified"` requires a separate native instruction-source observation.

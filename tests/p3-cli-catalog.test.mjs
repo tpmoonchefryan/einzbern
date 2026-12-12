@@ -540,7 +540,7 @@ test("integrated engine: non-decision valueShapes document projection selection,
     ["execution-record", { name: "process-return", required: true, valueKind: "string", valueShape: "Actual process artifact per specs/dispatch-admission-evidence-v1.md; native tool responses unsupported." }],
     ["execution-record", { name: "output", required: true, valueKind: "string", valueShape: "Create-new private local record, retaining raw and normalized failures/unavailability. No dispatch." }],
     ["gates-config-propose", { name: "reason", required: false, valueKind: "string", valueShape: "Optional original proposal reason; distinct from proposal-reject --reason" }],
-    ["guide", { name: "action", required: true, valueKind: "string", valueShape: "memory | execute | finish" }],
+    ["guide", { name: "action", required: true, valueKind: "string", valueShape: "memory | execute | finish | install | doctor" }],
     ["knowledge-capture", {
       name: "host", required: false, valueKind: "string",
       valueShape: "Explicit host for configured artifact-language model policy; required by that policy, not inferred.",

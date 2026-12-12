@@ -51,7 +51,7 @@ function fail(reasonCode: SkillRenderReasonCode, message: string, details: Reado
 }
 
 /** Description A, extended with coding-task discovery for Einzbern-managed projects. */
-export const SKILL_DESCRIPTION = "The Grail grants wishes; Mana Orchestrate makes the mana flow to the right place at the right moment. It brings Einzbern, project memory, into Claude Code, Codex, Kiro, Antigravity, OpenCode and DeepSeek Harness: recall before you start, write results back to the work item, record decisions as minutes, keep lessons as cards. Where Einzbern is not installed yet, it is the wizard: install, restore, update, migrate, uninstall, health check. Use for Einzbern-managed coding, work items, knowledge cards, minutes, .ether, Atelier, installation or updates." as const;
+export const SKILL_DESCRIPTION = "Mana Orchestrate connects the current host to Einzbern project memory. Recall context for managed coding tasks, read work items and variables, record decisions as minutes, and capture knowledge cards. Use it for .ether, Atelier, installation, restore, update, migration, uninstall and health checks." as const;
 
 /** One row of the navigation table: at this moment, run these verbs, like this. */
 export interface SkillNavigationEntry {
@@ -65,7 +65,7 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
   {
     moment: "Starting work",
     verbs: ["recall", "recall-read", "rule-list"],
-    action: "`recall --view candidates --query \"<task>\" --at <UTC>`. Rephrase if useful. `recall-read --refs` is optional. Sessions read their live work. Rules: `specs/work-practices-v1.md`; Kiro: `references/kiro-specs.md`; Dot blocker/privacy-publication: `specs/dot-rules-v1.md`.",
+    action: "`recall --view candidates --query \"<task>\" --at <UTC>`. Rephrase if useful. `recall-read --refs` is optional. Reuse sufficient current context. Refresh changed or missing evidence. See `specs/work-practices-v1.md`.",
   },
 
   {
@@ -79,9 +79,9 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
     action: "each target's `handoff` for dispatch/gates (`EINZBERN_PROJECT_CONTEXT`); Unresolved targets block dependent work. `--execution-request`: `dispatchAdmitted=true`, selected runner/model/effort. Keep that selection, raw stdout/stderr/exit code; `execution-evidence --from-file <json>`. Evidence validation grants no execution permission. `specs/context-v1.md`, `specs/dispatch-admission-evidence-v1.md`.",
   },
   {
-    moment: "Native dispatch (Codex, Claude, dot, Kiro CLI, Antigravity, Devin, OpenCode)",
-    verbs: ["execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence", "execution-codex-peer-record", "execution-codex-peer-evidence", "execution-antigravity-swarm-record", "execution-antigravity-swarm-evidence"],
-    action: "Class fallback/hard limits. normal prompt reports. Parent reads before dispatch, child reads before work. scope/permission, targets=[], machine-assembled raw returns/reports. Dot model selection is host-managed. Host Integrations/controller details: specs/kiro-host-v1.md, docs/antigravity-swarm-controller.md, specs/devin-host-v1.md, specs/opencode-host-v1.md. attempt association and failure outcomes: --binding/--prior; unknown/cancel/finality/review: specs/host-fallback-v1.md.",
+    moment: "Host guidance",
+    verbs: ["guide", "user-switch", "execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence"],
+    action: "Use `guide --host <host> --action <memory/execute/finish/install/doctor>` for current instructions. Check `user-switch --action status`. Follow a disabled receipt and continue the task. Use enable or disable only on request.",
   },
   {
     moment: "Shared submit",
@@ -91,7 +91,7 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
   {
     moment: "Done",
     verbs: ["work-transition", "work-annotate"],
-    action: "Actor/readback. Pending != complete. Compare original source, behavior and assertions; structure is not semantic acceptance. Dot/local consumption separately; unavailable remains unverified. specs/batch-execution-v1.md.",
+    action: "Actor/readback. Pending != complete. Compare original source, behavior and assertions; structure is not semantic acceptance. Local consumption separately, unavailable remains unverified. specs/batch-execution-v1.md.",
   },
   {
     moment: "Decision",
@@ -162,7 +162,7 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "",
     `Root: \`${DEVICE_HOME_ENVIRONMENT_VARIABLE}\` or \`~/${DIRECTORY.device}\`. Flags: \`e <verb> --help\`; --at UTC. Read engine bundle \`specs/\` beside \`scripts/\`, not this Skill.`,
     "",
-    "Local writes queue together, not cross-device exclusion. Remote submission: serial handoff. Dot installs no native hook, lifecycle manager or sync service.",
+    "Local writes queue together, not cross-device exclusion. Remote submission: serial handoff.",
     "",
     "| Moment | Verb | What to do |",
     "| --- | --- | --- |",
@@ -176,28 +176,27 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "",
     "work-list --full true shows content. work-create/work-batch write. `minutes-record --decisions-file <json>` accepts {text,title,tags} entries or strings. Check verifiedReadback/localCommitted, delivery.",
     "",
-    "Codex: After user confirms scope, create one bound Economy root; own it through independent INIT acceptance. Resolve Economy and each bounded Main child separately from current policy; a child never sets root model. On handoff receipt, the splitting conversation exits and stops polling. Keep in-flight peer; reconcile unknown starts before retry. See docs/codex-native-controller.md.",
-    "",
     "```sh",
     "e() { node \"${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs\" \"$@\"; }",
+    "e guide --host \"$HOST\" --action memory",
     "w=\"$(e library-resolve --cwd \"$PWD\" | jq -r .libraryPath)\"",
     "p=\"$(e rule-list --project . | jq -r .projectId)\"",
-    "e doctor --project . --codex-admission codex-admission.json",
+    "e guide --host \"$HOST\" --action execute",
     "e rule-list --workspace=\"$w\" --project-id=\"$p\"",
     "e work-show --workspace=\"$w\" --external-key TCRN-CROSS-STORY-692",
     "printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json",
-    "e minutes-record --workspace=\"$w\" --project-id=\"$p\" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s) --at \"$(date -u +%FT%TZ)\"",
+    "e minutes-record --workspace=\"$w\" --project-id=\"$p\" --title check --summary done --decisions-file decisions.json --actor agent:host --external-key m$(date +%s) --at \"$(date -u +%FT%TZ)\"",
     "```",
     "",
     "## Three steps",
     "",
     "1. `npx skills add tpmoonchefryan/mana-orchestrate`.",
-    `2. Say "install ${BRAND.engine.name}"; hooks or independent dot target: install.md.`,
-    "3. Installation, policy changes, restoration and publication need their own approvals. Dot: references/owner-extensions.md.",
+    `2. Say "install ${BRAND.engine.name}"; see install.md.`,
+    "3. Installation, policy changes, restoration and publication need their own approvals.",
     "",
     "## Install-type tasks",
     "",
-    "`references/` (`install.md`, `restore.md`, `update.md`, `migrate.md`, `uninstall.md`, `doctor.md`); Dot: `owner-extensions.md`; never load them for any other work.",
+    "`references/` (`install.md`, `restore.md`, `update.md`, `migrate.md`, `uninstall.md`, `doctor.md`); never load them for any other work.",
     "",
   ];
   const markdown = lines.join("\n");
@@ -213,6 +212,7 @@ export const HOST_SKILL_PROTOCOL_MARKER = "Execution protocol: tcrn.host-executi
 export function checkHostSkillCompatibility(markdown: string, commandNames: readonly string[]): { readonly compatible: boolean; readonly missing: readonly string[]; readonly protocol: "host-native-v1" | "legacy" } {
   if (!markdown.includes(HOST_SKILL_PROTOCOL_MARKER)) return { compatible: true, missing: [], protocol: "legacy" };
   const required = [
+    ...(markdown.includes("`guide`") ? ["guide", "user-switch"] : []),
     "execution-host-prepare",
     "execution-host-record",
     "execution-host-evidence",

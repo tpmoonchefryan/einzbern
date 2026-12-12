@@ -11,8 +11,7 @@ which project), and `--at <UTC>`, the current instant written `YYYY-MM-DDTHH:MM:
 
 ## Questions (one screen)
 
-Ask the whole list at once, in one message. The list is the same on both hosts: Claude Code asks
-it in one AskUserQuestion call, Codex asks it in the conversation as one numbered message. Ask
+Ask the open questions together using the current host. Ask
 only the questions the plan reports as open, never ask again for an answer the user already gave,
 and never guess an answer.
 

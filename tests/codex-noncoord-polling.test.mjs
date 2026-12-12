@@ -102,6 +102,12 @@ test("structured polling stops after a one-time conversation check unless its sc
   assert.equal((await runCodexQueryGuard("PreToolUse", readThread("fixture-opt-in", "fixture-target", "second"), device.root, authorized)).reasonCode, "HOOK_QUERY_STARTED");
 
   await runCodexQueryGuard("SubagentStart", { session_id: "fixture-child", agent_id: "fixture-child-id" }, device.root, nativeChildren);
+  const autonomous = own => resolveCodexPollingPolicy(device.root, "ordinary", undefined, own).then(result => result.scope);
+  await runCodexQueryGuard("SubagentStart", { session_id: "ordinary", agent_id: "assigned" }, device.root, autonomous);
+  const request = readThread("ordinary", "assigned", "first");
+  assert.equal((await runCodexQueryGuard("PreToolUse", request, device.root, autonomous)).reasonCode, "HOOK_QUERY_STARTED");
+  assert.equal((await runCodexQueryGuard("PostToolUse", { ...request, tool_response: { ...inProgress, thread: { id: "assigned" } } }, device.root, autonomous)).reasonCode, "HOOK_QUERY_CHILD_IN_PROGRESS");
+  assert.ok((await runCodexQueryGuard("PreToolUse", readThread("ordinary", "unrelated", "second"), device.root, autonomous)).output);
   const child = readThread("fixture-child", "fixture-child-id", "first");
   assert.equal((await runCodexQueryGuard("PreToolUse", child, device.root, nativeChildren)).reasonCode, "HOOK_QUERY_STARTED");
   assert.equal((await runCodexQueryGuard("PostToolUse", { ...child, tool_response: { ...inProgress, thread: { id: "fixture-child-id" } } }, device.root, nativeChildren)).reasonCode, "HOOK_QUERY_CHILD_IN_PROGRESS");

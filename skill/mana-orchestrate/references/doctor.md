@@ -9,14 +9,7 @@ of the project, or plain `doctor`, which takes the current directory as the proj
 back as `selfCheck.checks` after a traditional `setup` apply. Run the engine verbs below the way SKILL.md
 says to invoke the engine.
 
-For an independent dot installation, run `doctor --project <dir> --execution-target chatgpt-dot`.
-It runs the six shared device/library checks and lists `hooks-present` and `skill-copies` under
-`notApplicableChecks`, with their reasons. Those two traditional integrations are not installed
-or counted as passing. `ok` still fails when any applicable check fails. Omitting the target, or
-selecting `traditional`, keeps the existing eight-check behavior.
-
-This dot result is device/library health only. It does not verify dot's AGENTS, rule provenance,
-actual session reads or native admission; keep the independent readbacks in `install.md`.
+For host observations, use `guide --host <host> --action doctor`. Distinguish local health from verified runtime behavior.
 
 ## Report
 
@@ -29,10 +22,7 @@ before the user agrees.
 
 Always present **Install status** (`engine-version`: the device engine is installed and launches)
 separately from **Host readiness** (`hooks-present`, `skill-copies`, `managed-sections`, and any
-native host observation such as `hooks-present.detail.codexGuard.ready`). A passing
-`engine-version` check confirms only that the engine installed, not that a host is ready to run
-hooks or dispatch workers; conversely, a missing or failing `--codex-admission` observation or an
-unverified native hook load means the host is not ready, not that the engine installation failed.
+applicable native observations). Missing runtime evidence leaves host readiness unverified.
 
 ## The eight checks
 
@@ -47,58 +37,11 @@ stable entry is missing (`ENGINE_ENTRY_MISSING`): repair. Node.js is older than 
 
 ### hooks-present
 
-Claude Code and Codex's grouped settings carry the Einzbern hooks, as the engine renders them,
-and the launcher they run is there. Kiro appears in `detail.hosts` separately: its CLI and IDE
-identity are independent, and missing Hooks are applicable only when a Kiro configuration root is
-selected. A missing identity or an unavailable IDE does not select Kiro. Not ok:
-`DOCTOR_HOOKS_MISMATCH`. Missing (`HOOK_MISSING`), more than one
-(`HOOK_DUPLICATED`), changed (`HOOK_NOT_AS_EXPECTED`), a hook of the old platform left in place
-(`HOOK_LEGACY_PRESENT`), or no launcher (`HOOK_LAUNCHER_MISSING`): repair. A settings file that is
-a symbolic link (`HOST_HOOKS_FILE_UNSUPPORTED`) is left alone; ask the user what to do with it.
-
-Kiro CLI and IDE identity are reported separately. `selection` is `selected`, `not-selected`, or
-`unknown`; `applicability` is `selected`, `not-selected`, or `selection-unknown`. When not selected,
-missing Kiro Hooks do not make the check fail. When selected, doctor checks the standalone v1
-global and workspace files and reports the path and owned-hook count. A conflict or unreadable
-standalone file is left for review before repair.
-
-Antigravity CLI and surface observations are likewise reported in `detail.hosts` with independent
-`selection` and `applicability`. When not selected, missing Antigravity Hooks do not fail the
-check. When selected, doctor inspects both the user `${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json`
-and workspace `.agents/hooks.json` scopes for the owned `"einzbern"` group and leaves any ownership
-conflict, duplicate scope, or unreadable file for review.
-
-Devin is reported in `detail.hosts` with `selection`, `applicability`, the CLI and Desktop versions,
-its hook count and its `profiles`. When not selected, nothing of Devin's fails the check. When
-selected, doctor compares the `hooks` key of Devin's `config.json` and the `einzbern-*` profiles
-with what setup would render (`HOOK_MISSING`, `HOOK_NOT_AS_EXPECTED`,
-`DEVIN_PROFILE_NOT_AS_EXPECTED`). The Claude Code registration Devin imports is judged under
-`claude-code`.
-
-OpenCode is reported in `detail.hosts` with `selection`, `applicability`, the CLI and Desktop
-versions, its managed `plugin` state and its `profiles`. When not selected, nothing of OpenCode's
-fails the check. When selected, doctor compares `plugins/einzbern/index.js` and the `einzbern-*`
-profiles with what setup would render (`OPENCODE_PLUGIN_MISSING`, `OPENCODE_PLUGIN_NOT_AS_EXPECTED`,
-`OPENCODE_PLUGIN_USER_EDITED`, `OPENCODE_PROFILE_NOT_AS_EXPECTED`).
-
-DSH keeps no hook file: its Mana Orchestrate plugin runs the launcher. When the user's home has
-`.dsh/profiles/`, `detail.hosts` also has a `dsh` entry with one row per profile: whether its
-`package.json` lists `dsh-mana-orchestrate`, the installed version, and the launcher the plugin
-would run (the `deviceHome` of its entry in `cordis.patch.yml`, else `EINZBERN_HOME` or
-`~/.einzbern`). A plugin that would run another launcher than this device directory's is red
-(`DSH_PLUGIN_HOOK_PATH_MISMATCH`): point the plugin's `deviceHome` at this device directory in DSH.
-A profile without the plugin (`DSH_PLUGIN_MISSING`) or with an unreadable `package.json`
-(`DSH_PROFILE_UNREADABLE`) is only a hint in the entry's `hints`. Doctor and setup never write a
-DSH profile; installing or configuring the plugin is done in DSH.
+Inspect the selected hosts in `detail.hosts`. Check hook ownership, launcher, configuration and recorded conflicts. Configuration presence alone cannot prove execution.
 
 ### skill-copies
 
-The skill copies for Claude Code and Codex match what this device recorded for them; the Kiro and
-Antigravity copies are included when those surfaces are selected or previously recorded. Not ok:
-`DOCTOR_SKILL_COPIES_MISMATCH`. No record (`SKILL_COPIES_NOT_RECORDED`), an unreadable record
-(`SKILL_COPIES_RECORD_INVALID`), or a copy that is missing or differs (`SKILL_COPIES_DRIFTED`):
-repair, which backs up a copy the user changed before it replaces it. The old helper's copies are
-still there (`SKILL_COPIES_LEGACY_PRESENT`): `migrate.md`.
+Compare selected skill copies with the recorded installation. Preserve user edits and report discrepancies.
 
 ### registry
 
@@ -156,14 +99,14 @@ the engine does not write that section), so remove the prefix and retry with the
 section whose markers were removed stays removed. A file
 with a broken marker (`MANAGED_SECTION_MALFORMED`, whose detail names the line) is not written at
 all until the user fixes that line. A file the engine cannot write sections into, because it is a
-symbolic link (`CLAUDE.md` pointing at `AGENTS.md`, say) or another kind of non-regular file, or is
+symbolic link or another kind of non-regular file, or
 not UTF-8 text (`MANAGED_SECTION_FILE_UNSUPPORTED`, the file named in `detail.problems`), turns
 the check red only while the library records a section in it; with none recorded, the file is
 listed in `detail.skipped` and the check stays ok. Leave such a file alone and ask the user what
 to do with it.
 
 A coordination library's sections are managed the same way. Its registered root, the container it
-coordinates, holds them in its own `AGENTS.md` and `CLAUDE.md`, and `doctor --project` with that
+coordinates, holds them in its own instruction files, and `doctor --project` with that
 root checks them against the coordination library's records: `detail.sections` lists every
 recorded section as `<file>#<section id>` with its state, and `detail.pending` the ones that wait.
 Pending sections are handled exactly as above. `setup --mode repair` on the container puts its
@@ -191,8 +134,7 @@ fit, stop and ask the user.
 
 Doctor asks nothing before it runs. After the report, gather every decision the failed checks
 need, such as a managed-section choice, the cloud-drive answer, or update against repair, into
-one screen. The list is the same on both hosts: Claude Code asks it in one AskUserQuestion call,
-Codex asks it in the conversation as one numbered message. Never guess an answer.
+one screen. Never guess an answer.
 
 ## Fix, then check again
 
@@ -208,8 +150,7 @@ with exit code 0 and prints nothing. Either way it keeps a log: `log/hook.ndjson
 directory, which is `.einzbern` in the user's home unless `EINZBERN_HOME` names another place.
 Each line is one JSON object with `schemaVersion` (`einzbern.hook-log.v1`), `at`, `event`, `cwd`
 and `reasonCode`, and says why one prompt got what it got. The lines of a registered project's
-recall also carry `host` after `reasonCode`: `claude-code`, `codex`, `dsh`, `kiro` or `antigravity`, the host the hook ran
-under (`EINZBERN_HOST` when it names one of them, otherwise read from the environment). `host` is an
+recall also carry `host` after `reasonCode`, identifying the observed host. This is an
 additive field of `einzbern.hook-log.v1`; the launcher's lines for prompts outside a registered
 project do not carry it.
 
@@ -257,31 +198,3 @@ prompt means the directory is in no known container, or the hook never reached t
 Doctor never writes. The fixes never commit, push, edit `.gitignore`, or delete anything, and
 neither do you during this task. The one removal is `library-unregister --yes true`, which takes a
 single registry entry out once the user agreed and keeps a copy of the registry first.
-
-## Codex peer dispatch readiness
-
-Read the installed bundle's `docs/codex-native-controller.md` for the exact
-scoped worker, durable role lifecycle and native-observation contracts. Independent
-main/economy chats remain distinct from `collaboration.spawn_agent` workers.
-Use the existing `--codex-admission` observation conduit for setup, doctor,
-peer-record and worker prepare. Machine-assemble current public app-server
-`hooks/list` raw output and hook/config byte observations; do not ask the Owner
-to fill JSON. Native registration, enabled/current trust and role recovery must
-be confirmed before a dependent worker batch. Unknown, missing, disabled or
-untrusted state is not-ready even when file reconciliation passes. Old
-`subagentStop` observations are legacy only and no such hook is installed.
-
-Normal fresh/update/repair reports `codexGuard` in its self-check, preserves
-user hooks/settings and durable `device:codex-peer-roles/`, and does not grant
-trust. Re-observe after changes. Enrollment failures retain factual receipts
-and return nonzero; recover only from validated retained evidence. Role retirement
-or method change uses peer-record with the exact live Owner decision and actual
-actor, followed by readback; terminal batches never retire roles implicitly.
-Use owned isolated homes for validation. Source/fixture results and old prototypes
-do not certify current native installation readiness.
-
-The managed-sections check reports observed file existence and SHA-256 separately
-from configured sections. Missing required `AGENTS.md` reports `MANAGED_FILE_MISSING`.
-Native host loading remains `unverified` until the host supplies loading evidence.
-Unselected host integrations are inapplicable. Selected integrations retain their
-missing-hook and missing-skill checks.

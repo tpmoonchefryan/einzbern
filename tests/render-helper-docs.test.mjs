@@ -121,12 +121,12 @@ test("486-AC2: the skill directory is skill-render's output for the same version
   }
   const markdown = await readFile(join(out, ...SKILL.split("/"), "SKILL.md"), "utf8");
   assert.ok(markdown.includes(`${BRAND.engine.name} ${version}:`), "SKILL.md is generated for the version given");
-  assert.ok(markdown.includes("e doctor --project . --codex-admission codex-admission.json"));
+  assert.ok(markdown.includes("e guide --host \"$HOST\" --action execute"));
   assert.ok(markdown.includes('e rule-list --workspace="$w" --project-id="$p"'));
   assert.ok(markdown.includes('e work-show --workspace="$w" --external-key TCRN-CROSS-STORY-692'));
   assert.ok(markdown.includes("printf '%s' '[\"已核验 1,392 个文件\"]' > decisions.json"));
-  assert.ok(markdown.includes('e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:codex --external-key m$(date +%s)'));
-  assert.ok(markdown.includes("docs/codex-native-controller.md"));
+  assert.ok(markdown.includes('e minutes-record --workspace="$w" --project-id="$p" --title check --summary done --decisions-file decisions.json --actor agent:host --external-key m$(date +%s)'));
+  assert.ok(!markdown.includes("docs/codex-native-controller.md"));
   const controller = await readFile(join(repositoryRoot, "docs", "codex-native-controller.md"), "utf8");
   for (const phrase of ['owning App Server JSON-RPC `initialize` and `hooks/list` for `$PWD`', "fresh project-bound `--codex-admission` from the raw result", "SHA-256", "returned hook `sourcePath`", "reobserve within five minutes", "Require `ok=true` and `hooks-present.detail.codexGuard.ready`"]) assert.ok(controller.includes(phrase), phrase);
 });
@@ -225,7 +225,7 @@ test("INIT068 R13: helper distribution consumes the same typed navigation source
   const out = await scratch(context);
   await generated(out, "7.6.5");
   const body = await readFile(join(out, ...SKILL.split("/"), "SKILL.md"), "utf8");
-  for (const clause of ["work-list", "work-draft", "work-content-context", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "privacy-publication", "unavailable remains unverified"]) assert.ok(body.includes(clause), clause);
+  for (const clause of ["work-list", "work-draft", "work-content-context", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "guide --host", "unavailable remains unverified"]) assert.ok(body.includes(clause), clause);
 });
 
 test("helper READMEs and install/doctor references separate install success from host readiness and pin release installs", async (context) => {
@@ -253,7 +253,7 @@ test("helper READMEs and install/doctor references separate install success from
     "node $launcher engine-list",
     "ENGINE_LIST_READY",
     "CLI_CATALOG_READY",
-    "Failure branch:",
+    "guide --host <host> --action doctor",
   ]) {
     assert.ok(installReference.includes(phrase), `install.md includes ${phrase}`);
   }

@@ -33,7 +33,7 @@ With `--yes true`, in this order:
    install markers, the old injection state and the old portal launchers are moved into the
    backups. Other tools' hooks and settings stay.
 5. The project is wired as a first installation wires it: the two skill copies, the launchers, one
-   Einzbern hook per host in the user's settings, CLAUDE.md's import section and, when the answer is
+   Einzbern hook per host in the user's settings, its managed import section and, when the answer is
    yes, AGENTS.md's navigation section.
 6. `doctor`'s eight checks run as the self-check.
 
@@ -42,8 +42,7 @@ With no installation from before the rename the plan answers `SETUP_MIGRATE_NOTH
 
 ## Questions (one screen)
 
-Ask the whole list at once, in one message. The list is the same on both hosts: Claude Code asks
-it in one AskUserQuestion call, Codex asks it in the conversation as one numbered message. Ask
+Ask the open questions together using the current host. Ask
 only the questions the plan reports as open, never ask again for an answer the user already gave,
 and never guess an answer.
 

@@ -12,7 +12,7 @@ its own, the project root below, and the user answers it.
 
 ## Installation layers
 
-Core stores work, decisions and knowledge. Host Integrations connect native hooks and instruction files. Owner Extensions configure independent dot documents and optional schedules through [owner-extensions.md](owner-extensions.md).
+Core stores work, decisions and knowledge. Host integrations connect hooks and instructions. For independent targets use the engine guidance before selecting a setup path.
 
 ## Traditional target workflow
 
@@ -53,15 +53,13 @@ roots. Supply an explicit `--home` when testing an isolated install.
 
 Windows host runners use the Windows PowerShell included with supported Windows versions and Job Objects to join
 their descendant processes on completion or cancellation. PATH lookup accepts
-native executables and `.cmd` or `.bat` shims. Kiro IDE discovery includes per-user
-and Program Files installations. Runner recovery files receive private NTFS
-permissions when created.
+native executables and `.cmd` or `.bat` shims. Runner recovery files receive private NTFS permissions.
 
 ## Two separate checks: install succeeded vs. host ready
 
 Report engine installation and host readiness as two distinct checks. Passing the engine smoke
 check proves only that the release archive installed and launches; it does not prove a project is
-registered, native host hooks executed, or Codex peer dispatch is admitted.
+registered, native hooks executed, or dispatch is admitted.
 
 ### Check 1: Install succeeded (read-only engine smoke)
 
@@ -108,29 +106,11 @@ node (Join-Path $einzbernHome "engine\einzbern.mjs") doctor --project .
 
 `doctor` checks local files and configuration (`hooks-present`, `skill-copies`, `registry`,
 `managed-sections`, etc.). Discovering a host directory or writing its config files does **not**
-certify that the host's native runtime loaded or fired a hook in a live session (for example,
-Kiro and Antigravity config presence does not prove an IDE hook ran, and DSH plugin status is
-reported read-only).
-
-**Codex native observation (separate prerequisite and failure branch):**
-Do not run `doctor --project . --codex-admission codex-admission.json` as an out-of-the-box
-install smoke.
-- **Prerequisite:** the project is registered, and `codex-admission.json` was freshly
-  machine-assembled (within 5 minutes) from the owning Codex App Server's JSON-RPC `initialize` →
-  `hooks/list` for `$PWD` together with SHA-256 hashes of the hook `sourcePath` and config
-  (see `docs/codex-native-controller.md`).
-- **Pass:** `doctor --project . --codex-admission codex-admission.json` returns `ok=true` and
-  `hooks-present.detail.codexGuard.ready=true`.
-- **Failure branch:** if `codex-admission.json` is unavailable, stale, disabled, untrusted, or
-  mismatched, report **Codex host / peer dispatch not ready** while keeping Check 1 (install
-  succeeded) separate. Do not report an engine install failure and do not treat passing local file
-  reconciliation as Codex readiness; re-observe from the owning App Server before starting any
-  dependent worker batch.
+certify that a live session loaded a hook. Use `guide --host <host> --action doctor` for the applicable evidence.
 
 ## Questions (one screen)
 
-Ask the whole list at once, in one message. The list is the same on both hosts: Claude Code asks
-it in one AskUserQuestion call, Codex asks it in the conversation as one numbered message. Ask
+Ask the open questions together using the current host. Ask
 only the questions the plan reports as open, offer the plan's suggestion as the first choice,
 never ask again for an answer the user already gave, and never guess an answer.
 
@@ -173,53 +153,7 @@ draft. Offer main (main decision model group), economy (batch coordination model
 group), and flagship. Flagship is optional; do not invent a model or effort for
 any group. Preserve existing and custom categories and configured tiers.
 
-For Codex's independent-conversation workflow, main and economy must each resolve
-to a usable group before that mode is ready. Ask the user to choose actual models,
-efforts and escalation policy together; a selected escalation ceiling also needs
-a usable tier. Save through the existing governed `engine-model-policy-set`
-entry (or its Atelier editor), with the actual actor and recorded Owner decision.
-Catalog/onboarding drafts are not persisted model selections. If the user defers
-configuration, state that Codex peer mode is not ready; ordinary installation and
-other hosts remain available. Do not manufacture a decision or silently migrate
-another host's groups. See `specs/engine-model-policy-v1.md`.
-
-Codex uses two conversations by default. The device setting
-`execution.codexDualConversation=false` selects single-conversation batching.
-In dual-conversation mode, the non-coordinator polling setting
-`execution.codexAllowNonCoordinatorPolling` defaults to false. Codex recovery is
-documented in `docs/codex-native-controller.md`. Claude Code and DSH use one
-conversation. Updates and repairs preserve user-edited hooks and groups.
-
-When Kiro is selected by an existing global `${KIRO_HOME:-$HOME/.kiro}` or project `.kiro/`
-configuration directory, fresh setup also manages Kiro's standalone Hooks file and Skill copy.
-The CLI and IDE remain separate surfaces; CLI presence or an existing configuration directory
-does not claim that an IDE Hook ran or that a CLI session selected V3. Other Kiro Hook files,
-Agents, trust and permissions are preserved. This setup does not install the Kiro CLI or IDE
-application.
-
-When Antigravity is selected by `${ANTIGRAVITY_CONFIG_DIR}`, `.gemini/{config,antigravity-cli,antigravity-ide,antigravity}`
-under `$HOME`, or a project `.agents/hooks.json` regular file, fresh setup also manages only the
-top-level `"einzbern"` group in `${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json`, retires
-any redundant unedited `"einzbern"` group from the current and registered workspace `.agents/hooks.json` files on the device, and installs
-the global Skill copy under `${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/skills/mana-orchestrate`.
-Unrelated hook groups, skills, rules and plugins are preserved; setup does not install `agy`,
-Antigravity IDE or Antigravity App.
-
-When Devin is selected by its existing user configuration directory
-(`${XDG_CONFIG_HOME:-$HOME/.config}/devin`, or `%APPDATA%\devin` on Windows), fresh setup also
-manages only the Einzbern commands in the `hooks` key of its `config.json` and renders one subagent
-profile per tier row of the device policy's `devin` host under `agents/`. Other keys, hooks and
-profiles are preserved. A `config.json` that is not strict JSON is refused and left unchanged.
-Devin reads the Skill copy under `~/.agents/skills`, so no further copy is installed. Setup does
-not install Devin. See `specs/devin-host-v1.md`.
-
-When OpenCode is selected by its existing user configuration directory
-(`${XDG_CONFIG_HOME:-$HOME/.config}/opencode`), fresh setup also manages only the zero-dependency
-local bridge plugin at `plugins/einzbern/index.js` (without touching `opencode.json(c)`) and
-renders one `mode: subagent` profile per tier row of the device policy's `opencode` host under
-`agents/` (with `#variant` for explicit effort). User-edited plugins or profiles are preserved and
-reported as conflicts. OpenCode discovers the Skill copy under `~/.agents/skills` automatically, so
-no further copy is installed. Setup does not install OpenCode. See `specs/opencode-host-v1.md`.
+Use `guide --host <host> --action execute` for effective choices. Selecting a project does not select a coordinator. Preserve edited files and report conflicts.
 
 ## Plan, final confirmation, apply
 
@@ -228,13 +162,7 @@ no further copy is installed. Setup does not install OpenCode. See `specs/openco
    answers, the open questions, the files it would write, the originals it would back up first,
    any warnings, and any blockers. A plan with blockers is refused on apply (`SETUP_BLOCKED`): show
    each blocker and resolve it before going on. A warning does not stop the apply:
-   `HOST_WRITABLE_ROOTS_TRACKED_BY_GIT` names a project host file, `.claude/settings.local.json`
-   or `.codex/config.toml`, that Git tracks and that the apply writes this device's library path
-   into, because the library sits outside the project; committing that file would publish the path.
-   When the user's home has DSH profiles, the plan also carries `dshPlugin`: for each profile,
-   whether the `dsh-mana-orchestrate` plugin is installed, its version, and whether the launcher it
-   would run is this device directory's (`hookPathMatches`). Show these facts; the wizard has no
-   step that writes a DSH profile, so a missing plugin or another launcher is set up in DSH.
+   `HOST_WRITABLE_ROOTS_TRACKED_BY_GIT` warns that a tracked file would expose a device path. Inspect the plan and keep private paths out of commits.
 2. Ask the open questions on one screen, then plan again with the answers until none is open.
 3. Final confirmation. Show the decided answers and every file the plan would write, as the plan
    lists them, then each entry of `warnings` with its file and message, and ask once whether to
@@ -271,25 +199,3 @@ Check the installation again at any time with `doctor --project <dir>`.
 The wizard never commits, pushes, edits `.gitignore`, or deletes anything, and neither do you
 during this task. Whether a library inside the project is committed or ignored is the user's
 call; say so if it comes up and change nothing.
-
-## Codex peer dispatch readiness
-
-Read the installed bundle's `docs/codex-native-controller.md` for the exact
-scoped worker, durable role lifecycle and native-observation contracts. Independent
-main/economy chats remain distinct from `collaboration.spawn_agent` workers.
-Use the existing `--codex-admission` observation conduit for setup, doctor,
-peer-record and worker prepare. Machine-assemble current public app-server
-`hooks/list` raw output and hook/config byte observations; do not ask the Owner
-to fill JSON. Native registration, enabled/current trust and role recovery must
-be confirmed before a dependent worker batch. Unknown, missing, disabled or
-untrusted state is not-ready even when file reconciliation passes. Old
-`subagentStop` observations are legacy only and no such hook is installed.
-
-Normal fresh/update/repair reports `codexGuard` in its self-check, preserves
-user hooks/settings and durable `device:codex-peer-roles/`, and does not grant
-trust. Re-observe after changes. Enrollment failures retain factual receipts
-and return nonzero; recover only from validated retained evidence. Role retirement
-or method change uses peer-record with the exact live Owner decision and actual
-actor, followed by readback; terminal batches never retire roles implicitly.
-Use owned isolated homes for validation. Source/fixture results and old prototypes
-do not certify current native installation readiness.

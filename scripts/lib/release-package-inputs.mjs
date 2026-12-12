@@ -18,7 +18,7 @@ export const SPECIFICATIONS = Object.freeze([
 ]);
 
 // Public helper contracts that retain their documented source-relative paths.
-export const CONTRACT_DOCUMENTS = Object.freeze(["docs/codex-native-controller.md", "docs/antigravity-swarm-controller.md", "docs/verification-evidence.md"]);
+export const CONTRACT_DOCUMENTS = Object.freeze(["docs/kiro-specs.md", "docs/owner-extensions.md", "docs/codex-native-controller.md", "docs/antigravity-swarm-controller.md", "docs/verification-evidence.md"]);
 
 async function treeFiles(root, relativePath = "") {
   const directory = relativePath === "" ? root : join(root, ...relativePath.split("/"));
