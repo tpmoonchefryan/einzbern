@@ -102,10 +102,11 @@ export async function runHookEvent({ event, payload, libraryPath, projectRoot, p
   // file. Keep this guard for direct callers too: a hook answers nothing, and the CLI is where the
   // floor is reported (ENGINE_NODE_TOO_OLD).
   if (!meetsNodeFloor(process.versions.node)) return null;
-  const [{ hookEventName, hookHost, navigationPointerAnswer, promptRecallOutcome, hookProtocolOutput }, { deviceHome }] = await Promise.all([
+  const [{ hookEventName, hookHost, navigationPointerAnswer, promptRecallOutcome, hookProtocolOutput }, { deviceHome, userDisabled }] = await Promise.all([
     import("../dist/build/packages/core/src/hook-recall.js"),
     import("../dist/build/packages/core/src/device-home.js"),
   ]);
+  if (userDisabled()) return null;
   // Observation is opt-in. Loading its version/cache dependencies before every
   // unobserved event changed startup allocation even on navigation-only paths.
   let observe;
@@ -344,6 +345,8 @@ function opencodeReadGuardReason(payload, cwd) {
 /** Launcher-only role check before project resolution. No library recall or project access. */
 export async function runPeerDispatchHookEvent({ event, payload, device } = {}) {
   if (!["pre-tool-use", "post-tool-use", "user-prompt-submit", "subagent-start", "stop"].includes(event)) return null;
+  const { userDisabled } = await import("../dist/build/packages/core/src/device-home.js");
+  if (userDisabled(device)) return null;
   const { hookHost, hookEventName } = await import("../dist/build/packages/core/src/hook-recall.js");
   if (hookHost(process.env) !== "codex") return null;
   const { runCodexPeerHook } = await import("../dist/build/packages/core/src/codex-peer-hooks.js");

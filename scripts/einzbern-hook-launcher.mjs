@@ -34,7 +34,7 @@ import { constants as bufferConstants } from "node:buffer";
 // Windows (R5): paths are the platform's own, and the engine's entry is imported through the file URL
 // pathToFileURL builds, never a string joined by hand.
 
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -594,8 +594,10 @@ export async function launch(argv, env) {
   if (!meetsNodeFloor(process.versions.node)) return null;
   const event = argv[0];
   if (typeof event !== "string" || event.length === 0) throw new HookLaunchError("HOOK_EVENT_MISSING", "the hook command names no event");
-  const payload = await readInput();
   const device = deviceDirectory(env);
+  // This standalone launcher must decide before reading input, registry or engine/current.
+  if (lstatSync(join(device, "user-disabled"), { throwIfNoEntry: false })) return "";
+  const payload = await readInput();
   // Devin runs the Claude Code registration it imports as well as its own. Yield only when this
   // exact event already has a matching Devin-bound command, so a partial install cannot suppress
   // recall for an event that Devin itself does not handle.

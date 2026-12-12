@@ -9,10 +9,16 @@ try {
   assertNodeFloor(process.versions.node);
   const args = process.argv.slice(2);
   if (args[0] === "recall" && !args.includes("--help") && !args.includes("-h")) {
-    const { runRecallCli } = await import("../dist/build/packages/cli/src/recall-fast.js");
-    await runRecallCli(args, {
-      write: (value) => process.stdout.write(value),
-    });
+    const { userDisabled, userDisabledReceipt } = await import("../dist/build/packages/core/src/device-home.js");
+    if (userDisabled()) {
+      const { canonicalJson } = await import("../dist/build/packages/protocol/src/index.js");
+      process.stdout.write(canonicalJson(userDisabledReceipt()));
+    } else {
+      const { runRecallCli } = await import("../dist/build/packages/cli/src/recall-fast.js");
+      await runRecallCli(args, {
+        write: (value) => process.stdout.write(value),
+      });
+    }
   } else {
     const { runCli } = await import("../dist/build/packages/cli/src/index.js");
     await runCli(args, {

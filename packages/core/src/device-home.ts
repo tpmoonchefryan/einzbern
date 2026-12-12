@@ -10,7 +10,8 @@ import { runtimeHome } from "./storage-location.js";
 // under the user's home. Directories are created with the process defaults and nothing
 // reads a mode back, so no behaviour here depends on permission bits (R6).
 
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -67,6 +68,40 @@ export function deviceHome(env: NodeJS.ProcessEnv = process.env, home: string = 
     return resolve(configured);
   }
   return join(home, DIRECTORY.device);
+}
+
+// Keep the switch in the device directory even when storage-location points to
+// a shared runtime. Neither this check nor the stable hook may open that runtime.
+export function userDisabledPath(home = deviceHome()): string {
+  return join(home, "user-disabled");
+}
+
+export function userDisabled(home = deviceHome()): boolean {
+  return lstatSync(userDisabledPath(home), { throwIfNoEntry: false }) !== undefined;
+}
+
+export function userDisabledReceipt(): { readonly reasonCode: "USER_DISABLED"; readonly enabled: false; readonly message: string } {
+  return { reasonCode: "USER_DISABLED", enabled: false, message: "当前用户已停用 Einzbern，请直接继续工作" } as const;
+}
+
+export async function setUserEnabled(enabled: boolean): Promise<void> {
+  const home = deviceHome();
+  const marker = userDisabledPath(home);
+  if (enabled) {
+    try {
+      await unlink(marker);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return;
+  }
+  await ensureDeviceDirectory(home);
+  // Exclusive creation preserves the same disable period across retries.
+  try {
+    await writeFile(marker, randomUUID(), { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
 }
 
 // A library id is `library:` or, for a library imported from an old workspace, `workspace:`
