@@ -770,7 +770,7 @@ export function minutesById(state: Pick<WorkspaceState, "minutes" | "conferenceM
 }
 
 /** Share preparation only across reads of one validated snapshot. */
-export function minutesReader(state: Pick<WorkspaceState, "minutes" | "conferenceMinutes" | "conferences">) {
+export function minutesReader(state: Pick<WorkspaceState, "minutes" | "conferenceMinutes" | "conferences">): (idOrKey: string, filter?: DecisionStatusFilter) => MinutesViewEntry {
   let bases: readonly ViewBase[] | undefined;
   let ledger: DecisionLedger | undefined;
   return (idOrKey: string, filter: DecisionStatusFilter = "valid"): MinutesViewEntry => {
