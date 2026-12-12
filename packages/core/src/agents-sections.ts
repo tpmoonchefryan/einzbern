@@ -52,6 +52,7 @@ import {
   managedSectionRecordKey,
   managedSectionRecordsFor,
   parseManagedFile,
+  planManagedText,
   planManagedWrite,
   renderSection,
   replaceSection,
@@ -72,6 +73,7 @@ import type { AgentsNavigationChoice } from "./machine-settings.js";
 import { gitTopLevel, readAgentsProjectRootSelection, readRegistry, resolveLibrary } from "./registry.js";
 import type { ResolutionPath } from "./registry.js";
 import { BUILT_IN_RULES, builtInRule, ruleBody } from "./rules-catalog.js";
+import { RETIRED_VARIABLE_SECTION_IDS } from "./variables-sections.js";
 import type { WithheldEntry } from "./variables-sections.js";
 import { compareRecordOrder } from "./variables.js";
 import { appendPlannedWrite, materializeWorkspace, projectConfiguration } from "./workspace.js";
@@ -805,6 +807,47 @@ export function agentsFileSections(state: Pick<WorkspaceState, "settings" | "con
   return { sections: body ? [{ id: PRINCIPLES_ID, file: AGENTS_FILE, body }] : [], withheld: [] };
 }
 
+export type AgentsSectionChoice = "keep" | "remove" | "skip" | "write";
+
+function instructionSection(id: string): boolean {
+  return id === PRINCIPLES_ID || id === NAVIGATION_SECTION.id || id.startsWith(RULE_SECTION_PREFIX)
+    || RETIRED_VARIABLE_SECTION_IDS.includes(id);
+}
+
+async function planInstructionChoice(projectRoot: string, state: WorkspaceState, choice: AgentsSectionChoice): Promise<ManagedWritePlan> {
+  const records = managedSectionRecordsFor(state, AGENTS_FILE);
+  const input = { filePath: join(projectRoot, AGENTS_FILE), file: AGENTS_FILE, desired: [], records };
+  const probe = await planManagedWrite(input);
+  const present = new Set(probe.sections.filter(section => section.line !== null).map(section => section.id));
+  if (choice === "keep" || choice === "remove") {
+    const retired = [...present].filter(instructionSection);
+    const plan = planManagedText({ ...input, retired }, probe.before);
+    // Never claim an unrelated section or change a missing section's ownership on disable.
+    const sections = plan.sections.filter(section => present.has(section.id) && instructionSection(section.id));
+    return { ...plan, sections, pending: sections.filter(s => s.result === "refused-user-modified").map(s => s.id) };
+  }
+  // Only an explicit restore can recreate missing managed output. Keep every
+  // present baseline for digest checks and respect unmanage and keep decisions.
+  const configRecords = state.configRecords.filter(record => {
+    if (record.collection !== "managed-section" || record.value.file !== AGENTS_FILE) return true;
+    const { id, state: ownership } = record.value;
+    return typeof id !== "string" || !instructionSection(id) || present.has(id)
+      || (ownership !== "managed" && ownership !== "removed");
+  });
+  const plan = await planPrinciples(projectRoot, { ...state, configRecords });
+  if (plan.before !== probe.before) {
+    throw new ManagedSectionError("MANAGED_SECTION_CHANGED_SINCE_PLAN", "AGENTS.md changed during inspection", { file: AGENTS_FILE });
+  }
+  // Prepending a new block needs no separator, even if the last handwritten
+  // line has no terminator. A later removal can recover the exact input.
+  if (plan.after && plan.before && plan.sections.some(s => s.id === PRINCIPLES_ID && s.result === "create")
+    && !plan.sections.some(s => s.result === "removed" && s.line !== null)) {
+    const block = parseManagedFile(plan.after, AGENTS_FILE).sections.find(s => s.id === PRINCIPLES_ID)!;
+    return { ...plan, after: block.raw + plan.before };
+  }
+  return plan;
+}
+
 /**
  * Render the engine's sections into a project's AGENTS.md and CLAUDE.md against the library's
  * records, and record each section record the render changed (R2, R4, R5). AGENTS.md gets a
@@ -824,23 +867,30 @@ export function agentsFileSections(state: Pick<WorkspaceState, "settings" | "con
 export async function renderAgentsSections(workspaceRoot: string, input: {
   readonly projectRoot: string;
   readonly navigation: AgentsNavigationChoice | null;
+  readonly sectionChoice?: AgentsSectionChoice;
   readonly backupRoot?: string;
 } & WorkspaceMutationOptions): Promise<AgentsRenderResult> {
   await assertNotDotAgentsTarget(input.projectRoot);
+  const choice = input.sectionChoice;
+  if (choice !== undefined && !["keep", "remove", "skip", "write"].includes(choice)) {
+    fail("MANAGED_SECTION_ACTION_INVALID", "Invalid AGENTS.md choice");
+  }
+  const inspect = choice === "keep" || choice === "skip";
   return appendPlannedWrite(workspaceRoot, input, {
     plan: async (root, nativeState) => {
       await assertManagedOutputRoot(root, input.projectRoot, nativeState);
       const state = await effectiveProjectState(nativeState, input.configurationProjectId);
-      if (state.settings.find(entry => entry.key === "agents.generation")?.value === "none") {
+      if (choice !== "remove" && choice !== "keep" && state.settings.find(entry => entry.key === "agents.generation")?.value === "none") {
         return { deltas: [], plan: { withheld: [], plans: [] as ManagedWritePlan[], decisions: [] as { plan: ManagedWritePlan; decision: ManagedSectionDecision }[], recorded: 0 } };
       }
       const agents = agentsFileSections(state, input.navigation);
-      const plans = [
+      const plans = choice ? [await planInstructionChoice(input.projectRoot, state, choice)] : [
         await planPrinciples(input.projectRoot, state),
         await planClaudeImport(input.projectRoot, managedSectionRecordsFor(state, CLAUDE_FILE)),
       ];
       const decisions = plans.flatMap((plan) => plan.sections.map((decision) => ({ plan, decision })));
-      const deltas = recordDeltas(decisions.map(({ plan, decision }) => ({ file: plan.file, id: decision.id, record: decision.forgetRecord ? null : decision.record, recordChanged: decision.recordChanged, hadRecord: true })), input.configurationProjectId);
+      if (inspect) plans[0] = { ...plans[0]!, write: false, after: null };
+      const deltas = inspect ? [] : recordDeltas(decisions.map(({ plan, decision }) => ({ file: plan.file, id: decision.id, record: decision.forgetRecord ? null : decision.record, recordChanged: decision.recordChanged, hadRecord: true })), input.configurationProjectId);
       return { deltas, plan: { withheld: agents.withheld, plans, decisions, recorded: deltas.length } };
     },
     unchanged: ({ plans }) => filesAsPlanned(plans),

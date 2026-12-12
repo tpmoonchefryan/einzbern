@@ -590,3 +590,57 @@ test("DOT-I03/R02: generic render/import/section changes refuse independent dot 
   assert.equal(await readFile(join(f.project, "AGENTS.md"), "utf8"), body);
   assert.equal((await readdir(f.project)).includes("CLAUDE.md"), false);
 });
+
+test("750: explicit AGENTS choices preserve handwritten bytes, rollback and survive upgrades", async context => {
+  const { base, project, backups } = await scratch(context);
+  const root = await library(base);
+  const path = join(project, AGENTS_FILE);
+  const handwritten = Buffer.from("# 手写\r\n\r\ntrailing spaces  ");
+  await writeFile(path, handwritten);
+  const choose = (sectionChoice, options = {}) => renderAgentsSections(root, {
+    projectRoot: project, navigation: "written", backupRoot: backups, occurredAt: at(), sectionChoice, ...options,
+  });
+  const head = await libraryHead(root);
+  assert.equal((await choose("skip")).sections[0].result, "create");
+  assert.deepEqual(await libraryHead(root), head);
+  assert.deepEqual(await readFile(path), handwritten);
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const claudeBefore = await textOrNull(join(project, CLAUDE_FILE));
+    assert.equal((await choose("write")).files[0].written, true);
+    const written = await readFile(path, "utf8");
+    assert.deepEqual(parseManagedFile(written).sections.map(s => s.id), ["agents"]);
+    assert.equal((await choose("write")).files[0].written, false);
+    assert.equal((await choose("keep")).recorded, 0);
+    const before = await libraryHead(root);
+    await assert.rejects(choose("remove", OVER_BUDGET), { reasonCode: "WORKSPACE_VIEW_BUDGET_EXCEEDED" });
+    assert.deepEqual(await libraryHead(root), before);
+    assert.equal(await readFile(path, "utf8"), written);
+    assert.equal((await choose("remove")).files[0].written, true);
+    assert.equal((await choose("remove")).files[0].written, false);
+    assert.equal((await choose("skip")).files[0].written, false);
+    assert.deepEqual(await readFile(path), handwritten);
+    assert.equal(await textOrNull(join(project, CLAUDE_FILE)), claudeBefore);
+    assert.equal((await choose(undefined)).files[0].written, false);
+    assert.deepEqual(await readFile(path), handwritten);
+  }
+});
+
+test("750: edited output stays pending on remove and restore, legacy navigation migrates once", async context => {
+  const { base, project, backups } = await scratch(context);
+  const root = await library(base);
+  const path = join(project, AGENTS_FILE);
+  const choose = sectionChoice => renderAgentsSections(root, {
+    projectRoot: project, navigation: "written", backupRoot: backups, occurredAt: at(), sectionChoice,
+  });
+  const legacy = renderSection({ id: "navigation", rev: 5, body: "Old navigation" });
+  await writeFile(path, USER_TEXT + legacy + "tail");
+  await choose("write");
+  const current = await readFile(path, "utf8");
+  assert.deepEqual(parseManagedFile(current).sections.map(s => s.id), ["agents"]);
+  const edited = current.replace(NAVIGATION_LINES[0], EDITED_LINE);
+  await writeFile(path, edited);
+  for (const choice of ["keep", "remove", "skip", "write"]) {
+    assert.deepEqual((await choose(choice)).pending, [{ id: "agents", file: AGENTS_FILE }]);
+    assert.equal(await readFile(path, "utf8"), edited);
+  }
+});
