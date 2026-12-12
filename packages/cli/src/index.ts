@@ -1964,6 +1964,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "event-list", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "offset", required: false, valueKind: "integer" }, { name: "search", required: false, valueKind: "string" }, { name: "newest-first", required: false, valueKind: "boolean" }] },
   { name: "pending-actions", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }] },
   { name: "execution-evidence", availability: "cli", mutates: false, flags: [{ name: "from-file", required: true, valueKind: "string", valueShape: "Path to JSON {handoff, hostResult}; see specs/dispatch-admission-evidence-v1.md in the engine archive. Association only, not host authentication. Exit 0: complete association; exit 1: invalid, unavailable, or unreadable input." }] },
+  { name: "guide", availability: "cli", mutates: false, flags: [{ name: "host", required: true, valueKind: "string" }, { name: "action", required: true, valueKind: "string", valueShape: "memory | execute | finish" }, { name: "economy-root", required: false, valueKind: "boolean" }, { name: "permission", required: false, valueKind: "string" }] },
   { name: "execution-policy-resolve", availability: "cli", mutates: false, flags: [{ name: "host", required: true, valueKind: "string" }, { name: "category", required: true, valueKind: "string" }, { name: "rejections", required: true, valueKind: "integer" }, { name: "project-budget", required: false, valueKind: "integer" }, { name: "usage", required: false, valueKind: "json" }] },
   { name: "execution-prepare", availability: "cli", mutates: true, flags: [
     { name: "action", required: false, valueKind: "string", valueShape: "implementation, research or coordination; required to disambiguate legacy content-incomplete dispatch; does not grant authority" },
@@ -3703,6 +3704,12 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     }
     const file = await applyMachineSettingRemove({ key: values.key ?? "", occurredAt: values.at ?? "", path });
     io.write(canonicalJson({ reasonCode: "MACHINE_SETTINGS_WRITE_COMMITTED", ...file }));
+    return;
+  }
+  if (command === "guide") {
+    const values = parseArguments(rest, ["host", "action", "economy-root", "permission"]);
+    required(values, ["host", "action"]);
+    io.write(canonicalJson({ reasonCode: "GUIDE_READY", ...await (await import("./guide.js")).guide(values) }));
     return;
   }
   if (command === "execution-policy-resolve") {
