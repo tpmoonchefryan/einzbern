@@ -16,6 +16,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { withFileLock } from "./file-lock.js";
 import { DIRECTORY } from "./names.js";
 
 export const DEVICE_HOME_ENVIRONMENT_VARIABLE = "EINZBERN_HOME" as const;
@@ -84,7 +85,16 @@ export function userDisabledReceipt(): { readonly reasonCode: "USER_DISABLED"; r
   return { reasonCode: "USER_DISABLED", enabled: false, message: "当前用户已停用 Einzbern，请直接继续工作" } as const;
 }
 
+export async function withUserSwitchLock<T>(operation: () => Promise<T>): Promise<T> {
+  const home = await ensureDeviceDirectory(deviceHome());
+  return withFileLock(join(home, "user-switch.lock"), operation, { timeoutMs: 3000 });
+}
+
 export async function setUserEnabled(enabled: boolean): Promise<void> {
+  await withUserSwitchLock(() => changeSwitch(enabled));
+}
+
+async function changeSwitch(enabled: boolean): Promise<void> {
   const home = deviceHome();
   const marker = userDisabledPath(home);
   if (enabled) {
@@ -95,7 +105,6 @@ export async function setUserEnabled(enabled: boolean): Promise<void> {
     }
     return;
   }
-  await ensureDeviceDirectory(home);
   // Exclusive creation preserves the same disable period across retries.
   try {
     await writeFile(marker, randomUUID(), { flag: "wx", mode: 0o600 });

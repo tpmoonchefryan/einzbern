@@ -11,7 +11,7 @@ import { readDotExtensionSource } from "../../core/src/dot-agents.js";
 import type { HostExecutionRequest } from "../../core/src/execution-fallback.js";
 
 import { readEngineModelPolicyFile } from "../../core/src/engine-model-policy.js";
-import { deviceHome, setUserEnabled, userDisabled, userDisabledReceipt } from "../../core/src/device-home.js";
+import { deviceHome, setUserEnabled, userDisabled } from "../../core/src/device-home.js";
 import { readFile } from "node:fs/promises";
 import type { ConsolidationMapping } from "../../core/src/consolidate.js";
 // SPDX-License-Identifier: Apache-2.0
@@ -1947,7 +1947,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   // TCRN-CROSS-STORY-480 R4, AC5: doctor's eight checks of this device and one project, --project or
   // the current directory. It changes nothing: device-stream's lock and probe file go again.
   { name: "doctor", availability: "cli", mutates: false, flags: [{ name: "codex-admission", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "execution-target", required: false, valueKind: "string", valueShape: "traditional | chatgpt-dot" }] },
-  { name: "user-switch", availability: "cli", mutates: true, flags: [{ name: "action", required: true, valueKind: "string" }] },
+  { name: "user-switch", availability: "cli", mutates: true, flags: [{ name: "ticket", required: false, valueKind: "string" }, { name: "action", required: true, valueKind: "string" }] },
   // TCRN-CROSS-STORY-471 R2, R3: the engine versions in this device's engine/ directory. engine-update
   // installs an unpacked, digest-checked version and makes it current; engine-rollback makes the
   // previous one current again. Both rewrite engine/current alone, never a host file.
@@ -2293,7 +2293,8 @@ export async function runCli(arguments_: readonly string[], io: CliIo): Promise<
     arg === "--section-choice=keep" || arg === "--section-choice=remove" ||
     (arg === "--section-choice" && ["keep", "remove"].includes(arguments_[index + 1] ?? "")));
   if (!sectionChoice && !MANAGEMENT_COMMANDS.has(arguments_[0] ?? "") && userDisabled()) {
-    io.write(canonicalJson(userDisabledReceipt()));
+    const { disabledResponse } = await import("../../core/src/mana-consent.js");
+    io.write(canonicalJson(await disabledResponse()));
     return;
   }
   return writeReceiptContext.run({ lastWrittenIds: null }, async () => {
@@ -3383,12 +3384,19 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     return;
   }
   if (command === "user-switch") {
-    const values = parseArguments(rest, ["action"]);
+    const values = parseArguments(rest, ["action", "ticket"]);
     required(values, ["action"]);
+    if (values.action === "mana-accept" || values.action === "mana-decline") {
+      required(values, ["ticket"]);
+      const { answerMana } = await import("../../core/src/mana-consent.js");
+      io.write(canonicalJson(await answerMana(values.ticket!, values.action === "mana-accept")));
+      return;
+    }
+    if (values.ticket !== undefined) fail("CLI_ARGUMENT_MALFORMED", "ticket");
     if (values.action === "enable" || values.action === "disable") {
       await setUserEnabled(values.action === "enable");
     } else if (values.action !== "status") {
-      fail("CLI_ARGUMENT_MALFORMED", "--action must be status, disable or enable");
+      fail("CLI_ARGUMENT_MALFORMED", "--action must be status, disable, enable, mana-accept or mana-decline");
     }
     io.write(canonicalJson({ reasonCode: "USER_SWITCH_READY", enabled: !userDisabled() }));
     return;
