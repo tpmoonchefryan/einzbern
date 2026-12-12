@@ -44,9 +44,15 @@ function codexEdit(text: string, skill: string): string | undefined {
   const keys = new Set<string>();
   const selectors = new Set<string>();
   let found = false;
+  let features = false;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!.trim();
     if (!line || line.startsWith("#")) continue;
+    if (line === "[features]") {
+      if (features || keys.has("features") || lines[++index]?.trim() !== "hooks = true") return;
+      features = true;
+      continue;
+    }
     if (line === "[[skills.config]]") {
       const path = lines[++index]?.trim().match(/^path = "([^"\\]+)"$/u)?.[1];
       const enabled = lines[++index];
@@ -63,7 +69,7 @@ function codexEdit(text: string, skill: string): string | undefined {
     }
     // Only unambiguous top-level scalar entries are safe without a full TOML parser.
     const key = /^([A-Za-z0-9_-]+)[ \t]*=[ \t]*(?:true|false|"[^"\\\x00-\x1f]*"|0|[1-9][0-9]{0,14})$/u.exec(line)?.[1];
-    if (selectors.size || !key || key === "skills" || keys.has(key)) return;
+    if (features || selectors.size || !key || key === "skills" || keys.has(key)) return;
     keys.add(key);
   }
   if (found) return lines.join("\n");

@@ -878,8 +878,8 @@ test("749: an update while disabled skips managed refresh without claiming foreg
   await writeFile(config, 'model = "example"\n');
   const env = { HOME: f.home, USERPROFILE: f.home, EINZBERN_HOME: f.deviceHome, CODEX_THREAD_ID: "fixture", EINZBERN_HOST: "codex" };
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [join(repositoryRoot, "scripts/einzbern.mjs"), ...args], { env, encoding: "utf8" }));
-  assert.equal(run("user-switch", "--action", "disable").enabled, false);
   const release = await releaseOf(f.base, NEWER);
+  assert.equal(run("user-switch", "--action", "disable").enabled, false);
   const updated = await applySetup(await plan(f, "update", { archive: release.archive }));
   const output = updated.managedUpdates.find(item => item.projectPath === f.project);
   assert.equal(output.status, "skipped");
