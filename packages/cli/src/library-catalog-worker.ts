@@ -73,7 +73,7 @@ export async function runLibraryCatalogWorker(): Promise<void> {
       // Registration resolves real paths and library-list expands stored paths.
       // Keep each verb independent so a partial failure retries only the failed read.
       const reads = new Map<string, ReturnType<typeof cliResult>>();
-      function read(entry: CatalogLibrary, command: "project-list" | "chain-identity") {
+      function read(entry: CatalogLibrary, command: "project-list" | "chain-identity"): ReturnType<typeof cliResult> {
         const key = JSON.stringify([command, entry.libraryId, entry.libraryPath]);
         const previous = reads.get(key);
         const query = () => cliResult([command, "--workspace", entry.libraryPath]);
