@@ -126,6 +126,7 @@ TCRN-CROSS-STORY-508 R3, are catalogued.
 | `models` | `execution.memoryPolicy` | device | scalar | 18 |
 | `models` | `execution.codexDualConversation` | device | scalar | 19 |
 | `models` | `execution.codexAllowNonCoordinatorPolling` | device | scalar | 20 |
+| `models` | `execution.ignoreTiers` | device | scalar | 21 |
 | `knowledge` | `artifact.language` | project | scalar | 1 |
 | `knowledge` | `knowledge.articlesPath` | project | scalar | 2 |
 | `knowledge` | `crest.userPath` | device | scalar | 4 |

@@ -54,7 +54,8 @@ test("only an identified foreground host gets a prompt, once across both CLI pat
   assert.equal(await readFile(config, "utf8"), 'model = "example"\n');
   const other = (await invoke(claude, ["work-list"])).mana;
   assert.equal((await invoke(claude, other.accept)).reasonCode, "MANA_DISABLED");
-  assert.deepEqual(JSON.parse(await readFile(settings, "utf8")).permissions.deny, ["Read(secret)", "Skill(mana-orchestrate)", "Skill(mana-orchestrate *)"]);
+  const updatedSettings = JSON.parse(await readFile(settings, "utf8"));
+  assert.deepEqual(updatedSettings.permissions.deny, ["Read(secret)", "Skill(mana-orchestrate)", "Skill(mana-orchestrate *)"]);
   await power("enable");
   await power("disable");
   assert.equal((await invoke(claude)).mana, undefined);
