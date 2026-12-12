@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +9,9 @@ import { runCli } from "../dist/build/packages/cli/src/index.js";
 import { applyMachineSettingSet } from "../dist/build/packages/core/src/machine-settings.js";
 import { canonicalSha256 } from "../dist/build/packages/protocol/src/index.js";
 import { applyEngineModelPolicySet, resolveEngineExecutionPolicy, resolveEngineExecutionPolicyFromSnapshot, validateEngineModelPolicy } from "../dist/build/packages/core/src/engine-model-policy.js";
-import { DEFAULT_ENGINE_QUOTA_POLICY, evaluateExecutionQuota, resolveExecutionConcurrency, validateEngineQuotaPolicy } from "../dist/build/packages/core/src/execution-policy.js";
+import { DEFAULT_ENGINE_QUOTA_POLICY, evaluateExecutionQuota, ignoreTiersFromValues, resolveExecutionChoice, resolveExecutionConcurrency, validateEngineQuotaPolicy } from "../dist/build/packages/core/src/execution-policy.js";
+import { recommendHostFallbacks, resolveHostExecution } from "../dist/build/packages/core/src/execution-fallback.js";
+import { at, nativeFixture, selection } from "./helpers/host-native-fixture.mjs";
 
 const authorization = { decidedIn: `minutes:${"a".repeat(24)}#D1`, libraryId: `library:${"b".repeat(24)}`, target: "models.engine-policy" };
 function policy(host = "codex") {
@@ -26,6 +29,76 @@ function policy(host = "codex") {
   };
 }
 const save = (home, host, value) => applyEngineModelPolicySet({ home, host, policy: value, occurredAt: "2026-10-17T12:00:00Z", actor: "agent:fixture", authorization });
+
+test("754: scope confirmation and old peer settings cannot select an Economy root", () => {
+  const host = "codex";
+  for (const values of [{}, { "execution.codexDualConversation": "true" }, { "execution.ignoreTiers": "false" }]) {
+    assert.deepEqual(resolveExecutionChoice({ host, ignoreTiers: ignoreTiersFromValues(values) }),
+      { mode: "configured", ignoreTiers: false, economyRoot: false });
+  }
+  const ignoreTiers = ignoreTiersFromValues({ "execution.ignoreTiers": "true" });
+  assert.deepEqual(resolveExecutionChoice({ host, ignoreTiers }), { mode: "autonomous", ignoreTiers: true, economyRoot: false });
+  assert.deepEqual(resolveExecutionChoice({ host, economyRoot: true }), { mode: "economy-root", ignoreTiers: false, economyRoot: true });
+  for (const input of [{ host, economyRoot: "true" }, { host, economyRoot: true, ignoreTiers }, { host: "claude-code", economyRoot: true }]) {
+    assert.throws(() => resolveExecutionChoice(input), { reasonCode: "EXECUTION_POLICY_INVALID" });
+  }
+  assert.throws(() => ignoreTiersFromValues({ "execution.ignoreTiers": "yes" }), { reasonCode: "EXECUTION_POLICY_INVALID" });
+});
+
+test("754: native model choice bypasses tier selection and escalation without changing device policy", async t => {
+  const { request, home } = await nativeFixture(t);
+  const snapshot = await save(home, "codex", policy());
+  const path = join(home, "engine-model-policy.json");
+  const before = await readFile(path);
+  const configured = resolveHostExecution(request, snapshot, "fixture", at);
+  assert.equal(configured.policyStatus, "configured");
+  assert.equal(configured.requestedSelection.tuple.model, "gpt-6.1-sol");
+  const autonomous = resolveHostExecution({ ...request, category: "not-in-catalog", rejections: 12 }, snapshot, "fixture", at, undefined, true);
+  assert.equal(autonomous.status, "degraded");
+  assert.equal(autonomous.policyStatus, "ignored");
+  assert.equal(autonomous.configuredIntent, null);
+  assert.deepEqual(autonomous.requestedSelection, selection);
+  assert.equal(autonomous.actualSelection.status, "unknown");
+  assert.equal(autonomous.fallbackApplied, false);
+  assert.deepEqual(recommendHostFallbacks(request, snapshot, at, true).preferred, selection);
+  const managed = { ...request, selection: { kind: "host-managed" } };
+  assert.deepEqual(resolveHostExecution(managed, snapshot, "fixture", at, undefined, true).requestedSelection, managed.selection);
+  const pinned = { ...request, hardLimits: { exactSelection: selection } };
+  assert.deepEqual(resolveHostExecution(pinned, snapshot, "fixture", at).requestedSelection, selection);
+  assert.equal(resolveHostExecution(request, snapshot, "fixture", at).policyStatus, "configured");
+  assert.deepEqual(await readFile(path), before);
+  const corrupt = structuredClone(snapshot);
+  corrupt.hosts.codex.digest = "0".repeat(64);
+  assert.throws(() => resolveHostExecution(request, corrupt, "fixture", at, undefined, true), { reasonCode: "ENGINE_MODEL_POLICY_FILE_INVALID" });
+});
+
+test("754: ignoring tiers preserves host and generic quota, hard limits, work scope and in-flight reconciliation", async t => {
+  const { request, home } = await nativeFixture(t);
+  const snapshot = await save(home, "codex", { ...policy(), quota: { fiveHourWaitPercent: 82 } });
+  const decide = changes => resolveHostExecution({ ...request, ...changes }, snapshot, "fixture", at, undefined, true);
+  const capabilities = request.capabilities;
+  for (const [changes, reason] of [
+    [{ authorization: { ...request.authorization, workIds: ["work:other"] } }, "authorization-does-not-cover-action"],
+    [{ permissionDenied: true }, "actual-permission-denial"],
+    [{ action: "implementation" }, "implementation-source-scope-or-permission-unresolved"],
+    [{ selection: { ...selection, tuple: { ...selection.tuple, runner: "other" } } }, "selection-runner-differs-from-host"],
+    [{ hardLimits: { exactSelection: { kind: "host-managed" } } }, "explicit-no-substitution-limit"],
+    [{ hardLimits: { remainingCalls: 0 } }, "explicit-call-limit"],
+    [{ capabilities: { ...capabilities, platformCapacity: { limit: 1, active: 1, includesParent: true, parentActive: true } } }, "observed-platform-capacity-full"],
+    [{ capabilities: { ...capabilities, usage: { observedAt: at, fiveHourUsedPercent: 82 } } }, "observed-configured-quota-wait"],
+    [{ requestedAgents: 2, capabilities: { ...capabilities, usage: { observedAt: at, fiveHourUsedPercent: 76 } } }, "observed-configured-quota-serial"],
+  ]) {
+    const decision = decide(changes);
+    assert.equal(decision.status, "blocked", reason);
+    assert.ok(decision.reasons.includes(reason), reason);
+  }
+  for (const previousOutcome of ["running", "unknown"]) assert.equal(decide({ previousOutcome }).status, "reconcile");
+  const usage = { observedAt: at, fiveHourUsedPercent: 92 };
+  const empty = { schemaVersion: "tcrn.engine-model-policy.v1", revision: 0, hosts: {} };
+  const quota = { configured: true, quota: DEFAULT_ENGINE_QUOTA_POLICY };
+  assert.equal(resolveHostExecution({ ...request, capabilities: { ...capabilities, usage } }, empty, "fixture", at, quota, true).status, "blocked");
+  assert.equal(resolveHostExecution(request, empty, "fixture", at, quota, true).status, "degraded");
+});
 
 test("552: persisted host policy resolves every exact return-count boundary without Astra or project fallback", async (context) => {
   const home = await mkdtemp(join(tmpdir(), "engine-execution-policy-"));

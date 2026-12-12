@@ -1,5 +1,29 @@
 # Execution admission v1
 
+## Execution choice
+
+The current conversation can complete authorized work or dispatch bounded
+tasks. Confirming scope does not start a conversation. A new Economy root
+requires a separate explicit choice on Codex with tiers enabled. Reconcile
+in-flight work using its original receipts before starting another attempt.
+
+The device preference `execution.ignoreTiers` is independent of engine
+enablement. An absent value defaults to `false` so existing tier preferences
+remain available. Setting it to `true` leaves the stored policies intact.
+For [native dispatch](host-fallback-v1.md), the host then supplies an explicit
+selection or uses supported host-managed selection. The decision reports
+`policyStatus: "ignored"` and `configuredIntent: null`. A user-pinned model
+expressed by matching `selection` and `hardLimits.exactSelection` also takes
+precedence over a configured tier. The actual model stays unknown until
+observed. Authorization, scope, support, configured quota and concurrency,
+explicit limits and reconciliation checks continue to apply.
+
+## Configured process admission
+
+The remaining sections describe the explicit category-based process workflow.
+Use `execution-policy-resolve` to inspect a configured tier. Neither querying
+a tier nor preparing a process selects an Economy root.
+
 The existing work-project-context / handoff boundary may carry an explicit execution request. `resolveExecutionAdmission(request, { home?, projectLimit?, now? })` makes a read-only, point-in-time admission decision. An ordinary context read without that request remains compatible and is not dispatch-ready. Admission does not dispatch, reserve slots, count running agents, install a model, verify native support, fetch account usage, or introduce a scheduler.
 
 ## Request and evidence
@@ -22,7 +46,7 @@ Historical host entries without the optional quota extension remain valid. Their
 
 Explicit refusal reasons include the resolver's unavailable/unknown/empty category reason, `EXECUTION_CAPABILITIES_MISSING`, `EXECUTION_COMBINATION_UNSUPPORTED`, `EXECUTION_POLICY_STALE`, `EXECUTION_USAGE_MISSING`, `EXECUTION_USAGE_STALE`, `EXECUTION_USAGE_INCOMPLETE`, `EXECUTION_QUOTA_WAIT`, and `EXECUTION_CONCURRENCY_EXCEEDED`. Multiple independent reasons may be returned. Invalid requests and corrupt policy/machine files throw their structured validation errors rather than becoming ordinary absence or admission.
 
-Only `status: admitted` permits the calling workflow to proceed with the returned exact tuple and requested count. A generated Skill must consume this result before native dispatch; a refusal requires obtaining fresh evidence, reducing the requested concurrency, or an explicit policy change, not bypassing the result. The external invocation must separately supply stdout/stderr/exit evidence. Unit tests and a caller-reported tuple do not prove native execution or actual quota availability.
+Only `status: admitted` permits this process workflow to proceed with the returned exact tuple and requested count. Resolve any refusal before dispatch. The external invocation must separately supply stdout/stderr/exit evidence. Unit tests and a caller-reported tuple do not prove native execution or actual quota availability.
 
 ## Existing workflow boundary
 

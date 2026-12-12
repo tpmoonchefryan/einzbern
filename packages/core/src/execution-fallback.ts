@@ -60,7 +60,7 @@ export interface HostExecutionDecision {
   readonly fallbackApplied: boolean;
   readonly reasons: readonly string[];
   readonly evidenceQuality: "limited";
-  readonly policyStatus: "unconfigured" | "entry-unconfigured" | "configured" | "unsupported" | "not-applicable";
+  readonly policyStatus: "ignored" | "unconfigured" | "entry-unconfigured" | "configured" | "unsupported" | "not-applicable";
   readonly authorizationVerification: "reported-context-not-authentication";
   readonly persistentConfigWrites: 0;
   readonly additionalConfirmationsRequired: boolean;
@@ -113,11 +113,28 @@ export function validateHostExecutionRequest(value: unknown): HostExecutionReque
   return value as HostExecutionRequest;
 }
 export function sameHostSelection(a: HostSelection, b: HostSelection): boolean { return a.kind === "host-managed" ? b.kind === "host-managed" : b.kind === "explicit" && sameHostTuple(a.tuple, b.tuple); }
-export function resolveHostExecution(requestValue: HostExecutionRequest, policy: EngineModelPolicyFile | null, contextDigest: string, evaluatedAt = new Date().toISOString(), genericQuota?: { readonly quota: EngineQuotaPolicy; readonly configured: boolean }): HostExecutionDecision {
+export function resolveHostExecution(
+  requestValue: HostExecutionRequest,
+  policy: EngineModelPolicyFile | null,
+  contextDigest: string,
+  evaluatedAt = new Date().toISOString(),
+  genericQuota?: { readonly quota: EngineQuotaPolicy; readonly configured: boolean },
+  ignoreTiers = false,
+): HostExecutionDecision {
   const request = validateHostExecutionRequest(requestValue); instant(evaluatedAt);
   const { capabilities: c, authorization: a } = request;
   for (const observation of c.selectionObservations ?? []) { instant(observation.observedAt); if (parseStrictInstant(observation.observedAt) > parseStrictInstant(evaluatedAt)) throw new HostExecutionError("selection observation is in the future"); }
-  const intent = c.hostKind === "dot" ? { status: "not-applicable" as const, selection: null } : resolveNativePolicyIntentFromSnapshot(policy!, { host: c.hostKind === "claude" ? "claude-code" : c.hostKind, category: request.category, rejections: request.rejections, ...(c.combinations === undefined ? {} : { availableCombinations: c.combinations }), ...(genericQuota === undefined ? {} : { genericQuota: genericQuota.quota, genericQuotaConfigured: genericQuota.configured }) });
+  const host = c.hostKind === "claude" ? "claude-code" : c.hostKind;
+  // A matching no-substitution instruction takes precedence over a device preference.
+  const pin = request.hardLimits?.exactSelection;
+  const pinnedRequest = pin !== undefined && sameHostSelection(pin, request.selection);
+  const intent = c.hostKind === "dot"
+    ? { status: "not-applicable" as const, selection: null, configuredQuota: null }
+    : resolveNativePolicyIntentFromSnapshot(policy!, {
+      host, category: request.category, rejections: request.rejections,
+      ...(c.combinations === undefined ? {} : { availableCombinations: c.combinations }),
+      ...(genericQuota === undefined ? {} : { genericQuota: genericQuota.quota, genericQuotaConfigured: genericQuota.configured }),
+    }, ignoreTiers || pinnedRequest);
   const configuredIntent: HostSelection | null = intent.selection === null ? null : { kind: "explicit", tuple: { runner: intent.selection.record.runner, model: intent.selection.record.model, effort: intent.selection.record.effort } };
   const preferred = configuredIntent ?? request.selection;
   let selected = preferred;
@@ -125,6 +142,7 @@ export function resolveHostExecution(requestValue: HostExecutionRequest, policy:
   const reasons: string[] = [];
   const stop = (reason: string, state: HostExecutionDecision["status"] = "blocked"): void => { reasons.push(reason); const priority = { degraded: 0, allowed: 0, "awaiting-choice": 1, reconcile: 2, blocked: 3 }; if (priority[state] > priority[status]) status = state; };
   if (a.status !== "covered" || !a.actions.includes(request.action) || !a.hosts.includes(c.hostKind) || a.workIds !== "all" && !a.workIds.includes(request.workId) || a.expiresAt !== undefined && parseStrictInstant(a.expiresAt) <= parseStrictInstant(evaluatedAt)) stop("authorization-does-not-cover-action");
+  if (intent.status === "ignored" && preferred.kind === "explicit" && preferred.tuple.runner !== host) stop("selection-runner-differs-from-host");
   if (request.saveRequirement?.requiredBeforeExecution && request.saveRequirement.status !== "saved") stop("explicit-save-before-execute-unfulfilled");
   if (request.permissionDenied) stop("actual-permission-denial");
   if (request.cancellationRequested) stop("cancellation-requested-no-new-work");
@@ -150,9 +168,9 @@ export function resolveHostExecution(requestValue: HostExecutionRequest, policy:
     instant(c.usage.observedAt);
     const age = Number(parseStrictInstant(evaluatedAt) - parseStrictInstant(c.usage.observedAt)) / 1_000_000;
     if (age < 0) throw new HostExecutionError("usage observation is in the future");
-    if (age <= 300_000 && intent.selection && intent.selection.quotaOrigin !== "engine-default") {
+    if (age <= 300_000 && intent.configuredQuota) {
       const { observedAt: _observedAt, ...windows } = c.usage;
-      const quota = evaluateExecutionQuota(intent.selection.quota, windows);
+      const quota = evaluateExecutionQuota(intent.configuredQuota, windows);
       if (quota.decision === "wait") stop("observed-configured-quota-wait");
       if (quota.decision === "serial" && request.requestedAgents > 1) stop("observed-configured-quota-serial");
       if (quota.unknownWindows.length) reasons.push("optional-quota-windows-unknown-not-zero");
@@ -209,9 +227,9 @@ export interface HostFallbackRecommendation {
   readonly limitation: string;
 }
 /** Optional read-only recommendation. Never imported by the normal execution resolver. */
-export function recommendHostFallbacks(requestValue: HostExecutionRequest, policy: EngineModelPolicyFile | null, evaluatedAt = new Date().toISOString()): HostFallbackRecommendation {
+export function recommendHostFallbacks(requestValue: HostExecutionRequest, policy: EngineModelPolicyFile | null, evaluatedAt = new Date().toISOString(), ignoreTiers = false): HostFallbackRecommendation {
   const request = validateHostExecutionRequest(requestValue);
-  const baseline = resolveHostExecution(request, policy, "recommendation-only", evaluatedAt);
+  const baseline = resolveHostExecution(request, policy, "recommendation-only", evaluatedAt, undefined, ignoreTiers);
   const preferred = baseline.configuredIntent ?? request.selection;
   const c = request.capabilities;
   const available: { selection: HostSelection; source: string }[] = [
@@ -225,7 +243,7 @@ export function recommendHostFallbacks(requestValue: HostExecutionRequest, polic
     seen.push(item.selection);
     return c.toolAvailable && (!sameHostSelection(item.selection, preferred) || hostSelectionSupported(c, preferred, "requested", evaluatedAt)) && hostSelectionSupported(c, item.selection, "fallback", evaluatedAt) && (!request.hardLimits?.exactSelection || sameHostSelection(request.hardLimits.exactSelection, item.selection));
   }).map(item => {
-    const decision = resolveHostExecution({ ...request, fallbackSelection: item.selection }, policy, "recommendation-only", evaluatedAt);
+    const decision = resolveHostExecution({ ...request, fallbackSelection: item.selection }, policy, "recommendation-only", evaluatedAt, undefined, ignoreTiers);
     const rank = item.selection.kind === "host-managed" ? 2 : preferred.kind === "explicit" && item.selection.tuple.runner === preferred.tuple.runner ? item.selection.tuple.model === preferred.tuple.model ? 0 : 1 : 3;
     return { ...item, rank, decision };
   }).filter(item => !["blocked", "reconcile"].includes(item.decision.status) && (sameHostSelection(item.selection, item.decision.requestedSelection) || item.decision.status === "awaiting-choice"))

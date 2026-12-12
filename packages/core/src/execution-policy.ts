@@ -29,6 +29,35 @@ function invalid(path: string, requirement: string): never {
   throw new ExecutionPolicyError(`${path} ${requirement}`, { path });
 }
 
+export const IGNORE_TIERS_SETTING = "execution.ignoreTiers" as const;
+
+export function ignoreTiersFromValues(values: Readonly<Record<string, string>>): boolean {
+  if (!Object.hasOwn(values, IGNORE_TIERS_SETTING)) return false;
+  const value = values[IGNORE_TIERS_SETTING];
+  if (value !== "true" && value !== "false") invalid(IGNORE_TIERS_SETTING, "must be true or false");
+  return value === "true";
+}
+
+/** A choice for new work. Neither scope confirmation nor legacy peer settings select a root. */
+export function resolveExecutionChoice(input: {
+  readonly host: string;
+  readonly ignoreTiers?: boolean;
+  readonly economyRoot?: boolean;
+}): {
+  readonly mode: "autonomous" | "configured" | "economy-root";
+  readonly ignoreTiers: boolean;
+  readonly economyRoot: boolean;
+} {
+  if (typeof input.host !== "string" || !input.host.trim()) invalid("host", "must be a nonempty string");
+  const { ignoreTiers = false, economyRoot = false } = input;
+  if (typeof ignoreTiers !== "boolean") invalid("ignoreTiers", "must be boolean");
+  if (typeof economyRoot !== "boolean") invalid("economyRoot", "must be boolean");
+  if (economyRoot && input.host !== "codex") invalid("economyRoot", "requires the Codex host");
+  if (economyRoot && ignoreTiers) invalid("economyRoot", "requires the Economy tier. Disable ignoreTiers for this choice");
+  const mode = economyRoot ? "economy-root" : ignoreTiers ? "autonomous" : "configured";
+  return Object.freeze({ mode, ignoreTiers, economyRoot });
+}
+
 export function validateEngineQuotaPolicy(value: unknown): EngineQuotaPolicy {
   if (value === null || typeof value !== "object" || Array.isArray(value)) invalid("quota", "must be an object");
   const input = value as Record<string, unknown>;

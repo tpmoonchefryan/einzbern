@@ -595,6 +595,15 @@ export function genericEngineConcurrencyFromValues(values: Readonly<Record<strin
   return configured;
 }
 
+/** Quota thresholds apply even when the host chooses the model. */
+function effectiveHostQuota(policy: EngineModelPolicyConfig | undefined, input: EngineExecutionPolicyInput):
+  Pick<EngineExecutionPolicyResolution, "quota" | "quotaOrigin"> {
+  const generic = input.genericQuota === undefined ? DEFAULT_ENGINE_QUOTA_POLICY : input.genericQuota;
+  const quota = resolveEngineQuotaPolicy(generic, policy?.quota);
+  const hostConfigured = policy?.quota != null && Object.keys(policy.quota).length > 0;
+  return { quota, quotaOrigin: hostConfigured ? "device-host-policy" : input.genericQuotaConfigured ? "device-generic" : "engine-default" };
+}
+
 /** One validated snapshot drives selection, escalation and provenance, never project models.*. */
 export function resolveEngineExecutionPolicyFromSnapshot(
   snapshot: EngineModelPolicyFile,
@@ -620,9 +629,6 @@ export function resolveEngineExecutionPolicyFromSnapshot(
   if (input.availableCombinations !== undefined && !input.availableCombinations.some((combination) => combination.runner === resolution.record.runner && combination.model === resolution.record.model && combination.effort === resolution.record.effort)) {
     fail("ENGINE_MODEL_POLICY_UNAVAILABLE", `Selected combination is unavailable for host ${host}`, { host, model: resolution.record.model, effort: resolution.record.effort });
   }
-  const genericQuota = input.genericQuota === undefined ? DEFAULT_ENGINE_QUOTA_POLICY : validateEngineQuotaPolicy(input.genericQuota);
-  const quota = resolveEngineQuotaPolicy(genericQuota, policy.quota);
-  const hostQuotaConfigured = policy.quota !== undefined && policy.quota !== null && Object.keys(policy.quota).length > 0;
   return Object.freeze({
     ...resolution,
     capabilityStatus: input.availableCombinations === undefined ? "unchecked" : "verified-by-caller",
@@ -631,8 +637,7 @@ export function resolveEngineExecutionPolicyFromSnapshot(
     rejections: input.rejections,
     escalation: policy.escalation,
     hostConcurrencyLimit: policy.maxConcurrentSubagents ?? null,
-    quota,
-    quotaOrigin: hostQuotaConfigured ? "device-host-policy" : input.genericQuotaConfigured ? "device-generic" : "engine-default",
+    ...effectiveHostQuota(policy, input),
     origin: Object.freeze({
       kind: "device-engine",
       path: engineModelPolicyPath(input.home ?? deviceHome()),
@@ -653,21 +658,26 @@ export async function resolveEngineExecutionPolicy(input: EngineExecutionPolicyI
 
 /** Native execution reads intent without turning absence/unsupported combinations into a ban.
  * Corrupt schema/digests and I/O errors deliberately propagate; no catch-all default policy. */
-export function resolveNativePolicyIntentFromSnapshot(snapshot: EngineModelPolicyFile, input: EngineExecutionPolicyInput): {
-  readonly status: "unconfigured" | "entry-unconfigured" | "configured" | "unsupported";
+export function resolveNativePolicyIntentFromSnapshot(snapshot: EngineModelPolicyFile, input: EngineExecutionPolicyInput, ignoreTiers = false): {
+  readonly status: "ignored" | "unconfigured" | "entry-unconfigured" | "configured" | "unsupported";
   readonly selection: EngineExecutionPolicyResolution | null;
+  readonly configuredQuota: EngineQuotaPolicy | null;
 } {
   const file = validateEngineModelPolicyFile(snapshot);
   const host = hostId(input.host);
   const policy = Object.hasOwn(file.hosts, host) ? file.hosts[host] : undefined;
-  if (!policy) return { status: "unconfigured", selection: null };
-  const tier = resolveModelsTier({ ...policy, category: input.category, rejections: input.rejections });
-  if (!tier.record.model.trim() || !tier.record.effort.trim()) return { status: "entry-unconfigured", selection: null };
+  if (typeof ignoreTiers !== "boolean") fail("ENGINE_MODEL_POLICY_INVALID", "ignoreTiers must be boolean");
+  const tier = !ignoreTiers && policy ? resolveModelsTier({ ...policy, category: input.category, rejections: input.rejections }) : null;
+  if (!tier?.record.model.trim() || !tier.record.effort.trim()) {
+    const status = ignoreTiers ? "ignored" : policy ? "entry-unconfigured" : "unconfigured";
+    const { quota, quotaOrigin } = effectiveHostQuota(policy, input);
+    return { status, selection: null, configuredQuota: quotaOrigin === "engine-default" ? null : quota };
+  }
   // Keep exact configured intent even when this host cannot request it.
   const { availableCombinations, ...selectors } = input;
   const selection = resolveEngineExecutionPolicyFromSnapshot(file, selectors);
   const supported = availableCombinations === undefined || availableCombinations.some(tuple => tuple.runner === selection.record.runner && tuple.model === selection.record.model && tuple.effort === selection.record.effort);
-  return { status: supported ? "configured" : "unsupported", selection };
+  return { status: supported ? "configured" : "unsupported", selection, configuredQuota: selection.quotaOrigin === "engine-default" ? null : selection.quota };
 }
 
 /** V2 operation receipts live in the same atomic file as the policy they committed. */

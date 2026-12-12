@@ -1,17 +1,32 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Codex single-root implementation and native coordination
+# Codex execution choices and native coordination
 
 ## Current contract and scope
 
-Only an explicitly selected **Codex** host uses this contract. Unknown host is
-not Codex admission. New implementation starts only after the user confirms the
-intent to create one new Economy root, bound to the project and authorized work
-scope. A clear prior confirmation can be reused only for that same binding.
-Include the project identity and exact work ID/revision in the root's initial
-context and in every dispatch request; an unbound or out-of-scope request stops
-before the native call.
+Confirming the work scope leaves the current conversation in charge. It may
+complete the work itself or dispatch bounded tasks as needed. Neither a saved
+model tier nor the legacy peer settings select a new conversation.
 
-The planning/splitting conversation obtains the new Economy root's native handoff receipt. Once that receipt confirms acceptance of the binding, the splitting conversation exits and stops polling. The Economy root alone owns continuation, native result handling and independent INIT acceptance. Resolve Main and Economy separately from current effective category policy; the first child task does not determine the root model.
+With `execution.ignoreTiers` enabled, use the host's supported selection for
+native dispatch. Otherwise configured tiers remain available. For a user-pinned
+model, set `selection` and `hardLimits.exactSelection` to the same value.
+Honor authorization, work scope, capacity and hard limits for every
+[native dispatch](../specs/host-fallback-v1.md).
+Continue existing handoffs using their original bindings and receipts.
+
+## Explicit Economy root
+
+Use this path only when the user explicitly selects one **Codex** Economy
+root for this project and work scope. It requires the Economy tier. Resolve
+conflicting choices before startup. Include the project identity and exact
+work ID/revision in the root's initial context and every dispatch request.
+An unbound or out-of-scope request stops before the native call.
+
+The planning conversation obtains the root's native handoff receipt. Once the
+receipt confirms acceptance of the binding, the planning conversation exits
+and stops polling. The Economy root owns continuation, native result handling
+and independent INIT acceptance. Resolve Economy and each bounded Main child
+separately from current policy. The first child cannot set the root model.
 
 Engine identity is `{libraryId, projectId, workId, workRevision}` and is
 separate from Codex App Server `projectId`. Resolve native project selection from
@@ -28,7 +43,7 @@ path can differ from the Codex project cwd.
 
 ### Safe root creation and first turn
 
-Reuse user confirmation only when it names this same Engine project and work
+Reuse a prior root choice only for the same Engine project and authorized work
 scope. Before startup, query the actual App Server `project/list` for the chosen
 cwd. Select the exact ID when one registered project has a root equal to that
 cwd. If the registry is empty or contains only projects for other roots, keep
@@ -109,7 +124,7 @@ native receipts. They do not establish a required startup mode for new work.
 ## Economy startup and effective permission gate
 
 This gate applies only when continuing an existing in-flight Main/Economy peer
-run. New Codex work uses the single-root startup contract above.
+run.
 
 Create the independent Economy conversation through the selected Codex host's
 currently supported native entry point, requesting Full Access on that new

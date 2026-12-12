@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Compiled public hook and isolated temporary Engine/device fixtures only.
+import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -179,6 +180,25 @@ test("registered Economy root can start with a Main action and resumes only its 
   const guard = await codexGuardFixture(f, codexCwd);
   const cli = fileURLToPath(new URL("../scripts/einzbern.mjs", import.meta.url));
   const env = { ...process.env, EINZBERN_HOME: f.home, HOME: guard.userHome, USERPROFILE: guard.userHome, CODEX_THREAD_ID: rootThreadId };
+  // The same work and legacy settings can stay in the current conversation.
+  // A pinned model may differ from the configured Main tier.
+  const pinned = { kind: "explicit", tuple: { ...tuple, model: "fixture-user-choice" } };
+  const ordinaryPath = join(f.root, "ordinary-request.json");
+  const ordinaryArgs = join(f.root, "ordinary-arguments.json");
+  await writeFile(ordinaryPath, JSON.stringify({ ...request, selection: pinned, hardLimits: { exactSelection: pinned } }));
+  await writeFile(ordinaryArgs, JSON.stringify({ selection: pinned, argumentsValue: { prompt: "Prepare a bounded child" } }));
+  const ordinary = spawnSync(process.execPath, [
+    cli, "execution-host-prepare", "--workspace", f.workspace, "--request", ordinaryPath,
+    "--arguments", ordinaryArgs, "--output", join(f.root, "ordinary-preparation.json"),
+  ], { cwd: codexCwd, env, encoding: "utf8" });
+  assert.equal(ordinary.status, 0, `${ordinary.stdout}\n${ordinary.stderr}`);
+  const child = JSON.parse(ordinary.stdout);
+  assert.equal(child.reasonCode, "HOST_PREPARATION_READY");
+  assert.equal(child.attempt.argumentsValue.model, pinned.tuple.model);
+  assert.equal(child.attempt.argumentsValue.reasoning_effort, pinned.tuple.effort);
+  assert.equal(child.rootScopeRegistration, undefined);
+  assert.equal((await readCodexRootScope(f.home, rootThreadId)).status, "unregistered");
+
   const command = [process.execPath, cli, "execution-host-prepare", "--workspace", f.workspace, "--request", requestPath,
     "--arguments", argumentsPath, "--codex-single-root", "true", "--codex-startup-evidence", startupPath,
     "--codex-admission", guard.admissionPath, "--output", outputPath];
