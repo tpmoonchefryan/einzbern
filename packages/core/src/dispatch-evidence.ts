@@ -146,33 +146,20 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   }
   const versions = history.get(pack.id);
   if (!indexed || !versions || versions.length !== pack.revision || versions.some((row, i) => row.revision !== i + 1)) fail("Pack source reference history is unavailable; prepare a fresh plan");
-  // A formal change to a row's worker scope supersedes the old baseline for
-  // that row only. Progress, result references and sibling updates do not.
+  const original = positions.get(versions[0]!)!;
+  // Rewriting paths or moving work between rows cannot renew write authority.
+  // Only a recorded replacement that removes all writes from a row can use the
+  // newer read-only baseline. A changed ancestor otherwise needs a fresh Pack.
   function effectiveSince(assignment: PackPlan["assignments"][number]): number {
-    // Track each retained write independently. A conditional write is still
-    // a write, and reordering, annotations and partial reductions confer no new authority.
-    const paths = (row: typeof assignment, writable: boolean) => new Set(row.files
-      .filter(file => (file.access !== "read") === writable)
-      .map(file => JSON.stringify([file.repository, file.path])));
-    const retained = paths(assignment, true);
-    const readOnly = retained.size === 0;
-    const reads = [...paths(assignment, false)].sort().join("\n");
-    let since: number | undefined;
-    for (let i = versions!.length - 1; i >= 0; i--) {
-      const version = versions![i]!;
+    const writes = (row: typeof assignment) => row.files.some(file => file.access !== "read");
+    if (writes(assignment)) return original;
+    for (const version of versions!) {
       const content = version.extensions["advisory:work-content"]?.value as WorkContent | undefined;
-      const row = content?.packPlan?.assignments.find(item => item.id === assignment.id);
-      if (!row) break;
-      const writes = paths(row, true);
-      if (readOnly) {
-        if (writes.size || [...paths(row, false)].sort().join("\n") !== reads) break;
-      } else {
-        for (const path of retained) if (!writes.has(path)) retained.delete(path);
-        if (!retained.size) break;
-      }
-      since = positions.get(version);
+      const prior = content?.packPlan?.assignments.find(row => row.id === assignment.id);
+      if (!prior) return original;
+      if (!writes(prior)) return positions.get(version)!;
     }
-    return since ?? fail("Pack source reference has no matching assignment history");
+    return original;
   }
   function current(ref: PackWorkReference, since: number): PackWorkReference {
     const work = live.get(ref.id);
@@ -184,7 +171,7 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
       const revision = history.get(parent)?.findLast(row => positions.get(row)! < since)?.revision;
       if (seen.has(parent) || !ancestor || !revision || ancestor.tombstone ||
           (ancestor.revision !== revision && !progressOnly(ancestor, revision))) {
-        fail("Pack source reference " + ref.id + " has a changed or unverified ancestor " + parent + "; prepare a fresh plan");
+        fail("Pack source reference " + ref.id + " has a changed or unverified ancestor " + parent + "; prepare a new Pack against the current scope");
       }
       seen.add(parent);
       parent = ancestor.parentId;
@@ -194,7 +181,7 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   }
   return {
     ...plan,
-    initiative: current(plan.initiative, positions.get(versions[0]!)!),
+    initiative: current(plan.initiative, original),
     assignments: plan.assignments.map(row => {
       const since = effectiveSince(row);
       const bind = (ref: PackWorkReference) => current(ref, since);

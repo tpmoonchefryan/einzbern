@@ -51,6 +51,11 @@ context only when the complete event sequence from the pinned revision proves
 that just progress or evidence changed. Recheck every referenced criterion and
 the current authorization. A changed contract, missing history or changed Pack
 revision needs fresh preparation. Keep recorded result references pinned.
+Check implicit ancestors even when the immediate source revision matches.
+A replacement that removes all writes from a row uses its new read-only
+baseline. Renaming files or redistributing write access cannot renew an
+existing Pack's authority after inherited constraints change. Prepare a new
+Pack against the current scope for that case.
 Work already in progress keeps its original native attempt and can be
 reconciled through its existing record.
 

@@ -389,6 +389,9 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
     files: row.files.map(({ condition, ...file }) => ({ ...file, access: "read" })) };
   // Reordering scopes or adding unrelated reads must not renew a retained write.
   for (const files of [[...row.files].reverse(), row.files.slice(1), [...row.files, row.files[0]],
+    row.files.map(file => ({ ...file, path: "./" + file.path })),
+    row.files.map(file => ({ ...file, path: file.path.replace("/", "//") })),
+    row.files.map(file => ({ ...file, path: "alias/../" + file.path })),
     row.files.map(file => file.access === "modify" ? { ...file, access: "conditional", condition: "If approved" } : file), [...row.files, { repository: "Einzbern", path: "README.md", access: "read" }],
     row.files.map(file => ({ ...file, resolution: "Same permission" }))]) {
     const copy = structuredClone(inherited);
@@ -411,12 +414,26 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   const fresh = state => resolvePackDispatchContext(state, updated(state.work.find(item => item.id === next.record.id).revision), story.id, progressed.revision);
   assert.equal(replacement.revision, 2);
   assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
+  const restored = await materializeWorkspace(fixture.workspace);
+  function replaceFiles(state, files, id = row.id) {
+    const revised = structuredClone(state.work.find(item => item.id === next.record.id));
+    revised.revision++;
+    Object.assign(revised.extensions["advisory:work-content"].value.packPlan.assignments[0], { files, id });
+    return { ...state, work: state.work.map(item => item.id === revised.id ? revised : item),
+      events: [...state.events, { payload: { record: revised } }] };
+  }
+  assert.throws(() => fresh(replaceFiles(restored, row.files)), /new Pack/);
+  const renamed = replaceFiles(restored, row.files, "different");
+  assert.throws(() => resolvePackDispatchContext(renamed, { ...updated(3), assignmentId: "different",
+    assignmentIds: ["different"] }, story.id, progressed.revision), /new Pack/);
   const summaryOnly = await advanceToSourceRevision(replacement, 3, "same read-only plan");
   assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
   await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--title", "Changed again"]);
   await advanceToSourceRevision(summaryOnly, 4, "no new authorization");
   const oldScope = await materializeWorkspace(fixture.workspace);
   assert.throws(() => fresh(oldScope), /source reference/);
+  assert.throws(() => fresh(replaceFiles(oldScope, newRow.files.slice(1))), /new Pack/);
+  assert.throws(() => fresh(replaceFiles(replaceFiles(oldScope, row.files), newRow.files)), /new Pack/);
   const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
   extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
   for (const change of [{ extensions }, { status: "blocked" }, { title: "Changed task" }, { involvedProjects: [] }]) {
