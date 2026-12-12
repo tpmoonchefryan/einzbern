@@ -512,6 +512,10 @@ scope's existing set/remove verbs, never inferred from output files.
   and host override applies.
 - `models.quota.*`: four generic device quota thresholds. A host may override individual fields;
   blank host values inherit the generic settings. Heavy-run concurrency remains generic only.
+- `execution.ignoreTiers` is a device boolean, default `false`. When enabled, the host chooses
+  models without changing stored tiers, memory or hard limits. Before downgrading to a version
+  without this key, run `machine-settings-remove --key execution.ignoreTiers --at <UTC>` with
+  the new engine. Re-enable the engine before downgrading if the old version lacks the switch.
 - `execution.codexDualConversation`: device boolean, default `true`. This retained device
   preference governs legacy in-flight Main/Economy peer behavior; it does not select the current
   new-work entry. A newly authorized single Economy root is bound per actual Codex App Server

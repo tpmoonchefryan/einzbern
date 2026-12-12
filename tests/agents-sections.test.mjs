@@ -644,3 +644,18 @@ test("750: edited output stays pending on remove and restore, legacy navigation 
     assert.equal(await readFile(path, "utf8"), edited);
   }
 });
+
+test("750: old marker-only removal leaves user text intact and never duplicates navigation", async context => {
+  const { base, project, backups } = await scratch(context);
+  const root = await library(base);
+  const path = join(project, AGENTS_FILE);
+  const original = USER_TEXT + "\n" + NAVIGATION_LINES.join("\n") + "\nHandwritten tail\n";
+  await writeFile(path, original);
+  for (const sectionChoice of ["remove", "write", "write"]) {
+    const result = await renderAgentsSections(root, {
+      projectRoot: project, navigation: "written", backupRoot: backups, occurredAt: at(), sectionChoice,
+    });
+    assert.equal(result.files[0].written, false);
+    assert.equal(await readFile(path, "utf8"), original);
+  }
+});

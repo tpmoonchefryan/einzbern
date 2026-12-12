@@ -83,7 +83,8 @@ are recorded separately.
 This Codex-only entry (not other hosts or dot) leaves their existing native
 paths and policies unchanged.
 
-New Codex work uses one explicitly authorized Economy root bound to the live
+The current session may implement locally or delegate. Scope confirmation never selects a root.
+Only an explicit choice starts one Economy root bound to the live
 Engine library, project and work ID/revision. The root may begin with a bounded
 Main adjudication; that task selection does not determine the root model. Engine
 identity is separate from the Codex App Server `projectId`. Resolve the native project ID

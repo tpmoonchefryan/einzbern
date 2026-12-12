@@ -828,6 +828,14 @@ async function planInstructionChoice(projectRoot: string, state: WorkspaceState,
   }
   // Only an explicit restore can recreate missing managed output. Keep every
   // present baseline for digest checks and respect unmanage and keep decisions.
+  // Older removals could leave plain instructions. Without markers they are user text.
+  // Do not prepend a duplicate or silently adopt a partially edited copy.
+  const plain = probe.before?.split(/\r?\n/u);
+  if (!present.has(PRINCIPLES_ID) && !present.has(NAVIGATION_SECTION.id)
+    && plain && NAVIGATION_LINES.some(line => plain.includes(line))) {
+    const sections = probe.sections.filter(section => instructionSection(section.id));
+    return { ...probe, sections, write: false, after: null, pending: [PRINCIPLES_ID] };
+  }
   const configRecords = state.configRecords.filter(record => {
     if (record.collection !== "managed-section" || record.value.file !== AGENTS_FILE) return true;
     const { id, state: ownership } = record.value;

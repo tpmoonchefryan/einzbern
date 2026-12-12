@@ -81,7 +81,7 @@ export const SKILL_NAVIGATION: readonly SkillNavigationEntry[] = Object.freeze([
   {
     moment: "Host guidance",
     verbs: ["guide", "user-switch", "execution-policy-resolve", "execution-host-prepare", "execution-host-record", "execution-host-evidence"],
-    action: "Use `guide --host <host> --action <memory/execute/finish/install/doctor>` for current instructions. Check `user-switch --action status`. Follow a disabled receipt and continue the task. Use enable or disable only on request.",
+    action: "Use `guide --host <host> --action <memory/execute/finish/install/doctor>` for current instructions. Check `user-switch --action status`. On a disabled receipt follow only its applicable instructions and continue the task without further business calls. Use enable or disable only on request.",
   },
   {
     moment: "Shared submit",
@@ -178,6 +178,7 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "",
     "```sh",
     "e() { node \"${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs\" \"$@\"; }",
+    "# Examples. Use the current host identifier and the relevant action only.",
     "e guide --host \"$HOST\" --action memory",
     "w=\"$(e library-resolve --cwd \"$PWD\" | jq -r .libraryPath)\"",
     "p=\"$(e rule-list --project . | jq -r .projectId)\"",

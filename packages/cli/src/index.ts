@@ -3398,7 +3398,10 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     } else if (values.action !== "status") {
       fail("CLI_ARGUMENT_MALFORMED", "--action must be status, disable, enable, mana-accept or mana-decline");
     }
-    io.write(canonicalJson({ reasonCode: "USER_SWITCH_READY", enabled: !userDisabled() }));
+    const enabled = !userDisabled();
+    io.write(canonicalJson({ reasonCode: "USER_SWITCH_READY", enabled,
+      sections: { command: "agents-render --project <project> --at <UTC> --section-choice <choice>",
+        choices: enabled ? ["skip", "write"] : ["keep", "remove"], default: enabled ? "skip" : "keep" } }));
     return;
   }
   // TCRN-CROSS-STORY-471 R2, R3 (engine-home.ts): the device's engine versions. engine-list is also
