@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import type { PackPlan, PackWorkReference, WorkRecord } from "../../protocol/src/index.js";
+import type { WorkContent } from "./work-content.js";
 import type { WorkspaceState } from "./workspace.js";
 
 const WORK_ID_PATTERN = /^work:[a-z0-9][a-z0-9._-]{0,127}$/u;
@@ -110,7 +111,7 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   const live = new Map(state.work.map(work => [work.id, work]));
   const checked = new Map<string, number>();
   const history = new Map<string, WorkRecord[]>();
-  const pinned = new Map<string, number>();
+  const positions = new WeakMap<WorkRecord, number>();
   const open = ["planned", "ready", "active"];
   let indexed = false;
   function progressOnly(work: WorkRecord, from: number): boolean {
@@ -127,13 +128,13 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
     return true;
   }
   // A parent can change independently of every explicitly pinned source.
-  // Capture its revision at Pack creation, even for an otherwise exact request.
-  for (const { payload } of state.events) {
+  // Retain one baseline per work and subsequent revisions in event order.
+  for (const [index, { payload }] of state.events.entries()) {
     if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
     const row = payload.record as unknown as WorkRecord;
+    positions.set(row, index);
     if (row.id === pack.id && row.revision === 1) indexed = true;
     if (!indexed) {
-      pinned.set(row.id, row.revision);
       history.set(row.id, [row]);
       continue;
     }
@@ -141,15 +142,33 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
     if (revisions) revisions.push(row);
     else history.set(row.id, [row]);
   }
-  if (!indexed) fail("Pack source reference history is unavailable; prepare a fresh plan");
-  function current(ref: PackWorkReference): PackWorkReference {
+  const versions = history.get(pack.id);
+  if (!indexed || !versions || versions.length !== pack.revision || versions.some((row, i) => row.revision !== i + 1)) fail("Pack source reference history is unavailable; prepare a fresh plan");
+  // A formal change to a row's worker scope supersedes the old baseline for
+  // that row only. Progress, result references and sibling updates do not.
+  function effectiveSince(assignment: PackPlan["assignments"][number]): number {
+    const scope = (row: typeof assignment) => dispatchAdmissionDigest({
+      role: row.role, files: row.files, sources: row.sourceWorks.map(source => source.id),
+    });
+    const expected = scope(assignment);
+    let since: number | undefined;
+    for (let i = versions!.length - 1; i >= 0; i--) {
+      const version = versions![i]!;
+      const content = version.extensions["advisory:work-content"]?.value as WorkContent | undefined;
+      const row = content?.packPlan?.assignments.find(item => item.id === assignment.id);
+      if (!row || scope(row) !== expected) break;
+      since = positions.get(version);
+    }
+    return since ?? fail("Pack source reference has no matching assignment history");
+  }
+  function current(ref: PackWorkReference, since: number): PackWorkReference {
     const work = live.get(ref.id);
     if (!work || work.projectId !== pack.projectId || work.tombstone) return ref;
     const seen = new Set([work.id]);
     let parent = work.parentId;
     while (parent !== null) {
       const ancestor = live.get(parent);
-      const revision = pinned.get(parent);
+      const revision = history.get(parent)?.findLast(row => positions.get(row)! < since)?.revision;
       if (seen.has(parent) || !ancestor || !revision || ancestor.tombstone ||
           (ancestor.revision !== revision && !progressOnly(ancestor, revision))) {
         fail("Pack source reference " + ref.id + " has a changed or unverified ancestor " + parent + "; prepare a fresh plan");
@@ -162,13 +181,17 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   }
   return {
     ...plan,
-    initiative: current(plan.initiative),
-    assignments: plan.assignments.map(row => ({
-      ...row,
-      sourceWorks: row.sourceWorks.map(current),
-      criteria: row.criteria.map(c => ({ ...c, acceptanceOwner: current(c.acceptanceOwner), requirementOwner: current(c.requirementOwner) })),
-      prerequisites: row.prerequisites.map(p => p.kind === "blocked-by" ? { ...p, work: current(p.work), blocker: current(p.blocker) } : p),
-      verification: row.verification && { ...row.verification, verifiers: row.verification.verifiers.map(current) },
-    })),
+    initiative: current(plan.initiative, positions.get(versions[0]!)!),
+    assignments: plan.assignments.map(row => {
+      const since = effectiveSince(row);
+      const bind = (ref: PackWorkReference) => current(ref, since);
+      return {
+        ...row,
+        sourceWorks: row.sourceWorks.map(bind),
+        criteria: row.criteria.map(c => ({ ...c, acceptanceOwner: bind(c.acceptanceOwner), requirementOwner: bind(c.requirementOwner) })),
+        prerequisites: row.prerequisites.map(p => p.kind === "blocked-by" ? { ...p, work: bind(p.work), blocker: bind(p.blocker) } : p),
+        verification: row.verification && { ...row.verification, verifiers: row.verification.verifiers.map(bind) },
+      };
+    }),
   };
 }

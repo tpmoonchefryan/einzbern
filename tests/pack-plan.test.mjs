@@ -7,6 +7,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import {
   admitTemplateInWorkspace,
   materializeWorkspace,
+  recordMinutes,
   resolvePackDispatchContext,
   defaultWorkContentTemplate,
   validatePackPlan,
@@ -376,6 +377,27 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   inherited.events.push({ payload: { record: changedRoot } });
   assert.throws(() => resolve(inherited, story.revision), /source reference/);
   assert.throws(() => resolve({ ...current, events: current.events.filter(e => e.payload.record?.id !== epic223.id) }));
+  // A formal replacement of the assignment has its own authorization baseline.
+  // A later summary preserves that baseline, including any subsequent restrictions.
+  const newRow = { ...row, sourceWorks: [workRef(progressed)], criteria: [criterion({ ...progressed, content: evidenceOnly })],
+    files: row.files.map(({ condition, ...file }) => ({ ...file, access: "read" })) };
+  const decision = await recordMinutes(fixture.workspace, {
+    projectId: fixture.projectId, externalKey: "PACK-READ-ONLY", title: "Fixture plan replacement",
+    summary: "Synthetic change in an isolated fixture", decidedBy: ["owner:fixture"], linkedWorkIds: [],
+    decisions: ["Replace the assignment with read-only access."], occurredAt: at(),
+  });
+  const replacement = await annotateContent(next.record, { ...nextContent, changeDecision: decision.minutes[0].id + "#D1",
+    packPlan: { ...nextContent.packPlan, assignments: [newRow] } });
+  const updated = revision => ({ ...binding, packRevision: revision });
+  const fresh = state => resolvePackDispatchContext(state, updated(state.work.find(item => item.id === next.record.id).revision), story.id, progressed.revision);
+  assert.equal(replacement.revision, 2);
+  assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
+  const summaryOnly = await advanceToSourceRevision(replacement, 3, "same read-only plan");
+  assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--title", "Changed again"]);
+  await advanceToSourceRevision(summaryOnly, 4, "no new authorization");
+  const oldScope = await materializeWorkspace(fixture.workspace);
+  assert.throws(() => fresh(oldScope), /source reference/);
   const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
   extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
   for (const change of [{ extensions }, { status: "blocked" }, { title: "Changed task" }, { involvedProjects: [] }]) {
