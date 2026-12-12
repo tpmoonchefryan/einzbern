@@ -15,24 +15,24 @@
       "purpose": "offline Draft 2020-12 schema evaluation",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "boolbase@1.0.0": {
+    "boolbase@2.0.0": {
       "direct": false,
       "license": "ISC",
-      "integrity": "sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww==",
+      "integrity": "sha512-DkVaaQHymRhpYEYo9x1oo7Q7B0Y6KJUsjm3c9eTyFDby4MHLBTwZ6ZDWBel5zrYxj1WsZgC5oLpiz+93MluXeA==",
       "purpose": "exact linkedom transitive selector dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "css-select@5.1.0": {
+    "css-select@7.0.0": {
       "direct": false,
       "license": "BSD-2-Clause",
-      "integrity": "sha512-nwoRF1rvRRnnCqqY7updORDsuqKzqYJ28+oSMaJMMgOauh3fvwHqMS7EZpIPqK8GL+g9mKxF1vP/ZjSeNjEVHg==",
+      "integrity": "sha512-snmjEVXy+1LnwXdxhYvTMj1d9tOh4HxkA1YmoayVBeeyR2C14Pum7fcxJIm4SswYspVy866eYNwlH6xC3/VH5g==",
       "purpose": "exact linkedom transitive selector dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "css-what@6.1.0": {
+    "css-what@8.1.0": {
       "direct": false,
       "license": "BSD-2-Clause",
-      "integrity": "sha512-HTUrgRJ7r4dsZKU6GjmpfRK1O76h97Z8MfS1G0FozR+oF2kG6Vfe8JE6zwrkbxigziPHinCJ+gCPjA9EaBDtRw==",
+      "integrity": "sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==",
       "purpose": "exact linkedom transitive selector dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
@@ -50,6 +50,13 @@
       "purpose": "exact linkedom transitive DOM serializer",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
+    "dom-serializer@3.2.0": {
+      "direct": false,
+      "license": "MIT",
+      "integrity": "sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==",
+      "purpose": "exact linkedom transitive DOM serializer",
+      "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
+    },
     "domelementtype@2.3.0": {
       "direct": false,
       "license": "BSD-2-Clause",
@@ -57,11 +64,11 @@
       "purpose": "exact linkedom transitive DOM element dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "domhandler@5.0.2": {
+    "domelementtype@3.0.0": {
       "direct": false,
       "license": "BSD-2-Clause",
-      "integrity": "sha512-pr8ToPIuwBonzUy42STpc5Cf0m69zsQ7gtCLLvKrTbhVRnRohT2pLiJmGp3PAh16nDVWpYpcRpdjuk1vFmnQUg==",
-      "purpose": "exact linkedom transitive DOM handler",
+      "integrity": "sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==",
+      "purpose": "exact linkedom transitive DOM element dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
     "domhandler@5.0.3": {
@@ -71,17 +78,24 @@
       "purpose": "exact linkedom transitive DOM handler",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "domutils@3.0.1": {
+    "domhandler@6.0.1": {
       "direct": false,
       "license": "BSD-2-Clause",
-      "integrity": "sha512-z08c1l761iKhDFtfXO04C7kTdPBLi41zwOZl00WS8b5eiaebNpY00HKbztwBq+e3vyqWNwWF3mP9YLUeqIrF+Q==",
-      "purpose": "exact linkedom transitive DOM utility",
+      "integrity": "sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==",
+      "purpose": "exact linkedom transitive DOM handler",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
     "domutils@3.2.2": {
       "direct": false,
       "license": "BSD-2-Clause",
       "integrity": "sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==",
+      "purpose": "exact linkedom transitive DOM utility",
+      "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
+    },
+    "domutils@4.1.2": {
+      "direct": false,
+      "license": "BSD-2-Clause",
+      "integrity": "sha512-oSgrKh9KaGyxAsJSThQksmgAExC1H+pns6jiR63KYshmOIO96L5mt77RwcjsVT9SyRH/AyjLOVqORK49HQ+XAg==",
       "purpose": "exact linkedom transitive DOM utility",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
@@ -99,6 +113,13 @@
       "purpose": "exact linkedom transitive entity decoder",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
+    "entities@9.0.0": {
+      "direct": false,
+      "license": "BSD-2-Clause",
+      "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
+      "purpose": "exact linkedom transitive entity decoder",
+      "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
+    },
     "html-escaper@3.0.3": {
       "direct": false,
       "license": "MIT",
@@ -113,17 +134,17 @@
       "purpose": "exact linkedom transitive HTML parser",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "linkedom@0.18.12": {
+    "linkedom@0.18.13": {
       "direct": true,
       "license": "ISC",
-      "integrity": "sha512-jalJsOwIKuQJSeTvsgzPe9iJzyfVaEJiEXl+25EkKevsULHvMJzpNqwvj1jOESWdmgKDiXObyjOYwlUqG7wo1Q==",
+      "integrity": "sha512-ES/o9qotMpzpN2MHs+Iq/JcVoOj8Fa5wiQYrTdFpvAnwXL0g66XHHUc9WUMk6nAlBtGsFQ24ne+SYnvnaQ2FSw==",
       "purpose": "test-only executed DOM proof for the portal; not a distribution runtime dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },
-    "nth-check@2.0.1": {
+    "nth-check@3.0.1": {
       "direct": false,
       "license": "BSD-2-Clause",
-      "integrity": "sha512-it1vE95zF6dTT9lBsYbxvqh0Soy4SPowchj0UBGj/V6cTPnXXtQOPUbhZ6CmGzAD/rW22LQK6E96pcdJXk4A4w==",
+      "integrity": "sha512-GX0gsdbGVCgnRgbeGaubfjpBXyYRWOOCVeYh08bSQvDZqxz5ndXs1OTfAt/h36G1xvI94YIspsI0sVFqAV9+RQ==",
       "purpose": "exact linkedom transitive selector dependency",
       "acquisitionBoundary": "explicit-npm-registry-read-with-ignore-scripts"
     },

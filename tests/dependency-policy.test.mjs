@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createRequire } from "node:module";
+import { parseHTML } from "linkedom";
 
 // The vulnerability snapshot check and its freshness window were the governance leg's, and
 // retire with it (TCRN-CROSS-STORY-467 R2); the frozen graph read by the SBOM stays.
@@ -20,32 +21,35 @@ async function dependencyInputs() {
 
 test("the exact frozen dependency graph has complete policy and integrity closure", async () => {
   const graph = validateFrozenDependencyGraph(await dependencyInputs());
-  assert.equal(graph.records.length, 25);
+  assert.equal(graph.records.length, 28);
   assert.deepEqual(graph.directIdentities, [
     "@types/node@24.13.2",
     "ajv@8.20.0",
-    "linkedom@0.18.12",
+    "linkedom@0.18.13",
     "typescript@5.9.3",
   ]);
   assert.deepEqual(graph.transitiveIdentities, [
-    "boolbase@1.0.0",
-    "css-select@5.1.0",
-    "css-what@6.1.0",
+    "boolbase@2.0.0",
+    "css-select@7.0.0",
+    "css-what@8.1.0",
     "cssom@0.5.0",
     "dom-serializer@2.0.0",
+    "dom-serializer@3.2.0",
     "domelementtype@2.3.0",
-    "domhandler@5.0.2",
+    "domelementtype@3.0.0",
     "domhandler@5.0.3",
-    "domutils@3.0.1",
+    "domhandler@6.0.1",
     "domutils@3.2.2",
+    "domutils@4.1.2",
     "entities@4.2.0",
     "entities@7.0.1",
+    "entities@9.0.0",
     "fast-deep-equal@3.1.3",
     "fast-uri@3.1.9",
     "html-escaper@3.0.3",
     "htmlparser2@10.1.0",
     "json-schema-traverse@1.0.0",
-    "nth-check@2.0.1",
+    "nth-check@3.0.1",
     "require-from-string@2.0.2",
     "uhyphen@0.2.0",
     "undici-types@7.18.2",
@@ -86,9 +90,22 @@ test("a scoped lock identity parses through its surrounding pnpm quotes", async 
   assert.equal(scoped.version, "24.13.2");
 });
 
+const require = createRequire(import.meta.url);
+
+test("css-what rejects raw braces and preserves escaped braces in selectors (GHSA-4x64-245j-54h4)", () => {
+  const requireLinkedom = createRequire(require.resolve("linkedom"));
+  const requireCssSelect = createRequire(requireLinkedom.resolve("css-select"));
+  const { parse, stringify } = requireCssSelect("css-what");
+  const escaped = ".name\\{item\\}";
+  assert.equal(stringify(parse(escaped)), escaped);
+  assert.throws(() => parse("a{b"), /Unmatched selector/u);
+  assert.throws(() => parse("a}b"), /Unmatched selector/u);
+
+  const { document } = parseHTML('<p class="name{item}">matched</p>');
+  assert.equal(document.querySelector(escaped)?.textContent, "matched");
+});
 
 // Exercise the actual transitive copy consumed by Ajv, not a separate direct dependency.
-const require = createRequire(import.meta.url);
 const requireAjv = createRequire(require.resolve("ajv/package.json"));
 const uri = requireAjv("fast-uri");
 
