@@ -99,7 +99,7 @@ export function dispatchEvidenceKind(value: unknown): "native-tool" | "process" 
 function dispatchScope(work: WorkRecord): string {
   const { revision, updatedAt, summary, status, scopeDigest, extensions, ...identity } = work;
   const { "advisory:evidence": evidence, "advisory:evidence-snapshot": snapshot,
-    "advisory:work-content": content, ...scope } = extensions;
+    "advisory:work-content-impact": impact, "advisory:work-content": content, ...scope } = extensions;
   if (!content || !recordObject(content.value)) return dispatchAdmissionDigest({ identity, scope, content: content ?? null });
   const { evidence: reports, ...contract } = content.value;
   return dispatchAdmissionDigest({ identity, scope, content: { ...content, value: contract } });
@@ -109,34 +109,48 @@ function dispatchScope(work: WorkRecord): string {
 export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan): PackPlan {
   const live = new Map(state.work.map(work => [work.id, work]));
   const checked = new Map<string, number>();
-  let history: Map<string, WorkRecord[]> | undefined;
+  const history = new Map<string, WorkRecord[]>();
+  const pinned = new Map<string, number>();
   const open = ["planned", "ready", "active"];
+  let indexed = false;
+  function progressOnly(work: WorkRecord, from: number): boolean {
+    if (checked.get(work.id) === from) return true;
+    const scope = dispatchScope(work);
+    let expected = from;
+    for (const row of history.get(work.id) ?? []) {
+      if (row.revision < from) continue;
+      if (row.revision !== expected || !open.includes(row.status) || dispatchScope(row) !== scope) return false;
+      expected++;
+    }
+    if (expected !== work.revision + 1) return false;
+    checked.set(work.id, from);
+    return true;
+  }
   function current(ref: PackWorkReference): PackWorkReference {
     const work = live.get(ref.id);
     if (!work || work.revision <= ref.revision || work.projectId !== pack.projectId ||
         work.tombstone || !open.includes(work.status)) return ref;
-    if (checked.get(ref.id) !== ref.revision) {
-      // Build once on first drift, never on the common exact-revision path.
-      if (!history) {
-        history = new Map();
-        for (const { payload } of state.events) {
-          if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
-          const row = payload.record as unknown as WorkRecord;
-          const revisions = history.get(row.id);
-          if (revisions) revisions.push(row);
-          else history.set(row.id, [row]);
-        }
+    // Snapshot implicit ancestors at Pack creation, before any progress-only Pack updates.
+    if (!indexed) {
+      for (const { payload } of state.events) {
+        if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
+        const row = payload.record as unknown as WorkRecord;
+        if (row.id === pack.id && row.revision === 1) indexed = true;
+        if (!indexed) pinned.set(row.id, row.revision);
+        const revisions = history.get(row.id);
+        if (revisions) revisions.push(row);
+        else history.set(row.id, [row]);
       }
-      const scope = dispatchScope(work);
-      let expected = ref.revision;
-      for (const row of history.get(ref.id) ?? []) {
-        if (row.revision < ref.revision) continue;
-        if (row.revision !== expected || !open.includes(row.status) ||
-            dispatchScope(row) !== scope) return ref;
-        expected++;
-      }
-      if (expected !== work.revision + 1) return ref;
-      checked.set(ref.id, ref.revision);
+    }
+    if (!indexed || !progressOnly(work, ref.revision)) return ref;
+    const seen = new Set([work.id]);
+    let parent = work.parentId;
+    while (parent !== null) {
+      const ancestor = live.get(parent);
+      const revision = pinned.get(parent);
+      if (seen.has(parent) || !ancestor || !revision || !progressOnly(ancestor, revision)) return ref;
+      seen.add(parent);
+      parent = ancestor.parentId;
     }
     return { ...ref, revision: work.revision };
   }

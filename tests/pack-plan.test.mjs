@@ -339,7 +339,10 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   const before = await materializeWorkspace(fixture.workspace);
   const original = resolvePackDispatchContext(before, binding, story.id, story.revision);
   const active = await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", story.id, "--status", "active", "--project", fixture.projectId]);
-  const progressed = await advanceToSourceRevision(active.record, active.record.revision + 1, "progress");
+  const noted = await advanceToSourceRevision(active.record, active.record.revision + 1, "progress");
+  const evidenceOnly = fixtureContent("Story", story.id);
+  evidenceOnly.evidence = fixtureContent("Story", story.id, { complete: true }).evidence;
+  const { record: progressed } = await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", noted.id, "--content", JSON.stringify(evidenceOnly)]);
   const current = await materializeWorkspace(fixture.workspace);
   const resolve = (state, revision = progressed.revision) => resolvePackDispatchContext(state, binding, story.id, revision);
   const rebound = resolve(current);
@@ -349,6 +352,18 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   assert.equal(resolve(current).digest, rebound.digest);
   assert.throws(() => resolve(current, story.revision));
   assert.throws(() => resolve({ ...current, events: [] }));
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--title", "Restricted parent scope"]);
+  const restricted = await materializeWorkspace(fixture.workspace);
+  assert.throws(() => resolve(restricted), /source reference/);
+  const tightened = structuredClone(current);
+  const parent = tightened.work.find(item => item.id === epic223.id);
+  parent.revision++;
+  parent.extensions["advisory:work-content"] = { required: false, value: {
+    ...fixtureContent("Epic", parent.id), constraints: ["Read only"], details: { interfaces: "Read", deliverables: "Report" },
+  } };
+  tightened.events.push({ payload: { record: parent } });
+  assert.throws(() => resolve(tightened), /source reference/);
+  assert.throws(() => resolve({ ...current, events: current.events.filter(e => e.payload.record?.id !== epic223.id) }));
   const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
   extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
   for (const change of [{ extensions }, { status: "blocked" }, { title: "Changed task" }, { involvedProjects: [] }]) {
