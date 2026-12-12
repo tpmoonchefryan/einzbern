@@ -883,7 +883,7 @@ test("execution evidence is usable from the archive with product source denied a
   assert.ok(skillEntry, "the canonical helper Skill is a member of this exact archive");
   const skill = await readFile(join(tree, "skill", BRAND.helper.id, "SKILL.md"), "utf8");
   assert.deepEqual(Buffer.from(skill, "utf8"), skillEntry.bytes, "the installed Skill read comes from this archive's member bytes");
-  assert.match(skill, /execution-evidence --from-file <json>/);
+  assert.match(skill, /`execution-evidence`/);
   assert.doesNotMatch(skill, /scripts\/review-evidence\.mjs/);
   assert.match(skill, /specs\/dispatch-admission-evidence-v1\.md/);
   const format = await readFile(join(tree, "specs/dispatch-admission-evidence-v1.md"), "utf8");
@@ -901,6 +901,8 @@ test("execution evidence is usable from the archive with product source denied a
     assert.equal(run.status, 0, run.stderr);
     const command = JSON.parse(run.stdout).commands.find(entry => entry.name === "execution-evidence");
     assert.equal(command.mutates, false);
+    assert.equal(command.flags[0].name, "from-file");
+    assert.equal(command.flags[0].required, true);
     assert.match(command.flags[0].valueShape, /handoff, hostResult/);
   }
   for (const name of ["associated", "refused", "mismatch", "unavailable"]) {
