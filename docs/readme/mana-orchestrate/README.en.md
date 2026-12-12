@@ -17,15 +17,15 @@ The Grail grants wishes; Mana Orchestrate makes the mana flow to the right place
 
 ---
 
-It is the skill that brings Einzbern into Claude Code, Codex, Kiro, Antigravity, OpenCode and DeepSeek Harness. Einzbern is project memory for these hosts: work items, knowledge, and minutes appear in front of the model before the prompt that needs them. Mana is the memory in circulation; orchestrate is directing when it flows where. This skill tells the model when to call which engine feature, and it carries the install wizard.
+It is the skill that brings Einzbern into Claude Code, Codex, Kiro, Antigravity, OpenCode and DeepSeek Harness. Einzbern is project memory for these hosts: work items, knowledge, and minutes appear in front of the model before the prompt that needs them. Mana is the memory in circulation; orchestrate is directing when it flows where.
 
 ## It does three things
 
 **Brings Einzbern in.** You tell your host "install Einzbern" and the wizard takes over: one screen of questions, one confirmation, engine downloaded and verified, hook wired, detected hosts configured in one pass.
 
-**Tells the model when to do what.** One navigation table: recall before starting, write results back to the work item when done, record decisions as minutes, write lessons as cards. The engine generates the table for its own version, so every verb the model reads matches one in the engine.
+Mana describes engine features and calls. The engine returns the next step for the current host and action.
 
-**Holds nothing of its own.** No data, no rules, no configuration. Memory lives in the shared `Ether` library under a parent you choose; projects are separated by project identity, and existing project `.ether` libraries remain usable. Principles and variables live in Atelier, a magus's workshop, here the local management page. The skill is only that table and that wizard.
+**Holds nothing of its own.** No data, no rules, no configuration. Memory lives in the shared `Ether` library under a parent you choose; projects are separated by project identity, and existing project `.ether` libraries remain usable. Principles and variables live in Atelier, a magus's workshop, here the local management page.
 
 ## Install
 
@@ -86,7 +86,7 @@ Discovering a host directory and writing config files does **not** prove that na
 | Host | Config & skill wiring | Readiness boundary |
 | :--- | :--- | :--- |
 | **Claude Code** | `setup` writes native hooks and `~/.claude/skills` copy; keeps single-conversation native path. | Verify live hook execution with `doctor` and `log/hook.ndjson`. |
-| **Codex** | `setup` writes hooks and `~/.agents/skills` copy; new implementation uses one user-confirmed Economy root, with peer receipts reserved for existing in-flight recovery. | Local file checks do not prove native admission; dispatch requires a live `--codex-admission` observation from the owning App Server. |
+| **Codex** | `setup` writes hooks and `~/.agents/skills` copy | Local file checks do not prove native admission; dispatch requires a live `--codex-admission` observation from the owning App Server. |
 | **DeepSeek Harness** | `~/.agents/skills` copy; pre-prompt recall runs via the `dsh-mana-orchestrate` plugin inside DSH (`setup` does not edit DSH profiles). | `doctor` inspects profiles read-only; plugin installation and launcher path are configured in DSH. |
 | **Kiro (CLI / IDE)** | Selected only when an existing global or project Kiro config directory is present; `setup` manages standalone Hooks and Skill copy without installing Kiro. | Config or CLI presence does not prove an IDE hook ran or CLI dispatch is ready. |
 | **Antigravity** | Selected only when an existing Antigravity config directory or project `.agents/hooks.json` is present; `setup` manages the `"einzbern"` hook group and global Skill copy without installing Antigravity. | Writing the hook group does not prove native hook execution or swarm dispatch readiness. |
@@ -94,28 +94,23 @@ Discovering a host directory and writing config files does **not** prove that na
 
 ## Once it is in
 
-You work as usual. Before every prompt, the host hands it to the engine for one lookup; strongly relevant headlines enter the context, otherwise nothing happens. The model records at the right moments, following the navigation table. To look or change anything, open Atelier.
+To look or change anything, open Atelier.
+
+Check the current user's status with `user-switch --action status`. Use `user-switch --action enable` to re-enable Einzbern or `user-switch --action disable` to disable it. For execution guidance, replace HOST in `guide --host HOST --action execute` with the current host.
+
+Use `machine-settings-set --key execution.ignoreTiers --value true --at UTC` to ignore tiers, replacing UTC with the current UTC timestamp. The host and model can choose a model and work in the current session or delegate as needed. Set the value to `false` to restore configured tiers.
+
+Confirming scope creates no conversation. Only when the user explicitly selects `--economy-root true` does one Economy root bound to the project and authorized scope coordinate work, integrate results and oversee independent INIT acceptance. Authorization, hard concurrency limits and in-flight peer handoff and recovery still apply.
 
 ## How we reduce your usage
 
-> **The Codex single-root implementation workflow is available.** After the user confirms a new Economy root bound to the project and work scope, that root owns dispatch, waiting, interruption continuation, integration, native terminal-result handling and independent INIT acceptance. Other hosts retain their native paths. The figures below describe a historical two-conversation Codex sample from 2026-10-31; they are not a forecast for the current flow or fixed quota savings.
+> The costs below come from a historical two-conversation sample dated 2026-10-31. They do not predict current costs.
 
 Long-running tasks consume resources beyond writing code. Dispatch, continuation after a wait, state recovery, log reads and receiving subagent results can all make the model process context repeatedly. Einzbern and Mana Orchestrate control these costs through task allocation, batch boundaries and context scope.
 
-- **Choose a model category for the task.** Planning, complex judgment and independent acceptance start in the main category; bounded execution and routine coordination use the configured economy category. The host policy selects the actual model and reasoning effort, without a fixed model binding.
 - **Work toward a whole-batch goal.** After decomposition, group work by dependency. Workers complete their assigned tasks; acceptance and issue handling take place together at the end of the batch, reducing repeated completion, dispatch and acceptance exchanges for individual items.
 - **Read only what is needed.** Issues and evidence stay in the batch records. The main conversation receives the results and evidence locations needed for decisions; large files, logs and plans are read as excerpts.
 - **Include every role in the cost.** Count the main conversation, economy coordination conversations and workers together, including failures, retries and reporting. A reduction in main-conversation usage must be assessed against total workflow usage.
-
-### Different hosts use different coordination paths
-
-| Host | Approach | Optimization focus and evidence |
-| :--- | :--- | :--- |
-| **Codex Desktop: one confirmed Economy root** | After confirmation of project and work scope, one Economy root implements and integrates the batch, dispatches workers, waits and resumes after interruptions, processes native terminal results, and directs independent INIT acceptance. A bounded Main child is for a real technical decision only. | The cost figures below came from a historical two-conversation path. They describe that sample, not the current single-root flow. |
-| **Claude Code: native path retained** | One main conversation coordinates worker subagents using the host's background execution and completion notifications. | Native notifications return results. Further optimization focuses on model categories, scheduled wakeups, returned content and acceptance cadence. Current samples do not establish a general need for a separate coordination conversation. |
-| **DeepSeek Harness: native path retained** | One main conversation uses runtime-managed subagents; the Mana Orchestrate plugin provides memory integration and bridge deduplication. | The runtime handles completion notifications and resource cleanup. Historical logs already show multiple returns coalesced into one main-conversation response. Further optimization depends on actual models and the share of coordination costs. |
-
-New Codex implementation starts only after the user confirms creating one Economy root bound to the project and authorized work scope; explicit consent for that same binding can be reused. Engine library/project/work IDs are separate from Codex App Server `projectId`. For an existing Code Desktop project, keep native `thread/start` `projectId` null or omitted and do not create an App Server project. Retain the raw thread/start request/response and, when needed, a correlated same-ID thread/read cwd result before binding its exact returned root thread ID to the Engine scope. The root owns implementation, dispatch, bounded waits, interruption continuation, integration, native terminal processing and independent INIT acceptance. It resolves Economy from current device policy and may dispatch one bounded Main child only for a real technical decision. New work needs no standing Main/Economy pair or keepalive; peer-specific receipts and recovery apply only to existing in-flight work. Every dispatch still checks the live Pack assignment and capacity, authorization, source scope, configured policy and actual host capacity, and retains raw native returns. Report actual model, effort and tier only from host readback. After the native handoff receipt confirms the Economy root accepted the project and work binding, the splitting conversation exits and stops polling; the Economy root continues through independent INIT acceptance. Resolve Main and Economy separately from the current effective category configuration.
 
 The model performs this orchestration through host-supported tools. The engine records batches and receipts; it does not create conversations, dispatch work or send messages on its own.
 
@@ -204,8 +199,8 @@ Same version number as Einzbern, same release. Currently {{version}}. This READM
 
 ## What is inside
 
-- `SKILL.md`: the navigation table and the three-step routine. Everyday sessions load only this file.
-- `references/`: the wizard text for install, restore, update, migrate, uninstall, and health check. Loaded only during installation.
+- `SKILL.md` — Mana describes engine features and calls. The engine returns the next step for the current host and action.
+- `references/`: the wizard text for install, restore, update, migrate, uninstall, and health check.
 
 ## Full documentation
 

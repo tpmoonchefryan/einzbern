@@ -17,15 +17,15 @@ Le Graal exauce les vœux ; Mana Orchestrate fait couler le mana au bon endroit,
 
 ---
 
-C'est le skill qui amène Einzbern dans Claude Code, Codex, Kiro, Antigravity, OpenCode et DeepSeek Harness. Einzbern est la mémoire de projet de ces hôtes : éléments de travail, connaissances et comptes rendus apparaissent devant le modèle avant le prompt qui en a besoin. Le mana est la mémoire en circulation ; orchestrer, c'est décider quand elle coule et vers où. Ce skill apprend au modèle quand appeler quelle fonction du moteur, et embarque l'assistant d'installation.
+C'est le skill qui amène Einzbern dans Claude Code, Codex, Kiro, Antigravity, OpenCode et DeepSeek Harness. Einzbern est la mémoire de projet de ces hôtes : éléments de travail, connaissances et comptes rendus apparaissent devant le modèle avant le prompt qui en a besoin. Le mana est la mémoire en circulation ; orchestrer, c'est décider quand elle coule et vers où.
 
 ## Il fait trois choses
 
 **Il fait entrer Einzbern.** Vous dites à votre hôte « installe Einzbern » et l'assistant prend la main : un écran de questions, une confirmation, moteur téléchargé et vérifié, hook branché, hôtes détectés configurés en une passe.
 
-**Il dit au modèle quand faire quoi.** Une table de navigation : rappeler la mémoire avant de commencer, reporter le résultat dans l'élément de travail une fois fini, noter les décisions en comptes rendus, écrire les leçons en cartes. Le moteur génère la table pour sa propre version, si bien que chaque verbe lu par le modèle correspond à un verbe du moteur.
+Mana présente les fonctions du moteur et les appels disponibles. Le moteur indique la suite selon l’hôte et l’action.
 
-**Il ne détient rien.** Ni données, ni règles, ni configuration. La mémoire vit dans la bibliothèque partagée `Ether`, sous un dossier parent choisi par l’utilisateur ; les projets sont séparés par leur identité et les bibliothèques de projet `.ether` existantes restent utilisables. Les principes et les variables vivent dans Atelier, l’atelier d’un mage, ici la page de gestion locale. Le skill n’est que cette table et cet assistant.
+**Il ne détient rien.** Ni données, ni règles, ni configuration. La mémoire vit dans la bibliothèque partagée `Ether`, sous un dossier parent choisi par l’utilisateur ; les projets sont séparés par leur identité et les bibliothèques de projet `.ether` existantes restent utilisables. Les principes et les variables vivent dans Atelier, l’atelier d’un mage, ici la page de gestion locale.
 
 ## Installation
 
@@ -86,7 +86,7 @@ Découvrir un répertoire hôte et écrire ses fichiers de configuration ne prou
 | Hôte | Configuration et câblage du skill | Limite de disponibilité |
 | :--- | :--- | :--- |
 | **Claude Code** | `setup` écrit les hooks natifs et la copie `~/.claude/skills` ; conserve le parcours natif à conversation unique. | Vérifiez l'exécution réelle des hooks avec `doctor` et `log/hook.ndjson`. |
-| **Codex** | `setup` écrit les hooks et la copie `~/.agents/skills` ; le nouveau travail utilise une seule racine Economy confirmée par l'utilisateur, les reçus peer servant uniquement à reprendre les travaux déjà en cours. | Les vérifications locales ne prouvent pas l'admission native ; la délégation requiert une observation `--codex-admission` en direct de l'App Server propriétaire. |
+| **Codex** | `setup` écrit les hooks et la copie `~/.agents/skills` | Les vérifications locales ne prouvent pas l'admission native ; la délégation requiert une observation `--codex-admission` en direct de l'App Server propriétaire. |
 | **DeepSeek Harness** | Copie `~/.agents/skills` ; le rappel avant prompt passe par le plugin `dsh-mana-orchestrate` dans DSH (`setup` ne modifie pas les profils DSH). | `doctor` inspecte les profils en lecture seule ; l'installation du plugin et le chemin du lanceur se configurent dans DSH. |
 | **Kiro (CLI / IDE)** | Sélectionné uniquement lorsqu'un répertoire Kiro global ou projet existe déjà ; `setup` gère les Hooks autonomes et la copie du skill sans installer Kiro. | La présence de la config ou du CLI ne prouve pas l'exécution d'un hook IDE ni la disponibilité CLI. |
 | **Antigravity** | Sélectionné uniquement lorsqu'un répertoire Antigravity ou `.agents/hooks.json` existe déjà ; `setup` gère le groupe `"einzbern"` et la copie globale du skill sans installer Antigravity. | Écrire le groupe de hooks ne prouve pas l'exécution native ni la disponibilité de la délégation en essaim. |
@@ -94,28 +94,23 @@ Découvrir un répertoire hôte et écrire ses fichiers de configuration ne prou
 
 ## Une fois en place
 
-Vous travaillez comme d'habitude. Avant chaque prompt, l'hôte le confie au moteur pour une recherche ; les titres fortement liés entrent dans le contexte, sinon il ne se passe rien. Le modèle note aux bons moments, en suivant la table de navigation. Pour voir ou changer quelque chose, ouvrez Atelier.
+Pour voir ou changer quelque chose, ouvrez Atelier.
+
+Consultez l’état de l’utilisateur courant avec `user-switch --action status`. Utilisez `user-switch --action enable` pour réactiver Einzbern ou `user-switch --action disable` pour le désactiver. Pour obtenir les consignes d’exécution, remplacez HOST dans `guide --host HOST --action execute` par l’hôte courant.
+
+Pour ignorer les paliers, utilisez `machine-settings-set --key execution.ignoreTiers --value true --at UTC` en remplaçant UTC par l’horodatage UTC actuel. L’hôte et le modèle peuvent choisir un modèle et terminer le travail dans la conversation en cours ou déléguer au besoin. La valeur `false` rétablit les paliers configurés.
+
+Confirmer le périmètre ne crée aucune conversation. Seul le choix explicite de `--economy-root true` par l’utilisateur confie la coordination, l’intégration et le suivi de la validation indépendante de l’INIT à une racine Economy liée au projet et au périmètre autorisé. Les autorisations, les limites strictes de concurrence et les procédures de transfert et de reprise des travaux peer en cours restent en vigueur.
 
 ## Comment nous réduisons votre consommation
 
-> **Le workflow Codex à racine unique est disponible.** Après confirmation par l'utilisateur d'une nouvelle racine Economy liée au projet et au périmètre de travail, cette conversation prend en charge la délégation, l'attente, la reprise après interruption, l'intégration, le traitement des résultats natifs terminaux et l'acceptation INIT indépendante. Les autres hôtes conservent leurs parcours natifs. Les chiffres ci-dessous décrivent un échantillon historique Codex à deux conversations du 2026-10-31 ; ils ne prévoient pas les résultats du workflow actuel et ne garantissent aucune économie fixe.
+> Les coûts ci-dessous proviennent d’un échantillon historique de deux conversations du 2026-10-31. Ils ne permettent pas de prévoir les coûts actuels.
 
 Les tâches longues consomment des ressources au-delà de l'écriture du code. La délégation, la reprise après une attente, la récupération de l'état, la lecture des journaux et la réception des résultats des sous-agents peuvent toutes amener le modèle à traiter le contexte à répétition. Einzbern et Mana Orchestrate contrôlent ces coûts par la répartition des tâches, les limites des lots et le périmètre du contexte.
 
-- **Choisir la catégorie de modèle selon la tâche.** La planification, les jugements complexes et l'acceptation indépendante commencent au palier principal ; l'exécution bien délimitée et la coordination courante utilisent le palier économique configuré. La politique de l'hôte détermine le modèle et l'effort de raisonnement effectifs, sans imposer un modèle fixe.
 - **Exécuter un objectif par lot entier.** Après le découpage, les tâches sont regroupées selon leurs dépendances. Les agents exécutants terminent leur travail ; l'acceptation et le traitement des problèmes sont regroupés en fin de lot, ce qui réduit les échanges répétés de clôture, de délégation et d'acceptation pour chaque élément.
 - **Ne lire que le nécessaire.** Les problèmes et les preuves restent dans les dossiers du lot. La conversation principale reçoit les résultats et les emplacements des preuves utiles à ses décisions ; les gros fichiers, journaux et plans sont lus par extraits.
 - **Compter tous les rôles dans le coût.** La conversation principale, les conversations de coordination économique et les agents exécutants sont comptés ensemble, échecs, nouvelles tentatives et retours compris. Une baisse de consommation de la conversation principale s'évalue au regard du workflow entier.
-
-### Une coordination adaptée à chaque hôte
-
-| Hôte | Méthode | Objectif d'optimisation et éléments observés |
-| :--- | :--- | :--- |
-| **Codex Desktop : une racine Economy confirmée** | Après confirmation du projet et du périmètre, une racine Economy implémente et intègre le lot, délègue aux agents, reprend après interruption, traite les résultats natifs terminaux et dirige l'acceptation INIT indépendante. Une conversation Main bornée ne sert qu'à une véritable décision technique. | Les chiffres ci-dessous proviennent d'un ancien parcours à deux conversations. Ils décrivent cet échantillon, pas le workflow actuel à racine unique. |
-| **Claude Code : parcours natif conservé** | Une seule conversation principale coordonne les sous-agents exécutants avec l'exécution en arrière-plan et les notifications de fin de l'hôte. | Les notifications natives ramènent les résultats. Les optimisations portent ensuite sur les catégories de modèles, les réveils programmés, le contenu retourné et le rythme d'acceptation. Les échantillons actuels ne démontrent pas un besoin général de conversation de coordination distincte. |
-| **DeepSeek Harness : parcours natif conservé** | Une seule conversation principale utilise les sous-agents gérés par le runtime ; le plugin Mana Orchestrate assure l'intégration de la mémoire et la déduplication du pont. | Le runtime gère les notifications de fin et la libération des ressources. Les journaux historiques montrent déjà plusieurs retours regroupés dans une seule réponse principale. Les optimisations supplémentaires s'évaluent selon les modèles réels et la part du coût de coordination. |
-
-Le nouveau travail Codex commence uniquement après confirmation par l'utilisateur de la création d'une racine Economy liée au projet et au périmètre autorisé ; un accord explicite portant sur le même lien peut être réutilisé. Les identifiants Engine library/project/work sont distincts du `projectId` de Codex App Server. Pour le projet Code Desktop existant, gardez le `projectId` natif de `thread/start` à null ou omettez-le ; ne créez pas de projet App Server. Conservez la requête/réponse brute `thread/start` et, si nécessaire, le cwd du même thread dans `thread/read` avant de lier l'ID exact à la portée Engine. Cette racine prend en charge l'implémentation, la délégation, les attentes bornées, la reprise après interruption, l'intégration, les résultats natifs terminaux et l'acceptation INIT indépendante. Elle résout Economy selon la politique actuelle de l'appareil et peut déléguer à un seul agent Main borné uniquement pour une décision technique réelle. Aucun binôme Main/Economy permanent ni keepalive n'est requis pour un nouveau travail ; la récupération peer s'applique uniquement aux travaux déjà en cours. Chaque délégation conserve les contrôles Pack actif, autorisation, périmètre source, politique configurée, capacité réelle et preuves natives brutes. Ne rapportez modèle, effort et tier réels qu'après lecture native de l'hôte. Dès que le reçu natif confirme que la racine Economy a accepté le périmètre du projet et du travail, la conversation de découpage se termine et cesse toute interrogation ; la racine Economy continue jusqu’à l’acceptation INIT indépendante. Les catégories Main et Economy sont résolues séparément selon la configuration effective actuelle.
 
 Le modèle réalise cette orchestration avec les outils de l'hôte. Le moteur enregistre les lots et les reçus ; il ne crée pas lui-même de conversations, ne délègue pas de tâches et n'envoie pas de messages.
 
@@ -204,8 +199,8 @@ Même numéro de version qu'Einzbern, même release. Actuellement {{version}}. C
 
 ## Ce qu'il contient
 
-- `SKILL.md` : la table de navigation et la routine en trois temps. Les sessions ordinaires ne chargent que ce fichier.
-- `references/` : les textes de l'assistant pour l'installation, la restauration, la mise à jour, la migration, la désinstallation et le bilan de santé. Chargés seulement pendant l'installation.
+- `SKILL.md` — Mana présente les fonctions du moteur et les appels disponibles. Le moteur indique la suite selon l’hôte et l’action.
+- `references/` : les textes de l'assistant pour l'installation, la restauration, la mise à jour, la migration, la désinstallation et le bilan de santé.
 
 ## Documentation complète
 

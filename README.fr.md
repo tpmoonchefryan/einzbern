@@ -70,7 +70,7 @@ Einzbern suit ce principe. Il n'impose que deux choses : un élément de travail
 
 > Carte : le bouton du DS a besoin de appearance: none sous Safari, sinon les coins arrondis disparaissent.
 
-**Les variables.** Le tableau des paliers de modèles par hôte, l'adresse du design system du projet, et les paires clé-valeur que vous définissez vous-même. Elles sont rendues dans AGENTS.md : si vous y écrivez « l'implémentation utilise le palier principal », Claude Code et Codex traduisent chacun vers leur propre modèle.
+**Les variables.** Les variables comprennent l’adresse du système de conception, les valeurs personnalisées et les paliers de modèles par hôte. Ignorer les paliers préserve les autres variables.
 
 ## Comment cela arrive devant le modèle
 
@@ -107,11 +107,9 @@ La plupart des solutions de mémoire sont un magasin de vecteurs ou une pile de 
 | La façon de travailler du modèle | Pas l'affaire du plugin | Non policée ; sept principes, désactivés par défaut, choisis projet par projet |
 | L'enregistrement peut-il être falsifié | Oui | Une chaîne de hachage en ajout seul ; modifiez une entrée et tout ce qui suit cesse de correspondre |
 
-Les variables sont l'autre moitié qui le distingue : le tableau des paliers de modèles par hôte, l'adresse du design system, vos propres paires clé-valeur, tous édités dans Atelier et rendus dans AGENTS.md, si bien qu'un même texte de règle se traduit sur chaque hôte vers ses propres modèles.
-
 ## Installation
 
-Einzbern arrive par un skill : Mana Orchestrate. Le mana est la mémoire en circulation ; orchestrer, c'est décider quand elle coule et vers où. Ce skill apprend au modèle quand appeler quelle fonction du moteur, et embarque l'assistant d'installation.
+Mana Orchestrate présente les fonctions du moteur et les appels disponibles. Le moteur indique la suite selon l’hôte et l’action.
 
 Installez-le avec la commande skills :
 
@@ -153,13 +151,11 @@ Il y a sept principes intégrés, appelés Command Spells, les sceaux de command
 
 C'est ainsi qu'Einzbern se développe lui-même, et c'est l'usage que nous suggérons. Vous pouvez n'en adopter qu'une couche.
 
-**Deux conversations.** Une conversation de conception, sur le palier phare, discute la direction avec vous, enregistre les décisions en comptes rendus et découpe le travail en Initiative, Epic et Story dans Ether. Une conversation d'implémentation, sur le palier principal, lit les Stories dans Ether et n'écrit aucun code : elle délègue, enregistre, exécute les portes et rend compte.
+Consultez l’état de l’utilisateur courant avec `user-switch --action status`. Utilisez `user-switch --action enable` pour réactiver Einzbern ou `user-switch --action disable` pour le désactiver. Pour obtenir les consignes d’exécution, remplacez HOST dans `guide --host HOST --action execute` par l’hôte courant.
 
-**Un lot à la fois.** La conversation d'implémentation envoie un sous-agent du palier économique découper d'un coup toutes les Stories de l'Initiative en Subtasks, chacune nommant les fichiers touchés et ses dépendances. Puis elle forme des paquets par dépendance et chevauchement de fichiers : les Subtasks liées vont dans un même paquet, dans l'ordre ; les indépendantes forment chacune leur paquet. Chaque paquet reçoit un sous-agent du palier économique qui travaille dans son propre worktree git, en parallèle, et se retire une fois le paquet fini. Quand tous les paquets sont finis, un sous-agent d'intégration les fusionne dans l'ordre des dépendances ; les portes tournent une fois et l'acceptation a lieu une fois en fin de lot, et les défauts sont repris par lot.
+Pour ignorer les paliers, utilisez `machine-settings-set --key execution.ignoreTiers --value true --at UTC` en remplaçant UTC par l’horodatage UTC actuel. L’hôte et le modèle peuvent choisir un modèle et terminer le travail dans la conversation en cours ou déléguer au besoin. La valeur `false` rétablit les paliers configurés.
 
-**Les quatre principes de l'époque activés.** Fonctionnement autonome : les actions réversibles se font simplement. Traitement par lots : les rouges sont notés, pas corrigés sur-le-champ, et traités une fois en fin de lot. Commandes sans surveillance : aucune forme de commande qui déclenche une boîte de confirmation. Rapport silencieux : on rend compte seulement quand tout est terminé ou que tout ce qui reste est bloqué.
-
-**Vous n'apparaissez qu'à deux moments.** Pour décider dans la conversation de conception, et pour lire un rapport quand la conversation d'implémentation clôt un lot, avec chaque point en attente de votre décision listé d'un coup, accompagné d'une recommandation.
+Confirmer le périmètre ne crée aucune conversation. Seul le choix explicite de `--economy-root true` par l’utilisateur confie la coordination, l’intégration et le suivi de la validation indépendante de l’INIT à une racine Economy liée au projet et au périmètre autorisé. Les autorisations, les limites strictes de concurrence et les procédures de transfert et de reprise des travaux peer en cours restent en vigueur.
 
 ### Abonnements et paliers de modèles (au 2026-09-26)
 
@@ -180,7 +176,7 @@ Plus de parallélisme n'est pas toujours mieux ; quand le quota s'épuise, il do
 | quota.weeklyParallelOffPercent | 95 | À ce pourcentage du quota hebdomadaire, le plafond de sous-agents parallèles tombe à 1 |
 | quota.weeklyWaitPercent | non défini | Pas de seuil d'attente sur le quota hebdomadaire ; il ne s'applique que si vous le définissez |
 
-Le tableau ci-dessous conserve un exemple de configuration des modèles ; ce ne sont ni des valeurs par défaut ni des associations fixes du workflow. Les modèles et l'effort de raisonnement effectifs dépendent du models.tiers que vous maintenez dans Atelier.
+Voici un exemple de configuration avec `models.tiers` activé.
 
 | Hôte | Phare | Principal | Économique |
 |---|---|---|---|
@@ -189,24 +185,13 @@ Le tableau ci-dessous conserve un exemple de configuration des modèles ; ce ne 
 
 ## Comment nous réduisons votre consommation
 
-> **Le workflow Codex à racine unique est disponible.** Après confirmation par l'utilisateur d'une nouvelle racine Economy liée au projet et au périmètre autorisé, cette racine prend en charge la délégation, l'attente, la reprise après interruption, l'intégration, les résultats natifs terminaux et l'acceptation INIT indépendante. Les chiffres ci-dessous décrivent un ancien échantillon à deux conversations ; ils ne prévoient pas le workflow actuel et ne garantissent aucune économie fixe.
+> Les coûts ci-dessous proviennent d’un échantillon historique de deux conversations du 2026-10-31. Ils ne permettent pas de prévoir les coûts actuels.
 
 Les tâches longues consomment des ressources au-delà de l'écriture du code. La délégation, la reprise après une attente, la récupération de l'état, la lecture des journaux et la réception des résultats des sous-agents peuvent toutes amener le modèle à traiter le contexte à répétition. Einzbern et Mana Orchestrate contrôlent ces coûts par la répartition des tâches, les limites des lots et le périmètre du contexte.
 
-- **Choisir la catégorie de modèle selon la tâche.** La planification, les jugements complexes et l'acceptation indépendante commencent au palier principal ; l'exécution bien délimitée et la coordination courante utilisent le palier économique configuré. La politique de l'hôte détermine le modèle et l'effort de raisonnement effectifs, sans imposer un modèle fixe.
 - **Exécuter un objectif par lot entier.** Après le découpage, les tâches sont regroupées selon leurs dépendances. Les agents exécutants terminent leur travail ; l'acceptation et le traitement des problèmes sont regroupés en fin de lot, ce qui réduit les échanges répétés de clôture, de délégation et d'acceptation pour chaque élément.
 - **Ne lire que le nécessaire.** Les problèmes et les preuves restent dans les dossiers du lot. La conversation principale reçoit les résultats et les emplacements des preuves utiles à ses décisions ; les gros fichiers, journaux et plans sont lus par extraits.
 - **Compter tous les rôles dans le coût.** La conversation principale, les conversations de coordination économique et les agents exécutants sont comptés ensemble, échecs, nouvelles tentatives et retours compris. Une baisse de consommation de la conversation principale s'évalue au regard du workflow entier.
-
-### Une coordination adaptée à chaque hôte
-
-| Hôte | Méthode | Objectif d'optimisation et éléments observés |
-| :--- | :--- | :--- |
-| **Codex Desktop : une racine Economy confirmée** | Après confirmation du projet et du périmètre, une seule racine Economy implémente et intègre le lot, délègue aux agents, reprend après interruption, traite les résultats natifs terminaux et dirige l'acceptation INIT indépendante. Une conversation Main bornée ne sert qu'à une vraie décision technique. | Les chiffres proviennent d'un ancien parcours à deux conversations. Ils décrivent cet échantillon, pas le workflow actuel à racine unique. |
-| **Claude Code : parcours natif conservé** | Une seule conversation principale coordonne les sous-agents exécutants avec l'exécution en arrière-plan et les notifications de fin de l'hôte. | Les notifications natives ramènent les résultats. Les optimisations portent ensuite sur les catégories de modèles, les réveils programmés, le contenu retourné et le rythme d'acceptation. Les échantillons actuels ne démontrent pas un besoin général de conversation de coordination distincte. |
-| **DeepSeek Harness : parcours natif conservé** | Une seule conversation principale utilise les sous-agents gérés par le runtime ; le plugin Mana Orchestrate assure l'intégration de la mémoire et la déduplication du pont. | Le runtime gère les notifications de fin et la libération des ressources. Les journaux historiques montrent déjà plusieurs retours regroupés dans une seule réponse principale. Les optimisations supplémentaires s'évaluent selon les modèles réels et la part du coût de coordination. |
-
-Les nouveaux travaux Codex utilisent une racine Economy confirmée par l'utilisateur. Les identifiants Engine library/project/work sont distincts du `projectId` de Codex App Server. Pour le projet Code Desktop existant, gardez le `projectId` natif de `thread/start` à null ou omettez-le ; ne créez pas de projet App Server. Conservez la requête/réponse brute `thread/start` et, si nécessaire, la preuve cwd corrélée du même thread `thread/read` avant de lier son ID exact à la portée Engine. Les réglages appareil existants `execution.codexDualConversation` (`true` par défaut) et `execution.codexAllowNonCoordinatorPolling` (`false` par défaut) gardent leur rôle pour les pairs historiques ; ils ne remplacent pas la portée native enfant, plus étroite, de la racine enregistrée. Les catégories principale et économique sont obligatoires. La catégorie phare est facultative. Dès que le reçu natif confirme que la racine Economy a accepté le périmètre du projet et du travail, la conversation de découpage se termine et cesse toute interrogation ; la racine Economy continue jusqu’à l’acceptation INIT indépendante. Les catégories Main et Economy sont résolues séparément selon la configuration effective actuelle.
 
 Le modèle réalise cette orchestration avec les outils de l'hôte. Le moteur enregistre les lots et les reçus ; il ne crée pas lui-même de conversations, ne délègue pas de tâches et n'envoie pas de messages.
 

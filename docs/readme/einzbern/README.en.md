@@ -70,7 +70,7 @@ Work items, knowledge, minutes, and variables are the mana flowing through this 
 
 > Card: the DS button needs appearance: none on Safari, or the rounded corners are lost.
 
-**Variables.** The model tier table per host, the project's design system address, and key-value pairs you define yourself. They are rendered into AGENTS.md, so when you write "implementation uses the main tier" in AGENTS.md, Claude Code and Codex each resolve it to their own model.
+**Variables.** Variables include the design system URL, custom values and optional host model tiers. Other variables remain available when tiers are ignored.
 
 ## How it reaches the model
 
@@ -107,11 +107,9 @@ Most memory solutions are a vector store or a stack of notes: they save fragment
 | How the model works | Not the plugin's concern | Not policed; seven principles, off by default, chosen per project |
 | Can the record be tampered with | Yes | An append-only hash chain; change one entry and everything after it stops matching |
 
-Variables are the other half that sets it apart: the model tier table per host, the design system address, your own key-value pairs, all edited in Atelier and rendered into AGENTS.md, so one rule text resolves on each host to its own models.
-
 ## Install
 
-Einzbern arrives through a skill: Mana Orchestrate. Mana is the memory in circulation; orchestrate is directing when it flows where. The skill teaches the model when to call which engine feature, and it carries the install wizard.
+Mana Orchestrate describes engine features and calls. The engine returns the next step for the current host and action.
 
 Install it with the skills command:
 
@@ -153,13 +151,11 @@ There are seven built-in principles, called Command Spells, the commands a Serva
 
 This is how Einzbern develops itself, and the usage we suggest. You can adopt any one layer alone.
 
-**Codex implementation.** Use a design conversation to discuss direction and record decisions when needed; it is not a standing Main peer for implementation. After the user confirms the new-conversation intent, project and authorized work scope, start one Economy-class root bound to that project and scope. The root implements and integrates the work, owns worker dispatch, bounded waits, interruption continuation and native terminal-result processing, and directs independent INIT acceptance. It resolves Economy from current device policy and may dispatch one bounded Main child only for a real technical decision. New work requires no standing Main/Economy pair or keepalive.
+Check the current user's status with `user-switch --action status`. Use `user-switch --action enable` to re-enable Einzbern or `user-switch --action disable` to disable it. For execution guidance, replace HOST in `guide --host HOST --action execute` with the current host.
 
-**One batch at a time.** The Economy root decomposes the Initiative's Stories into Subtasks, each naming its files and dependencies, then groups related work by dependency and file overlap. It dispatches bounded implementation workers in isolated worktrees, waits for their native tasks and retains raw results. The root integrates completed packages in dependency order and runs the required gates. After all Epics are ready, it dispatches independent INIT validators and processes their native results before reporting acceptance.
+Use `machine-settings-set --key execution.ignoreTiers --value true --at UTC` to ignore tiers, replacing UTC with the current UTC timestamp. The host and model can choose a model and work in the current session or delegate as needed. Set the value to `false` to restore configured tiers.
 
-**All four principles of the time on.** Autonomous operation: reversible actions are simply done. Batch processing: reds are recorded, not fixed on the spot, and handled once at the batch end. Unattended commands: no command forms that raise confirmation dialogs. Silent reporting: report only when everything is done or everything left is blocked.
-
-**Owner touchpoints.** Confirm creation of the new root with its project and authorized work scope; an explicit confirmation for that same binding can be reused. The root continues through acceptance and reports genuine decision requests or its final result.
+Confirming scope creates no conversation. Only when the user explicitly selects `--economy-root true` does one Economy root bound to the project and authorized scope coordinate work, integrate results and oversee independent INIT acceptance. Authorization, hard concurrency limits and in-flight peer handoff and recovery still apply.
 
 ### Subscriptions and model tiers (as of 2026-09-26)
 
@@ -180,7 +176,7 @@ More parallelism is not always better; when the quota runs low it should shrink 
 | quota.weeklyParallelOffPercent | 95 | At this percentage of the weekly quota, the parallel subagent cap drops to 1 |
 | quota.weeklyWaitPercent | unset | No waiting threshold on the weekly quota; it only applies if you set it |
 
-The table below preserves an example model configuration; it is not a set of defaults or workflow bindings. The actual models and reasoning effort are determined by the models.tiers you maintain in Atelier.
+The table illustrates a configuration with `models.tiers` enabled.
 
 | Host | Flagship | Main | Economy |
 |---|---|---|---|
@@ -189,24 +185,13 @@ The table below preserves an example model configuration; it is not a set of def
 
 ## How we reduce your usage
 
-> **The Codex single-root implementation workflow is available.** After the user confirms a new root bound to the project and work scope, one Economy-class conversation owns dispatch, waiting, interruption continuation, integration, native terminal-result handling and independent INIT acceptance. Other hosts retain their native paths. The figures below describe a historical two-conversation Codex sample from 2026-10-31; they are not a forecast for the current flow or fixed quota savings.
+> The costs below come from a historical two-conversation sample dated 2026-10-31. They do not predict current costs.
 
 Long-running tasks consume resources beyond writing code. Dispatch, continuation after a wait, state recovery, log reads and receiving subagent results can all make the model process context repeatedly. Einzbern and Mana Orchestrate control these costs through task allocation, batch boundaries and context scope.
 
-- **Choose a model category for the task.** Planning, complex judgment and independent acceptance start in the main category; bounded execution and routine coordination use the configured economy category. The host policy selects the actual model and reasoning effort, without a fixed model binding.
 - **Work toward a whole-batch goal.** After decomposition, group work by dependency. Workers complete their assigned tasks; acceptance and issue handling take place together at the end of the batch, reducing repeated completion, dispatch and acceptance exchanges for individual items.
 - **Read only what is needed.** Issues and evidence stay in the batch records. The main conversation receives the results and evidence locations needed for decisions; large files, logs and plans are read as excerpts.
 - **Include every role in the cost.** Count the main conversation, economy coordination conversations and workers together, including failures, retries and reporting. A reduction in main-conversation usage must be assessed against total workflow usage.
-
-### Different hosts use different coordination paths
-
-| Host | Approach | Optimization focus and evidence |
-| :--- | :--- | :--- |
-| **Codex Desktop: one confirmed Economy root** | After confirmation of project and work scope, one Economy root implements and integrates the batch, dispatches workers, waits and resumes after interruptions, processes native terminal results, and directs independent INIT acceptance. A bounded Main child is for a real technical decision only. | The cost figures below came from a historical two-conversation path. They describe that sample, not the current single-root flow. |
-| **Claude Code: native path retained** | One main conversation coordinates worker subagents using the host's background execution and completion notifications. | Native notifications return results. Further optimization focuses on model categories, scheduled wakeups, returned content and acceptance cadence. Current samples do not establish a general need for a separate coordination conversation. |
-| **DeepSeek Harness: native path retained** | One main conversation uses runtime-managed subagents; the Mana Orchestrate plugin provides memory integration and bridge deduplication. | The runtime handles completion notifications and resource cleanup. Historical logs already show multiple returns coalesced into one main-conversation response. Further optimization depends on actual models and the share of coordination costs. |
-
-New Codex implementation starts only after the user confirms creating one Economy root bound to the project and authorized work scope; explicit consent for that same binding can be reused. Engine library/project/work IDs are separate from Codex App Server `projectId`. For an existing Code Desktop project, leave native `thread/start` `projectId` null or omitted and do not create an App Server project. Retain the raw thread/start request/response and, when needed, a correlated same-ID thread/read cwd result before binding its exact returned root thread ID to the Engine scope. The root owns implementation, dispatch, bounded waits, interruption continuation, integration, native terminal processing and independent INIT acceptance. It resolves Economy from current device policy and may dispatch one bounded Main child only for a real technical decision. New work needs no standing Main/Economy pair or keepalive; peer-specific receipts and recovery apply only to existing in-flight work. Every dispatch still checks the live Pack assignment and capacity, authorization, source scope, configured policy and actual host capacity, and retains raw native returns. Report actual model, effort and tier only from host readback. After the native handoff receipt confirms the Economy root accepted the project and work binding, the splitting conversation exits and stops polling; the Economy root continues through independent INIT acceptance. Resolve Main and Economy separately from the current effective category configuration.
 
 The model performs this orchestration through host-supported tools. The engine records batches and receipts; it does not create conversations, dispatch work or send messages on its own.
 
