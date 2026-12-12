@@ -168,7 +168,7 @@ import { sameHostSelection, validateHostExecutionRequest } from "./execution-fal
 import type { HostExecutionRequest, HostExecutionDecision } from "./execution-fallback.js";
 import { HOST_NATIVE_PREPARATION_VERSION, validateHostNativePreparation } from "./native-tool-evidence.js";
 import type { HostNativePreparation } from "./native-tool-evidence.js";
-import { bindPackDispatchToNativeArguments, nativeTaskPromptField, packDispatchRequired, resolvePackDispatchContext } from "./pack-dispatch.js";
+import { bindPackDispatchToNativeArguments, nativeTaskPromptField, resolvePackDispatchContext } from "./pack-dispatch.js";
 
 function bindCodexPackTaskName(args: Record<string, unknown>): Record<string, unknown> {
   const name = args.task_name;
@@ -198,9 +198,6 @@ export async function prepareHostNativeDispatch(state: WorkspaceState, requestVa
     request = { ...request, packBinding: { ...request.packBinding, applicationRecovery } };
   } else if (request.packBinding?.applicationRecovery !== undefined) {
     throw new HostExecutionError("Pack application recovery needs its exact prior Codex peer receipt before worker preparation");
-  }
-  if (packDispatchRequired(state, request.action, request.phase) && request.packBinding === undefined) {
-    throw new HostExecutionError("INIT-108 is complete; a new implementation dispatch requires a live Pack assignment and frozen capacity roster");
   }
   const packDispatch = request.packBinding === undefined ? undefined : resolvePackDispatchContext(state, request.packBinding, request.workId, request.workRevision);
   if (request.packBinding !== undefined && tool.peerWorker && request.category !== "economy") throw new HostExecutionError("Codex Pack workers must use the Economy category; the Main conversation remains the coordinator");
@@ -243,6 +240,9 @@ export async function prepareHostNativeDispatch(state: WorkspaceState, requestVa
   const context = packDispatch === undefined ? baseContext : { ...baseContext, packDispatch };
   const decision = context.executionDecision as HostExecutionDecision;
   const executable = executionDecisionEligibility(decision) === "executable" && context.dispatchAdmitted === true;
+  if (executable && request.action === "implementation" && request.phase === "dispatch" && packDispatch === undefined) {
+    throw new HostExecutionError("a new implementation dispatch requires a live Pack assignment and frozen capacity roster");
+  }
   if (executable && !sameHostSelection(tool.selection, decision.requestedSelection)) throw new HostExecutionError("tool request selection differs from the resolved selection; construct arguments for the resolved request, not an invented actual model");
   const requestedAt = new Date().toISOString();
   let argumentsValue = executable && packDispatch !== undefined

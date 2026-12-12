@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import type { PackPlan, PackWorkReference, WorkRecord } from "../../protocol/src/index.js";
+import type { WorkspaceState } from "./workspace.js";
 
 const WORK_ID_PATTERN = /^work:[a-z0-9][a-z0-9._-]{0,127}$/u;
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
@@ -90,4 +92,63 @@ export function normalizeDispatchAdmissionEvidence(value: unknown, { workId = nu
 export function dispatchEvidenceKind(value: unknown): "native-tool" | "process" {
   if (!recordObject(value)) return "process";
   return value.evidenceType === "native-tool" || recordObject(value.record) && recordObject(value.record.attempt) && value.record.attempt.schemaVersion === "tcrn.native-tool-attempt.v1" || recordObject(value.attempt) && value.attempt.schemaVersion === "tcrn.native-tool-attempt.v1" ? "native-tool" : "process";
+}
+
+// Only progress can be discarded. Keep approvals, relations, results and unknown
+// extensions in the comparison so a changed contract still needs a new plan.
+function dispatchScope(work: WorkRecord): string {
+  const { revision, updatedAt, summary, status, scopeDigest, extensions, ...identity } = work;
+  const { "advisory:evidence": evidence, "advisory:evidence-snapshot": snapshot,
+    "advisory:work-content": content, ...scope } = extensions;
+  if (!content || !recordObject(content.value)) return dispatchAdmissionDigest({ identity, scope, content: content ?? null });
+  const { evidence: reports, ...contract } = content.value;
+  return dispatchAdmissionDigest({ identity, scope, content: { ...content, value: contract } });
+}
+
+/** Project current source revisions without rewriting the stored Pack or prior attempts. */
+export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan): PackPlan {
+  const live = new Map(state.work.map(work => [work.id, work]));
+  const checked = new Map<string, number>();
+  let history: Map<string, WorkRecord[]> | undefined;
+  const open = ["planned", "ready", "active"];
+  function current(ref: PackWorkReference): PackWorkReference {
+    const work = live.get(ref.id);
+    if (!work || work.revision <= ref.revision || work.projectId !== pack.projectId ||
+        work.tombstone || !open.includes(work.status)) return ref;
+    if (checked.get(ref.id) !== ref.revision) {
+      // Build once on first drift, never on the common exact-revision path.
+      if (!history) {
+        history = new Map();
+        for (const { payload } of state.events) {
+          if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
+          const row = payload.record as unknown as WorkRecord;
+          const revisions = history.get(row.id);
+          if (revisions) revisions.push(row);
+          else history.set(row.id, [row]);
+        }
+      }
+      const scope = dispatchScope(work);
+      let expected = ref.revision;
+      for (const row of history.get(ref.id) ?? []) {
+        if (row.revision < ref.revision) continue;
+        if (row.revision !== expected || !open.includes(row.status) ||
+            dispatchScope(row) !== scope) return ref;
+        expected++;
+      }
+      if (expected !== work.revision + 1) return ref;
+      checked.set(ref.id, ref.revision);
+    }
+    return { ...ref, revision: work.revision };
+  }
+  return {
+    ...plan,
+    initiative: current(plan.initiative),
+    assignments: plan.assignments.map(row => ({
+      ...row,
+      sourceWorks: row.sourceWorks.map(current),
+      criteria: row.criteria.map(c => ({ ...c, acceptanceOwner: current(c.acceptanceOwner), requirementOwner: current(c.requirementOwner) })),
+      prerequisites: row.prerequisites.map(p => p.kind === "blocked-by" ? { ...p, work: current(p.work), blocker: current(p.blocker) } : p),
+      verification: row.verification && { ...row.verification, verifiers: row.verification.verifiers.map(current) },
+    })),
+  };
 }

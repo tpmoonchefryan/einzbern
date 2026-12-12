@@ -10,7 +10,7 @@ import { recordHostNativeEvents } from "../dist/build/packages/core/src/native-t
 import { recordMinutes } from "../dist/build/packages/core/src/workspace.js";
 import { applyEngineModelPolicySet, engineModelPolicyOnboarding } from "../dist/build/packages/core/src/engine-model-policy.js";
 import { recordCodexPeerBatch, normalizeCodexPeerBatch } from "../dist/build/packages/core/src/codex-peer-batch.js";
-import { packDispatchRequired, resolvePackDispatchContext, validatePackDispatchContext } from "../dist/build/packages/core/src/pack-dispatch.js";
+import { resolvePackDispatchContext, validatePackDispatchContext } from "../dist/build/packages/core/src/pack-dispatch.js";
 import { deriveStableId } from "../dist/build/packages/protocol/src/index.js";
 import { nativeFixture, selection, codexGuardFixture } from "./helpers/host-native-fixture.mjs";
 
@@ -131,16 +131,14 @@ test("general host preparation retains the live Pack row and frozen native capac
   assert.match(nativePrepared.attempt.argumentsValue.message, new RegExp(pack.assignment.id, "u"));
   assert.match(nativePrepared.attempt.argumentsValue.message, new RegExp(pack.packRecord.externalKey, "u"));
 
-  const completedState = { ...pack.state, work: pack.state.work.map(row => row.id === pack.initiative.id ? { ...row, status: "done" } : row) };
-  const gatedContext = { ...context, resolveWorkspace: async () => ({ root: f.workspace, state: completedState }) };
   const missingPackRequestPath = join(f.root, "missing-pack-request.json");
   const missingPackOutput = join(f.root, "missing-pack-preparation.json");
   await writeFile(missingPackRequestPath, JSON.stringify({ ...request, packBinding: undefined }));
-  await assert.rejects(runNativeToolCommand("execution-host-prepare", { workspace: f.workspace, request: missingPackRequestPath, arguments: argumentsPath, output: missingPackOutput }, gatedContext), /requires a live Pack assignment/u);
-  await assert.rejects(readFile(missingPackOutput), { code: "ENOENT" }, "no preparation or native attempt is written without a Pack row after activation");
+  await assert.rejects(runNativeToolCommand("execution-host-prepare", { workspace: f.workspace, request: missingPackRequestPath, arguments: argumentsPath, output: missingPackOutput }, context), /requires a live Pack assignment/u);
+  await assert.rejects(readFile(missingPackOutput), { code: "ENOENT" }, "no preparation or native attempt is written without a Pack row");
 });
 
-test("Pack dispatch rejects stale revisions, unknown capacity, over-capacity rosters and absent post-INIT assignments", async t => {
+test("Pack dispatch rejects stale revisions, unknown capacity, over-capacity rosters and absent assignments", async t => {
   const f = await nativeFixture(t);
   const pack = withPack(f);
   const work = pack.initiative;
@@ -150,10 +148,6 @@ test("Pack dispatch rejects stale revisions, unknown capacity, over-capacity ros
   assert.throws(() => resolve({ ...pack.binding, capacity: { limit: 2, active: null } }), /capacity is unknown/u);
   assert.throws(() => resolve({ ...pack.binding, capacity: { limit: 1, active: 1 } }), /exceeds current available capacity/u);
   assert.throws(() => resolve({ ...pack.binding, assignmentId: "missing-row" }), /assignment is not a member/u);
-  assert.equal(packDispatchRequired(pack.state, "implementation", "dispatch"), false);
-  const completed = { ...pack.state, work: pack.state.work.map(row => row.id === pack.initiative.id ? { ...row, status: "done" } : row) };
-  assert.equal(packDispatchRequired(completed, "implementation", "dispatch"), true);
-  assert.equal(packDispatchRequired(completed, "implementation", "work"), false, "already-started work keeps the preexisting continuation path");
 });
 
 test("invalid, unassigned and absent Pack dispatches stop before the native call boundary", async t => {
@@ -178,8 +172,11 @@ test("invalid, unassigned and absent Pack dispatches stop before the native call
   assert.equal(nativeCalls, 0, "an unassigned row never reaches the native call boundary");
 
   const completedState = { ...pack.state, work: pack.state.work.map(row => row.id === pack.initiative.id ? { ...row, status: "done" } : row) };
-  await assert.rejects(dispatch(completedState, { ...request, packBinding: undefined }), /requires a live Pack assignment/u);
-  assert.equal(nativeCalls, 0, "a post-INIT dispatch without a Pack never reaches the native call boundary");
+  const unbound = { ...request, workId: f.work.id, workRevision: f.work.revision, authorization: f.request.authorization, packBinding: undefined };
+  for (const state of [f.state, pack.state, completedState]) {
+    await assert.rejects(dispatch(state, unbound), /requires a live Pack assignment/u);
+  }
+  assert.equal(nativeCalls, 0, "a new implementation dispatch without a Pack never reaches the native call boundary");
 });
 
 test("INIT-112: one Economy root dispatches a live Pack assignment without peer enrollment", async t => {

@@ -202,3 +202,24 @@ test("untriggered parents cannot hide applicable children and a new observation 
   await write([{ verb: "work-annotate", id: sub, expectedRevision: 2, implementationCondition: null }]);
   await assert.rejects(run("work-transition", "--id", epic, "--status", "pending-validate"), /still open/);
 });
+
+test("explicit Economy refill consumes the latest observations without replaying workers", () => {
+  const pkg = (id, outcome, writes = []) => ({ id, authorized: true, requires: [], writes,
+    prior: outcome ? { outcome, attemptId: id + "-1", evidence: "fixture/" + id } : null });
+  const queue = { economyRoot: true, freeSlots: 1, occupiedWrites: [], availableCandidates: [],
+    packages: [pkg("collision", null, ["E/src/a"]), pkg("first", "preparation-failed"), pkg("next"),
+      pkg("active", "unknown", ["E/src"]), pkg("finished", "returned"), pkg("broken", "failed")] };
+  const result = planImplementationBatch(queue);
+  assert.deepEqual(result.selected, ["next"]);
+  assert.equal(result.nextAction, "prepare-and-dispatch");
+  assert.equal(result.waiting.collision, "active write conflict");
+  assert.match(result.waiting.first, /preparation-failed/);
+  assert.equal(planImplementationBatch({ ...queue, freeSlots: 0 }).nextAction, "reconcile-attempts");
+  assert.deepEqual(planImplementationBatch({ ...queue, packages: [pkg("first", "retry-ready"), pkg("next", "running")] }).selected, ["first"]);
+  assert.deepEqual(planImplementationBatch({ ...queue, packages: [{ ...pkg("first", "retry-ready"), authorized: false }] }).selected, []);
+  assert.equal(planImplementationBatch({ ...queue, packages: [] }).nextAction, "reconcile-authorized-initiatives");
+  assert.throws(() => planImplementationBatch({ ...queue, packages: [pkg("bad", "prepared")] }), /outcome/);
+  const retry = pkg("first", "retry-ready");
+  assert.throws(() => planImplementationBatch({ ...queue, packages: [retry, { ...retry, id: "alias" }] }), /duplicate worker/);
+  assert.throws(() => planImplementationBatch({ ...queue, economyRoot: undefined }), /unsupported fields/);
+});

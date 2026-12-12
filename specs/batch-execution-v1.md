@@ -36,7 +36,7 @@ When the queue empties, Main reads every Initiative covered by its current imple
 
 ### Pack dispatch and recovery
 
-When INIT-108 is complete, a new implementation dispatch must carry a live Pack
+Every new implementation dispatch to a worker must carry a live Pack
 reference, the stable assignment ID, the frozen assignment roster, and an
 observed capacity snapshot. `execution-host-prepare` re-reads the Pack from the
 workspace, checks the Pack revision and all source, acceptance, prerequisite,
@@ -45,7 +45,12 @@ one of that assignment's sources. It puts the Pack ID, stable assignment ID,
 all original source/ancestor work contexts, criteria and file scope into the
 native worker prompt and retains the same structured context beside the
 ordinary host context. The context also lists plan concurrency and each row
-left for later. A missing or stale binding fails before an attempt is prepared.
+left for later. A missing binding or stale dispatch request fails before an attempt is prepared.
+For an unchanged Pack, project newer open source revisions into the dispatch
+context only when the complete event sequence from the pinned revision proves
+that just progress or evidence changed. Recheck every referenced criterion and
+the current authorization. A changed contract, missing history or changed Pack
+revision needs fresh preparation. Keep recorded result references pinned.
 Work already in progress keeps its original native attempt and can be
 reconciled through its existing record.
 
@@ -72,9 +77,10 @@ handoff does not start workers again. Preserve the normal result and delivery
 boundaries, including the prohibition on replaying a confirmed delivery or
 advancing after an unknown delivery.
 
-Candidate verification may simulate INIT-108 complete to test this rule.
-Formal enforcement applies only after INIT-108 is complete and only to new
-implementation dispatches. Existing work and in-flight attempts continue under
+This requirement applies to executable native requests with action
+`implementation` and phase `dispatch` regardless of workspace history, model
+selection or tier settings. Local execution and scope confirmation alone do
+not dispatch a worker or select an Economy root. Existing work and in-flight attempts continue under
 the existing dispatch path. Source/fixture regression and real-host acceptance
 are recorded separately.
 

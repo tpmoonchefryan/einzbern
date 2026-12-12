@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { rebindPackProgress } from "./dispatch-evidence.js";
 import type { PackAssignment, PackPlan, PackWorkReference } from "../../protocol/src/index.js";
 import type { WorkspaceState } from "./workspace.js";
 import { assertPackPlanReferences } from "./workspace.js";
@@ -144,7 +145,7 @@ function livePack(state: WorkspaceState, binding: PackDispatchBinding): { readon
   if (!record || record.kind !== "Pack" || record.revision !== binding.packRevision) fail("Pack identity or revision is not current");
   const content = workContent(record);
   if (!content?.packPlan) fail("Pack has no typed plan");
-  const plan = validatePackPlan(content.packPlan);
+  const plan = rebindPackProgress(state, record, validatePackPlan(content.packPlan));
   assertPackPlanReferences(state.work, record.projectId, plan);
   return { record, plan };
 }
@@ -246,11 +247,4 @@ export function bindPackDispatchToNativeArguments(argumentsValue: unknown, conte
 
 export function nativeTaskPromptField(args: Readonly<Record<string, unknown>>): string | undefined {
   return ["prompt", "instructions", "task", "description", "text", "content", "message"].find(key => typeof args[key] === "string");
-}
-
-/** Post-INIT enforcement is derived from the live root Initiative; no caller flag can enable it early. */
-export function packDispatchRequired(state: WorkspaceState, action: string, phase: string): boolean {
-  if (action !== "implementation" || phase !== "dispatch") return false;
-  const initiative = state.work.find(row => !row.tombstone && row.kind === "Initiative" && row.externalKey === "TCRN-CROSS-INIT-108");
-  return initiative?.status === "done";
 }

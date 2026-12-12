@@ -6,6 +6,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import {
   admitTemplateInWorkspace,
+  materializeWorkspace,
+  resolvePackDispatchContext,
   defaultWorkContentTemplate,
   validatePackPlan,
   workContentDraft,
@@ -323,6 +325,36 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   await assert.rejects(() => cli(["work-create", ...common, "--at", at(), "--external-key", "TCRN-CROSS-PACK-STALE-REF", "--kind", "Pack", "--title", "Stale reference", "--content", JSON.stringify(invalidContent), "--template-receipt", JSON.stringify(receipt)]), error => error.reasonCode === "WORKSPACE_INPUT_INVALID");
   const afterRefusal = await cli(["work-list", ...common, "--kind", "Pack"]);
   assert.equal(afterRefusal.total, 1, "stale source snapshots are rejected before an event is appended");
+  const sourceKey = "TCRN-CROSS-STORY-PROGRESS";
+  const story = await create("Story", sourceKey, epic223.id, {
+    status: "ready", content: fixtureContent("Story", deriveStableId("work", sourceKey)),
+  });
+  const row = { ...plan.assignments[0], id: "progress", status: "ready", sourceWorks: [workRef(story)],
+    criteria: [criterion(story)], resultSources: [] };
+  const nextContent = { ...content, packPlan: { ...plan, assignments: [row] } };
+  const next = await cli(["work-create", ...common, "--at", at(), "--external-key", "TCRN-CROSS-PACK-PROGRESS", "--kind", "Pack",
+    "--title", "Progress recovery", "--content", JSON.stringify(nextContent), "--template-receipt", JSON.stringify(receipt)]);
+  const binding = { packId: next.record.id, packRevision: 1, assignmentId: row.id, assignmentIds: [row.id],
+    batchId: "wave", batchAttemptId: "attempt", capacity: { limit: 1, active: 0 } };
+  const before = await materializeWorkspace(fixture.workspace);
+  const original = resolvePackDispatchContext(before, binding, story.id, story.revision);
+  const active = await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", story.id, "--status", "active", "--project", fixture.projectId]);
+  const progressed = await advanceToSourceRevision(active.record, active.record.revision + 1, "progress");
+  const current = await materializeWorkspace(fixture.workspace);
+  const resolve = (state, revision = progressed.revision) => resolvePackDispatchContext(state, binding, story.id, revision);
+  const rebound = resolve(current);
+  assert.equal(rebound.assignment.criteria[0].requirementOwner.revision, progressed.revision);
+  assert.equal(rebound.sourceContexts[0].context.workRevision, progressed.revision);
+  assert.equal(original.assignment.sourceWorks[0].revision, story.revision);
+  assert.equal(resolve(current).digest, rebound.digest);
+  assert.throws(() => resolve(current, story.revision));
+  assert.throws(() => resolve({ ...current, events: [] }));
+  const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
+  extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
+  for (const change of [{ extensions }, { status: "blocked" }, { title: "Changed task" }, { involvedProjects: [] }]) {
+    const work = current.work.map(item => item.id === story.id ? { ...item, ...change } : item);
+    assert.throws(() => resolve({ ...current, work }));
+  }
 });
 
 test("Pack plan schema and ordered references reject malformed plans", async () => {
