@@ -9,6 +9,7 @@
 
 | 旗标 | 必填 | 取值类型 |
 | --- | --- | --- |
+| `--section-choice` | 可选 | `string` |
 | `--project` | 可选 | `string` |
 | `--at` | 必填 | `instant` |
 | `--actor` | 可选 | `string` |
@@ -835,6 +836,18 @@
 | `--project-id` | 可选 | `string` |
 | `--checks-from` | 可选 | `string` |
 | `--gate-timeout-ms` | 可选 | `integer` |
+
+## `guide`
+
+- 可用范围：`cli`。
+- 是否写入：否。
+
+| 旗标 | 必填 | 取值类型 | 写法 |
+| --- | --- | --- | --- |
+| `--host` | 必填 | `string` |  |
+| `--action` | 必填 | `string` | `memory | execute | finish | install | doctor` |
+| `--economy-root` | 可选 | `boolean` |  |
+| `--permission` | 可选 | `string` |  |
 
 ## `host-probe`
 
@@ -1842,6 +1855,16 @@
 | 旗标 | 必填 | 取值类型 |
 | --- | --- | --- |
 | `--template` | 必填 | `string` |
+
+## `user-switch`
+
+- 可用范围：`cli`。
+- 是否写入：是。
+
+| 旗标 | 必填 | 取值类型 |
+| --- | --- | --- |
+| `--ticket` | 可选 | `string` |
+| `--action` | 必填 | `string` |
 
 ## `validate`
 
