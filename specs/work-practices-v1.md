@@ -1,6 +1,18 @@
 # Work practices
 
-AGENTS carries principles and a Skill entry. Fallback Hook text points to the same Skill. The Skill owns action selection. Use automatic recall output as evidence. Use current prompt recall when it covers the task. When recall is absent, incomplete or the task changes, use `recall --view agent --query "<task>"` with the current UTC instant and applicable library. Reuse equivalent results within the same responsibility.
+AGENTS and fallback hooks point to the Skill for engine calls. Follow the
+engine's guidance for the current task. Reuse prompt recall or an earlier
+read when it still covers the same task, responsibility, library and project
+with current evidence. If information is missing, stale or uncertain, or the
+target changes, check the relevant source again. For discovery use
+`recall --view candidates --query "<task>" --at <UTC>` in the applicable
+scope. Expand only needed references with `recall-read --refs <refs> --at <UTC>`.
+
+Record a settled standalone decision directly with `minutes-record` and
+verify its readback. No work item is required for that decision. For larger
+goals such as a new feature, reuse or organize Stories under Epics under an
+Initiative. Project variables remain available via `variable-list` regardless
+of model tier choice.
 
 Load only the reference and language needed by the enabled principle and current task. A reference does not authorize delegation or introduce a batch to an ordinary task.
 
@@ -26,7 +38,10 @@ snapshot before treating a replay as equivalent. Use a JSON tool to select
 the needed fields or extract byte-bounded segments from long values. Apply
 the host's smaller limit when one exists.
 
-Read the live work and applicable inherited requirements for your responsibility.
+For dispatch, handoff and acceptance, retain the complete current work,
+inherited requirements and applicable evidence. A candidate line alone
+cannot establish these. Reuse an equivalent current delivery without
+requesting the full text again.
 Use `work-show` for the full record and `work-content-context` for digest-pinned
 segments. Keep raw receipts available and pass only the required fields to the
 model when the full receipt duplicates them. For readback and reuse within one

@@ -61,11 +61,24 @@ bind the cases and floors before scoring. Byte drift and private text refuse by
 name. Recording and scoring run with the filesystem write tripwire over the
 fixture library, with before/after byte digests. Raw outputs stay in the caller's
 private output directory.
+
 ## Candidate delivery and minutes search
 
 Admitted native dispatches offer short candidate lines using the work title and goal. Each line carries a record type, key, title, and read reference. Preparation keeps the references beside the bound prompt, and native execution receipts retain that preparation.
 
-Use `recall --view candidates` to repeat or rephrase a query. Use `recall-read --refs` to read any useful references. The optional recall observation records only successfully returned references for that library.
+A current, sufficient delivery can be reused. For a new target or a gap in
+the evidence, query the applicable library and project with
+`recall --view candidates`. A changed library head signals a possible update.
+Check the affected work revision or decision before relying on the old text.
+The same head alone cannot establish scope, knowledge freshness or relevance.
+
+Use `recall-read --refs` with selected references from the authorized scope
+and the same library. The command accepts direct identifiers, so keep the
+project boundary when selecting them. An obsolete decision can identify
+its successor. For inherited work context use `--full true` when the complete
+chain is missing. Keep original requirements and evidence available for
+dispatch, handoff and acceptance. The optional recall observation records
+only successfully returned references for that library.
 
 Atelier and `minutes-list --query` use the same query and ranking path as explicit recall. After review of the historical supplements, the library setting `retrieval.metadataOnly` switches matching to titles, tags, authored search terms, and identifiers. The same switch enables short candidates in prompt hooks. The default preserves the existing matching and prompt format. Direct reads continue returning the original content.
 
