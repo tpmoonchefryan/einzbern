@@ -5,6 +5,12 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### Dependency security
+
+- Upgrade the portal test dependency `linkedom` to 0.18.13 so `css-select` 7.0.0
+  can use `css-what` 8.1.0. This fixes selector escaping in GHSA-4x64-245j-54h4
+  without changing the portal's runtime dependencies.
+
 ## 5.9.5
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.9.5.
