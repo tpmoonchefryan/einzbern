@@ -145,7 +145,7 @@ function livePack(state: WorkspaceState, binding: PackDispatchBinding): { readon
   if (!record || record.kind !== "Pack" || record.revision !== binding.packRevision) fail("Pack identity or revision is not current");
   const content = workContent(record);
   if (!content?.packPlan) fail("Pack has no typed plan");
-  const plan = rebindPackProgress(state, record, validatePackPlan(content.packPlan));
+  const plan = rebindPackProgress(state, record, validatePackPlan(content.packPlan), fail);
   assertPackPlanReferences(state.work, record.projectId, plan);
   return { record, plan };
 }

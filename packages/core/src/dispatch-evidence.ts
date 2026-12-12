@@ -106,7 +106,7 @@ function dispatchScope(work: WorkRecord): string {
 }
 
 /** Project current source revisions without rewriting the stored Pack or prior attempts. */
-export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan): PackPlan {
+export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan, fail: (reason: string) => never): PackPlan {
   const live = new Map(state.work.map(work => [work.id, work]));
   const checked = new Map<string, number>();
   const history = new Map<string, WorkRecord[]>();
@@ -126,32 +126,38 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
     checked.set(work.id, from);
     return true;
   }
+  // A parent can change independently of every explicitly pinned source.
+  // Capture its revision at Pack creation, even for an otherwise exact request.
+  for (const { payload } of state.events) {
+    if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
+    const row = payload.record as unknown as WorkRecord;
+    if (row.id === pack.id && row.revision === 1) indexed = true;
+    if (!indexed) {
+      pinned.set(row.id, row.revision);
+      history.set(row.id, [row]);
+      continue;
+    }
+    const revisions = history.get(row.id);
+    if (revisions) revisions.push(row);
+    else history.set(row.id, [row]);
+  }
+  if (!indexed) fail("Pack source reference history is unavailable; prepare a fresh plan");
   function current(ref: PackWorkReference): PackWorkReference {
     const work = live.get(ref.id);
-    if (!work || work.revision <= ref.revision || work.projectId !== pack.projectId ||
-        work.tombstone || !open.includes(work.status)) return ref;
-    // Snapshot implicit ancestors at Pack creation, before any progress-only Pack updates.
-    if (!indexed) {
-      for (const { payload } of state.events) {
-        if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
-        const row = payload.record as unknown as WorkRecord;
-        if (row.id === pack.id && row.revision === 1) indexed = true;
-        if (!indexed) pinned.set(row.id, row.revision);
-        const revisions = history.get(row.id);
-        if (revisions) revisions.push(row);
-        else history.set(row.id, [row]);
-      }
-    }
-    if (!indexed || !progressOnly(work, ref.revision)) return ref;
+    if (!work || work.projectId !== pack.projectId || work.tombstone) return ref;
     const seen = new Set([work.id]);
     let parent = work.parentId;
     while (parent !== null) {
       const ancestor = live.get(parent);
       const revision = pinned.get(parent);
-      if (seen.has(parent) || !ancestor || !revision || !progressOnly(ancestor, revision)) return ref;
+      if (seen.has(parent) || !ancestor || !revision || ancestor.tombstone ||
+          (ancestor.revision !== revision && !progressOnly(ancestor, revision))) {
+        fail("Pack source reference " + ref.id + " has a changed or unverified ancestor " + parent + "; prepare a fresh plan");
+      }
       seen.add(parent);
       parent = ancestor.parentId;
     }
+    if (work.revision <= ref.revision || !open.includes(work.status) || !progressOnly(work, ref.revision)) return ref;
     return { ...ref, revision: work.revision };
   }
   return {

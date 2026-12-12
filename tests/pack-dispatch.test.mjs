@@ -54,7 +54,8 @@ function withPack(f) {
   };
   const candidateIds = new Set([...candidatePackInput.works.map(row => row.id), packId]);
   const work = f.state.work.filter(row => !candidateIds.has(row.id));
-  return { state: { ...f.state, work: [...work, ...workRows, packRecord] }, initiative, packRecord, assignment, assignments: plan.assignments,
+  const events = [...f.state.events, ...[...workRows, packRecord].map(record => ({ payload: { record } }))];
+  return { state: { ...f.state, events, work: [...work, ...workRows, packRecord] }, initiative, packRecord, assignment, assignments: plan.assignments,
     binding: { packId, packRevision: 1, assignmentId: assignment.id, ...candidatePackInput.dispatch } };
 }
 

@@ -356,13 +356,25 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   const restricted = await materializeWorkspace(fixture.workspace);
   assert.throws(() => resolve(restricted), /source reference/);
   const tightened = structuredClone(current);
-  const parent = tightened.work.find(item => item.id === epic223.id);
+  const parent = structuredClone(tightened.work.find(item => item.id === epic223.id));
+  tightened.work = tightened.work.map(item => item.id === parent.id ? parent : item);
   parent.revision++;
   parent.extensions["advisory:work-content"] = { required: false, value: {
     ...fixtureContent("Epic", parent.id), constraints: ["Read only"], details: { interfaces: "Read", deliverables: "Report" },
   } };
   tightened.events.push({ payload: { record: parent } });
   assert.throws(() => resolve(tightened), /source reference/);
+  // No Story revision change: an implicit Epic can still narrow the worker permissions.
+  const inherited = structuredClone(before);
+  inherited.work = inherited.work.map(item => item.id === parent.id ? parent : item);
+  inherited.events.push({ payload: { record: parent } });
+  assert.throws(() => resolve(inherited, story.revision), /source reference/);
+  const changedRoot = structuredClone(inherited.work.find(item => item.id === initiative.id));
+  changedRoot.revision++;
+  changedRoot.summary = "progress";
+  inherited.work = inherited.work.map(item => item.id === changedRoot.id ? changedRoot : item);
+  inherited.events.push({ payload: { record: changedRoot } });
+  assert.throws(() => resolve(inherited, story.revision), /source reference/);
   assert.throws(() => resolve({ ...current, events: current.events.filter(e => e.payload.record?.id !== epic223.id) }));
   const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
   extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
