@@ -1544,7 +1544,7 @@ function workFieldsForWrite(record: WorkRecord): WorkRecord {
   };
 }
 
-function resolveWorkRecord(raw: WorkRecord, current: WorkRecord | undefined, reasonCode: WorkspaceReasonCode): WorkRecord {
+export function resolveWorkRecord(raw: WorkRecord, current: WorkRecord | undefined, reasonCode: WorkspaceReasonCode): WorkRecord {
   const record = normalizeWorkRecord(raw, reasonCode);
   const scopeEntry = record.extensions[ADVISORY_SCOPE_KEY];
   const scopeValue = scopeEntry?.value;

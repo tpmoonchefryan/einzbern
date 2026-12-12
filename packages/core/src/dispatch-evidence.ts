@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { PackPlan, PackWorkReference, WorkRecord } from "../../protocol/src/index.js";
 import type { WorkContent } from "./work-content.js";
-import type { WorkspaceState } from "./workspace.js";
+import type { WorkspaceState, resolveWorkRecord } from "./workspace.js";
 
 const WORK_ID_PATTERN = /^work:[a-z0-9][a-z0-9._-]{0,127}$/u;
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
@@ -107,7 +107,7 @@ function dispatchScope(work: WorkRecord): string {
 }
 
 /** Project current source revisions without rewriting the stored Pack or prior attempts. */
-export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan, fail: (reason: string) => never): PackPlan {
+export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan, fail: (reason: string) => never, resolveRecord: typeof resolveWorkRecord): PackPlan {
   const live = new Map(state.work.map(work => [work.id, work]));
   const checked = new Map<string, number>();
   const history = new Map<string, WorkRecord[]>();
@@ -131,7 +131,9 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   // Retain one baseline per work and subsequent revisions in event order.
   for (const [index, { payload }] of state.events.entries()) {
     if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
-    const row = payload.record as unknown as WorkRecord;
+    const raw = payload.record as unknown as WorkRecord;
+    const row = recordObject(raw.extensions["advisory:scope"]?.value)
+      ? resolveRecord(raw, history.get(raw.id)?.at(-1), "WORKSPACE_EVENT_CORRUPT") : raw;
     positions.set(row, index);
     if (row.id === pack.id && row.revision === 1) indexed = true;
     if (!indexed) {
@@ -147,16 +149,27 @@ export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan
   // A formal change to a row's worker scope supersedes the old baseline for
   // that row only. Progress, result references and sibling updates do not.
   function effectiveSince(assignment: PackPlan["assignments"][number]): number {
-    const scope = (row: typeof assignment) => dispatchAdmissionDigest({
-      role: row.role, files: row.files, sources: row.sourceWorks.map(source => source.id),
-    });
-    const expected = scope(assignment);
+    // Track each retained write independently. A conditional write is still
+    // a write, and reordering, annotations and partial reductions confer no new authority.
+    const paths = (row: typeof assignment, writable: boolean) => new Set(row.files
+      .filter(file => (file.access !== "read") === writable)
+      .map(file => JSON.stringify([file.repository, file.path])));
+    const retained = paths(assignment, true);
+    const readOnly = retained.size === 0;
+    const reads = [...paths(assignment, false)].sort().join("\n");
     let since: number | undefined;
     for (let i = versions!.length - 1; i >= 0; i--) {
       const version = versions![i]!;
       const content = version.extensions["advisory:work-content"]?.value as WorkContent | undefined;
       const row = content?.packPlan?.assignments.find(item => item.id === assignment.id);
-      if (!row || scope(row) !== expected) break;
+      if (!row) break;
+      const writes = paths(row, true);
+      if (readOnly) {
+        if (writes.size || [...paths(row, false)].sort().join("\n") !== reads) break;
+      } else {
+        for (const path of retained) if (!writes.has(path)) retained.delete(path);
+        if (!retained.size) break;
+      }
       since = positions.get(version);
     }
     return since ?? fail("Pack source reference has no matching assignment history");

@@ -2,7 +2,7 @@
 import { rebindPackProgress } from "./dispatch-evidence.js";
 import type { PackAssignment, PackPlan, PackWorkReference } from "../../protocol/src/index.js";
 import type { WorkspaceState } from "./workspace.js";
-import { assertPackPlanReferences } from "./workspace.js";
+import { assertPackPlanReferences, resolveWorkRecord } from "./workspace.js";
 import { workContent, validatePackPlan } from "./work-content.js";
 import { workContentContext } from "./work-content-context.js";
 import type { WorkContentContext } from "./work-content-context.js";
@@ -145,7 +145,7 @@ function livePack(state: WorkspaceState, binding: PackDispatchBinding): { readon
   if (!record || record.kind !== "Pack" || record.revision !== binding.packRevision) fail("Pack identity or revision is not current");
   const content = workContent(record);
   if (!content?.packPlan) fail("Pack has no typed plan");
-  const plan = rebindPackProgress(state, record, validatePackPlan(content.packPlan), fail);
+  const plan = rebindPackProgress(state, record, validatePackPlan(content.packPlan), fail, resolveWorkRecord);
   assertPackPlanReferences(state.work, record.projectId, plan);
   return { record, plan };
 }

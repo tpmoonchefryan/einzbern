@@ -326,6 +326,8 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   await assert.rejects(() => cli(["work-create", ...common, "--at", at(), "--external-key", "TCRN-CROSS-PACK-STALE-REF", "--kind", "Pack", "--title", "Stale reference", "--content", JSON.stringify(invalidContent), "--template-receipt", JSON.stringify(receipt)]), error => error.reasonCode === "WORKSPACE_INPUT_INVALID");
   const afterRefusal = await cli(["work-list", ...common, "--kind", "Pack"]);
   assert.equal(afterRefusal.total, 1, "stale source snapshots are rejected before an event is appended");
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--scope", "Original Epic scope"]);
+  await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--status", "ready", "--project", fixture.projectId]);
   const sourceKey = "TCRN-CROSS-STORY-PROGRESS";
   const story = await create("Story", sourceKey, epic223.id, {
     status: "ready", content: fixtureContent("Story", deriveStableId("work", sourceKey)),
@@ -339,6 +341,10 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
     batchId: "wave", batchAttemptId: "attempt", capacity: { limit: 1, active: 0 } };
   const before = await materializeWorkspace(fixture.workspace);
   const original = resolvePackDispatchContext(before, binding, story.id, story.revision);
+  await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--status", "active", "--project", fixture.projectId]);
+  const compressed = await materializeWorkspace(fixture.workspace);
+  assert.equal(compressed.events.at(-1).payload.record.extensions["advisory:scope"].value.schemaVersion, "tcrn.work-scope-reference.v1");
+  assert.equal(resolvePackDispatchContext(compressed, binding, story.id, story.revision).assignment.id, row.id);
   const active = await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", story.id, "--status", "active", "--project", fixture.projectId]);
   const noted = await advanceToSourceRevision(active.record, active.record.revision + 1, "progress");
   const evidenceOnly = fixtureContent("Story", story.id);
@@ -353,7 +359,7 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   assert.equal(resolve(current).digest, rebound.digest);
   assert.throws(() => resolve(current, story.revision));
   assert.throws(() => resolve({ ...current, events: [] }));
-  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--title", "Restricted parent scope"]);
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--scope", "Restricted parent scope"]);
   const restricted = await materializeWorkspace(fixture.workspace);
   assert.throws(() => resolve(restricted), /source reference/);
   const tightened = structuredClone(current);
@@ -366,7 +372,7 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   tightened.events.push({ payload: { record: parent } });
   assert.throws(() => resolve(tightened), /source reference/);
   // No Story revision change: an implicit Epic can still narrow the worker permissions.
-  const inherited = structuredClone(before);
+  const inherited = structuredClone(compressed);
   inherited.work = inherited.work.map(item => item.id === parent.id ? parent : item);
   inherited.events.push({ payload: { record: parent } });
   assert.throws(() => resolve(inherited, story.revision), /source reference/);
@@ -381,6 +387,19 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   // A later summary preserves that baseline, including any subsequent restrictions.
   const newRow = { ...row, sourceWorks: [workRef(progressed)], criteria: [criterion({ ...progressed, content: evidenceOnly })],
     files: row.files.map(({ condition, ...file }) => ({ ...file, access: "read" })) };
+  // Reordering scopes or adding unrelated reads must not renew a retained write.
+  for (const files of [[...row.files].reverse(), row.files.slice(1), [...row.files, row.files[0]],
+    row.files.map(file => file.access === "modify" ? { ...file, access: "conditional", condition: "If approved" } : file), [...row.files, { repository: "Einzbern", path: "README.md", access: "read" }],
+    row.files.map(file => ({ ...file, resolution: "Same permission" }))]) {
+    const copy = structuredClone(inherited);
+    const previous = copy.work.find(item => item.id === next.record.id);
+    const revision = structuredClone(previous);
+    revision.revision++;
+    revision.extensions["advisory:work-content"].value.packPlan.assignments[0].files = files;
+    copy.work = copy.work.map(item => item.id === previous.id ? revision : item);
+    copy.events.push({ payload: { record: revision } });
+    assert.throws(() => resolvePackDispatchContext(copy, { ...binding, packRevision: 2 }, story.id, story.revision), /source reference/);
+  }
   const decision = await recordMinutes(fixture.workspace, {
     projectId: fixture.projectId, externalKey: "PACK-READ-ONLY", title: "Fixture plan replacement",
     summary: "Synthetic change in an isolated fixture", decidedBy: ["owner:fixture"], linkedWorkIds: [],
