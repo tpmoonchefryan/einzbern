@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CLI, cli, scratch, rm, readBoot, readOptions, rawRequest, request } from "./portal-support.mjs";
 import { portalFixture } from "./helpers/portal-fixture.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 async function waitForFile(path) {
   const deadline = Date.now() + 15000;
@@ -21,6 +21,14 @@ const portal = fileURLToPath(new URL("../portal.mjs", import.meta.url));
 const worker = fileURLToPath(new URL("../../scripts/library-catalog-worker.mjs", import.meta.url));
 const at = "2026-10-25T00:00:00Z";
 
+async function registerSharedProject(fixture) {
+  const created = await cli(["project-create", "--workspace", fixture.workspace, "--external-key", "SHARED", "--name", "Shared project", "--at", at], fixture.deviceEnv);
+  const sharedProject = join(fixture.base, "shared-project");
+  await mkdir(sharedProject);
+  await cli(["library-register", "--project", sharedProject, "--library", fixture.workspace, "--project-id", created.record.id, "--at", at], fixture.deviceEnv);
+  return created.record.id;
+}
+
 for (const explicit of [false, true]) test(`catalog reads real shared-library registrations and fresh metadata (${explicit ? "explicit bundled" : "default"})`, async t => {
   const fixture = await scratch("catalog-real-", `CATALOG-${explicit}`);
   const server = await portalFixture(t, "catalog-server-");
@@ -34,15 +42,12 @@ for (const explicit of [false, true]) test(`catalog reads real shared-library re
   const { boot } = await readBoot(url);
   const before = (await request(url, "/api/libraries", readOptions(boot.token))).body.libraries;
   assert.equal(before.length, 2);
-  const created = await cli(["project-create", "--workspace", fixture.workspace, "--external-key", "SHARED", "--name", "Shared project", "--at", at], fixture.deviceEnv);
-  const sharedProject = join(fixture.base, "shared-project");
-  await mkdir(sharedProject);
-  await cli(["library-register", "--project", sharedProject, "--library", fixture.workspace, "--project-id", created.record.id, "--at", at], fixture.deviceEnv);
+  const sharedId = await registerSharedProject(fixture);
   await cli(["project-update", "--workspace", fixture.workspace, "--id", fixture.projectId, "--name", "Fresh name", "--at", at], fixture.deviceEnv);
   const after = (await request(url, "/api/libraries", readOptions(boot.token))).body.libraries;
   assert.equal(after.length, 3);
   assert.equal(after.find(entry => entry.projectId === fixture.projectId).name, "Fresh name");
-  assert.equal(after.find(entry => entry.projectId === created.record.id).name, "Shared project");
+  assert.equal(after.find(entry => entry.projectId === sharedId).name, "Shared project");
   assert.equal(after.filter(entry => entry.libraryPath === fixture.workspace).length, 2);
   const processes = (await readFile(trace, "utf8")).trim().split("\n").map(JSON.parse);
   const workers = processes.filter(entry => entry.argv[1] === worker);
@@ -76,6 +81,65 @@ test("worker keeps real missing-library degradation and rejects a replaced libra
   assert.notEqual(replaced.detail.expected, replaced.detail.actual);
 });
 
+// Substitute only the CLI boundary in a fresh worker to control transient failures
+// and registrations which cannot coexist in a healthy device registry.
+function readWithCli(entries, failOnce) {
+  const source = `
+    const entries = ${JSON.stringify(entries)};
+    const calls = [];
+    process.on("exit", () => process.stderr.write(JSON.stringify(calls)));
+    export function runCli([verb, , path], output) {
+      if (verb === "library-list") return output.write(JSON.stringify({ entries }));
+      calls.push([verb, path]);
+      if (verb === ${JSON.stringify(failOnce)} && calls.filter(([v]) => v === verb).length === 1) throw Error("temporary");
+      const records = entries.map(({ projectId }) => ({ id: projectId, name: "project-" + projectId }));
+      output.write(JSON.stringify(verb === "project-list"
+        ? { workspaceId: "A", records }
+        : { libraryId: "A", identity: path }));
+    }
+  `;
+  const preload = `
+    import { registerHooks } from "node:module";
+    registerHooks({ resolve(specifier, context, next) {
+      if (context.parentURL?.endsWith("/library-catalog-worker.js") && specifier === "./index.js")
+        return { shortCircuit: true, url: "data:text/javascript,${encodeURIComponent(source)}" };
+      return next(specifier, context);
+    } });
+  `;
+  const run = spawnSync(process.execPath, ["--no-warnings", "--import", "data:text/javascript," + encodeURIComponent(preload), worker], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  return { ...JSON.parse(run.stdout), calls: JSON.parse(run.stderr) };
+}
+
+test("worker retries only a failed command and keeps each project's own result", () => {
+  const entries = [3, 1, 2].map(projectId => ({ projectId, projectPath: "/p" + projectId, libraryPath: "/a", libraryId: "A" }));
+  for (const failed of ["project-list", "chain-identity"]) {
+    const result = readWithCli(entries, failed);
+    assert.equal(result.ok, true);
+    for (const verb of ["project-list", "chain-identity"]) {
+      assert.equal(result.calls.filter(([command]) => command === verb).length, verb === failed ? 2 : 1);
+    }
+    assert.deepEqual(result.entries.map(({ name, chain }) => [name, chain]), [
+      failed === "project-list" ? [null, "/a"] : ["project-3", null],
+      ["project-1", "/a"], ["project-2", "/a"],
+    ]);
+  }
+});
+
+test("worker distinguishes another path with the same ID and another ID at the same path", () => {
+  const first = { projectId: 1, projectPath: "/p1", libraryPath: "/a", libraryId: "A" };
+  const second = { ...first, projectId: 2, projectPath: "/p2" };
+  const separate = readWithCli([first, { ...second, libraryPath: "/b" }]);
+  assert.deepEqual(separate.entries.map(entry => entry.chain), ["/a", "/b"]);
+  for (const verb of ["project-list", "chain-identity"]) {
+    assert.deepEqual(separate.calls.filter(([command]) => command === verb).map(([, path]) => path).sort(), ["/a", "/b"]);
+  }
+  const replaced = readWithCli([first, { ...second, libraryId: "B" }]);
+  assert.equal(replaced.reasonCode, "PORTAL_LIBRARY_IDENTITY_MISMATCH");
+  assert.deepEqual(replaced.detail, { expected: "B", actual: "A" });
+  assert.equal(replaced.calls.length, 4);
+});
+
 test("external wrapper retains per-command stderr behavior and failed refresh keeps the previous catalog", async t => {
   const fixture = await scratch("catalog-wrapper-", "CATALOG-WRAPPER");
   const server = await portalFixture(t, "catalog-wrapper-server-");
@@ -91,8 +155,15 @@ process.stdout.write(run.stdout ?? ""); process.stderr.write((run.stderr ?? "") 
 `);
   const { url } = await server.start([portal, "--library", fixture.workspace, "--port", "0"], { env: { ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: wrapper } });
   const { boot } = await readBoot(url);
+  const sharedId = await registerSharedProject(fixture);
+  const offset = (await readFile(log, "utf8")).length;
   const before = (await request(url, "/api/libraries", readOptions(boot.token))).body.libraries;
-  assert.equal(before.length, 2);
+  assert.equal(before.length, 3);
+  assert.equal(before.find(entry => entry.projectId === sharedId).name, "Shared project");
+  const refreshCalls = (await readFile(log, "utf8")).slice(offset).trim().split("\n").map(JSON.parse);
+  for (const verb of ["project-list", "chain-identity"]) {
+    assert.equal(refreshCalls.filter(args => args[0] === verb && args[2] === fixture.workspace).length, 2);
+  }
   await writeFile(marker, "fail catalog input\n");
   const refresh = await request(url, "/api/libraries", readOptions(boot.token));
   assert.deepEqual(refresh.body.libraries, before);
