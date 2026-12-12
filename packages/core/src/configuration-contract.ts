@@ -80,6 +80,7 @@ const CONSUMERS = Object.freeze({
   "paths.knowledgeArticles": "portable-path.ts local knowledge article binding resolution",
   "execution.codexAllowNonCoordinatorPolling": "codex-peer-hooks.ts polling policy and codex-query-guard.ts continuation gate",
   "execution.codexDualConversation": "codex-peer-hooks.ts Codex workflow-mode and polling-scope resolver",
+  "execution.ignoreTiers": "execution-policy.ts host selection without configured tiers",
   "execution.maxConcurrentAgents": "execution-policy.ts device agent concurrency cap",
   "models.maxConcurrentSubagents": "machine-settings.ts generic subagent concurrency cap; engine-model-policy.ts nullable host override",
   "models.quota.fiveHourParallelOffPercent": "execution-policy.ts generic quota threshold; engine-model-policy.ts nullable host override",

@@ -33,7 +33,7 @@ import type { RuntimeCommandCatalogEntry, RuntimeCommandFlag } from "../../core/
 import type { ExecutionAdmissionRequest } from "../../core/src/execution-admission.js";
 import { AGENTS_PROJECT_ROOT_SETTING, readMachineSettings, validateMachineSettingValue } from "../../core/src/machine-settings.js";
 import { configurationContract, annotateConfigValue } from "../../core/src/configuration-contract.js";
-import { evaluateExecutionQuota, resolveExecutionConcurrency } from "../../core/src/execution-policy.js";
+import { evaluateExecutionQuota, ignoreTiersFromValues, resolveExecutionConcurrency } from "../../core/src/execution-policy.js";
 import { DOT_AGENTS_TEMPLATE_VERSION, DOT_INSTALLATION_TARGET, SETUP_EXECUTION_TARGETS, dotEnabledRuleSources } from "../../core/src/dot-agents.js";
 import type { SetupExecutionTarget } from "../../core/src/dot-agents.js";
 import { resolveEngineExecutionPolicy, engineModelPolicyCatalogFromSnapshot, genericEngineConcurrencyFromValues } from "../../core/src/engine-model-policy.js";
@@ -1929,7 +1929,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   // TCRN-CROSS-STORY-478 R2 to R5: the engine's managed sections in a project's AGENTS.md and
   // CLAUDE.md, rendered against the library's records. --project names a directory of the project
   // (the current one when left out), and this device's registry gives the project and its library.
-  { name: "agents-render", availability: "cli", mutates: true, flags: [{ name: "project", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
+  { name: "agents-render", availability: "cli", mutates: true, flags: [{ name: "section-choice", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "actor", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "artifact-list", availability: "cli", mutates: false, flags: [{ name: "project-id", required: false, valueKind: "string" }, { name: "workspace", required: false, valueKind: "string" }] },
   { name: "artifact-put", availability: "cli", mutates: true, flags: [{ name: "project-id", required: false, valueKind: "string" }, { name: "workspace", required: false, valueKind: "string" }, { name: "file", required: true, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "artifact-verify", availability: "cli", mutates: false, flags: [{ name: "project-id", required: false, valueKind: "string" }, { name: "workspace", required: false, valueKind: "string" }] },
@@ -2962,7 +2962,9 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   // imports AGENTS.md already. Each section's outcome and state, the sections waiting for the
   // user, and the directory the originals were backed up to are in the receipt.
   if (command === "agents-render") {
-    const values = parseArguments(rest, ["project-id", "project", "at", "actor", "timeout-ms"]);
+    const values = parseArguments(rest, ["project-id", "project", "at", "actor", "timeout-ms", "section-choice"]);
+    const choice = values["section-choice"];
+    if (choice !== undefined && choice !== "keep" && choice !== "remove" && choice !== "write" && choice !== "skip") fail("CLI_ARGUMENT_MALFORMED", "section-choice");
     required(values, ["at"]);
     const at = values.at ?? "";
     const project = await resolveAgentsProject(values.project ?? process.cwd());
@@ -2970,6 +2972,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const rendered = await namingSection(() => withWriteLock(project.libraryPath, at, async () => renderAgentsSections(project.libraryPath, {
       projectRoot: project.projectRoot, ...await outputConfigurationOptions(values, project),
       navigation,
+      ...(choice ? { sectionChoice: choice } : {}),
       occurredAt: at,
       ...(values.actor ? { actorId: values.actor } : {}),
     })));
@@ -3740,7 +3743,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const { recommendHostFallbacks, validateHostExecutionRequest } = await import("../../core/src/execution-fallback.js");
     const request = validateHostExecutionRequest(JSON.parse(await readFile(values.request!, "utf8")));
     const policy = request.capabilities.hostKind === "dot" ? null : await readEngineModelPolicyFile();
-    io.write(canonicalJson(recommendHostFallbacks(request, policy, values.at!))); return;
+    io.write(canonicalJson(recommendHostFallbacks(request, policy, values.at!, ignoreTiersFromValues((await readMachineSettings()).values)))); return;
   }
   if (command === "engine-model-policy-operation") {
     const values = parseArguments(rest, ["id"]); required(values, ["id"]);

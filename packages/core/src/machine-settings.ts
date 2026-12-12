@@ -29,7 +29,7 @@ import { mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../../protocol/src/index.js";
-import { resolveEngineQuotaPolicy } from "./execution-policy.js";
+import { IGNORE_TIERS_SETTING, resolveEngineQuotaPolicy } from "./execution-policy.js";
 import { writeFileAtomic } from "./atomic-file.js";
 import { DEVICE_HOME_ENTRIES, USER_CREST_PATH_SETTING, deviceHome, userCrestPath } from "./device-home.js";
 import { DIRECTORY } from "./names.js";
@@ -65,6 +65,7 @@ export const MACHINE_SETTING_KEYS = Object.freeze([
   AGENTS_PROJECT_ROOT_SETTING,
   "paths.artifacts",
   "paths.knowledgeArticles",
+  IGNORE_TIERS_SETTING,
   "execution.maxConcurrentAgents",
   "models.maxConcurrentSubagents",
   "models.quota.fiveHourParallelOffPercent",
@@ -179,6 +180,9 @@ export const MACHINE_SETTINGS_CATALOG: readonly MachineSettingsCatalogEntry[] = 
     layerKind: MACHINE_SETTINGS_LAYER_KIND, defaultValue: null, shape: "scalar" as const,
     group: "storage" as const, order: 10 + index, appliesOn: "next-open" as const, valueSource: "settings-catalog" as const,
   })),
+  Object.freeze({ key: IGNORE_TIERS_SETTING, type: "boolean", controlType: "boolean", layer: "device",
+    layerKind: MACHINE_SETTINGS_LAYER_KIND, defaultValue: "false", allowedValues: Object.freeze(["false", "true"]),
+    shape: "scalar", group: "models", order: 21, appliesOn: "next-open", valueSource: "settings-catalog" }),
   Object.freeze({ key: "execution.maxConcurrentAgents", type: "integer", controlType: "number", layer: "device",
     layerKind: MACHINE_SETTINGS_LAYER_KIND, defaultValue: "8", shape: "scalar", group: "models", order: 16,
     min: 1, max: Number.MAX_SAFE_INTEGER, appliesOn: "next-open", valueSource: "settings-catalog" }),

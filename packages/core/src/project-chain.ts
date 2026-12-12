@@ -18,7 +18,7 @@ import type { VariableRecordValue } from "./variables.js";
 import { engineModelPolicyCatalogFromSnapshot, genericEngineConcurrencyFromValues, genericEngineQuotaFromValues } from "./engine-model-policy.js";
 import { MACHINE_SETTINGS_FILE_NAME, MACHINE_SETTINGS_CATALOG, readMachineSettings } from "./machine-settings.js";
 import type { MachineSettingsReadback } from "./machine-settings.js";
-import { resolveExecutionConcurrency } from "./execution-policy.js";
+import { ignoreTiersFromValues, resolveExecutionConcurrency } from "./execution-policy.js";
 import { isAbsolute, join } from "node:path";
 import { pathIsInside } from "./path-containment.js";
 import { deviceHome } from "./device-home.js";
@@ -296,7 +296,7 @@ async function hostWorkProjectContexts(state: WorkspaceState, workId: string, re
   // Explicit configured caps remain constraints. Default/platform limits are not telemetry gates.
   const deviceCap = snapshot.machineSettings.values["execution.maxConcurrentAgents"];
   const genericCap = genericEngineConcurrencyFromValues(snapshot.machineSettings.values);
-  const hostCap = request.capabilities.hostKind === "dot" ? undefined : execution.enginePolicy.hosts[request.capabilities.hostKind]?.maxConcurrentSubagents ?? undefined;
+  const hostCap = request.capabilities.hostKind === "dot" ? undefined : execution.enginePolicy.hosts[request.capabilities.hostKind === "claude" ? "claude-code" : request.capabilities.hostKind]?.maxConcurrentSubagents ?? undefined;
   const reported = request.hardLimits?.concurrency;
   const platform = request.capabilities.platformCapacity;
   const enforceCap = (limit: number, scope: "children" | "total"): void => {
@@ -324,7 +324,7 @@ async function hostWorkProjectContexts(state: WorkspaceState, workId: string, re
   }
   const contextDigest = dotDigest({ libraryId: state.metadata.workspaceId, workId, workRevision: work.revision, workContent, involvedProjects, contexts });
   const genericQuota = genericEngineQuotaFromValues(snapshot.machineSettings.values);
-  let decision: HostExecutionDecision = resolveHostExecution(effectiveRequest, policySnapshot?.enginePolicy ?? null, contextDigest, new Date().toISOString(), genericQuota);
+  let decision: HostExecutionDecision = resolveHostExecution(effectiveRequest, policySnapshot?.enginePolicy ?? null, contextDigest, new Date().toISOString(), genericQuota, ignoreTiersFromValues(snapshot.machineSettings.values));
   if (constraintReasons.length) decision = { ...decision, status: "blocked", additionalConfirmationsRequired: false, reasons: [...decision.reasons, ...constraintReasons] };
   const eligible = executionDecisionEligibility(decision) === "executable";
   return {
