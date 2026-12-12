@@ -92,3 +92,15 @@ test("unrecognised settings and an already disabled skill never prompt", async (
   assert.equal((await invoke(codex, accept)).reasonCode, "MANA_DISABLED");
   assert.equal(await readFile(config, "utf8"), selector + "enabled = false");
 });
+
+test("invalid encoding, incomplete statements and duplicate settings cannot authorize a prompt", async t => {
+  const { invoke, config, entry, settings } = await fixture(t);
+  const selector = `[[skills.config]]\npath = ${JSON.stringify(entry(".agents"))}\nenabled = true\n`;
+  for (const bytes of [Buffer.from([35, 32, 255, 10]), Buffer.from("model =\n"), Buffer.from(selector + "enabled = false\n"), Buffer.from('model = "a"\nmodel = "b"')]) {
+    await writeFile(config, bytes);
+    assert.equal((await invoke(codex)).mana, undefined);
+    assert.deepEqual(await readFile(config), bytes);
+  }
+  await writeFile(settings, '{"permissions":{"deny":["Skill(*)"]},"permissions":{}}');
+  assert.equal((await invoke(claude)).mana, undefined);
+});

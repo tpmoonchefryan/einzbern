@@ -61,11 +61,11 @@ test("479-R2: each reference opens by limiting itself to install-type tasks", as
   }
 });
 
-test("479-R2, 480 Assumptions: one question screen serves both hosts and ends in a final confirmation", async () => {
+test("479-R2, 480 Assumptions: one host-neutral question screen and ends in a final confirmation", async () => {
   for (const name of Object.keys(REFERENCES)) {
     const text = await reference(name);
     assert.match(text, /^## Questions \(one screen\)$/mu, `${name}.md has no question screen`);
-    assert.ok(text.includes("AskUserQuestion") && text.includes("Codex"), `${name}.md does not say how each host asks`);
+    assert.doesNotMatch(text, /AskUserQuestion|Codex|Claude Code/iu, `${name}.md hard-codes a host interaction`);
     assert.ok(text.includes("SETUP_PLAN_READY") && text.includes("--yes true"), `${name}.md has no final confirmation`);
   }
 });

@@ -17,7 +17,8 @@ import { verifyWriteAuthorization } from "../../core/src/write-authorization.js"
 import { homedir } from "node:os";
 import { stageCodexPeerReceipt } from "../../core/src/codex-peer-hooks.js";
 import { registerCodexRootScope } from "../../core/src/codex-root-scope.js";
-import { readMachineSettings, machineSettingsPath } from "../../core/src/machine-settings.js";
+import { join } from "node:path";
+import { readMachineSettings, MACHINE_SETTINGS_FILE_NAME } from "../../core/src/machine-settings.js";
 import { ignoreTiersFromValues, resolveExecutionChoice } from "../../core/src/execution-policy.js";
 import { deviceHome } from "../../core/src/device-home.js";
 import { readEngineModelPolicyFile, readEngineModelPolicyForReceipt } from "../../core/src/engine-model-policy.js";
@@ -286,7 +287,7 @@ export async function runNativeToolCommand(command: string, values: Readonly<Rec
     const device = context.home ?? deviceHome();
     let rootThreadId: string | undefined;
     if (registerSingleRoot) {
-      resolveExecutionChoice({ host: "codex", economyRoot: true, ignoreTiers: ignoreTiersFromValues((await readMachineSettings(machineSettingsPath(device))).values) });
+      resolveExecutionChoice({ host: "codex", economyRoot: true, ignoreTiers: ignoreTiersFromValues((await readMachineSettings(join(device, MACHINE_SETTINGS_FILE_NAME))).values) });
       rootThreadId = process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"];
       if (!rootThreadId) throw new Error("single-root scope registration needs the active Codex root ID from CODEX_THREAD_ID or CODEX_SESSION_ID");
       const legacyRole = await readCodexPeerRole(device, rootThreadId);

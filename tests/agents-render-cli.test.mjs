@@ -273,3 +273,41 @@ test("671: a missing whole AGENTS file is restored from enabled sections and exp
   assert.deepEqual((await render(project)).files, []);
   await assert.rejects(stat(agents), { code: "ENOENT" });
 });
+
+test("Actual switch and section-choice CLI preserve the project and skip/restore choices", async t => {
+ const {device,project,agents}=await scratch(t);
+ const call=(...args)=>{
+  const result=shipped(args,{device,cwd:project});
+  assert.equal(result.status,0,JSON.stringify(result.refusal));
+  return JSON.parse(result.stdout);
+ };
+ const switchTo=action=>call("user-switch","--action",action);
+ const choose=choice=>call("agents-render","--project",project,"--section-choice",choice,"--at",at());
+ assert.ok(choose("write").files[0].written);
+ const before=await readFile(agents,"utf8");
+ assert.deepEqual(switchTo("disable").sections.choices,["keep","remove"]);
+ assert.equal(choose("write").reasonCode,"USER_DISABLED");
+ const kept=choose("keep");
+ assert.equal(kept.files[0].written,false);
+ assert.deepEqual(kept.sections,[]);
+ assert.equal(kept.preview.wouldApply,"remove");
+ assert.equal(await readFile(agents,"utf8"),before);
+ assert.equal(choose("remove").files[0].written,true);
+ assert.equal(await readFile(agents,"utf8"),USER_TEXT);
+ assert.deepEqual(switchTo("enable").sections.choices,["skip","write"]);
+ const skipped=choose("skip");
+ assert.equal(skipped.files[0].written,false);
+ assert.deepEqual(skipped.sections,[]);
+ assert.equal(skipped.preview.wouldApply,"write");
+ assert.equal(await readFile(agents,"utf8"),USER_TEXT);
+ assert.equal(choose("write").files[0].written,true);
+ assert.equal(choose("write").files[0].written,false);
+ assert.equal((await readFile(agents,"utf8")).match(/einzbern:section id=agents/g).length,1);
+ await writeFile(agents,(await readFile(agents,"utf8")).replace("Recall first","Local edit"));
+ const edited=await readFile(agents,"utf8");
+ switchTo("disable");
+ assert.equal(choose("remove").pending.length,1);
+ switchTo("enable");
+ assert.equal(choose("write").pending.length,1);
+ assert.equal(await readFile(agents,"utf8"),edited);
+});

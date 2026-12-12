@@ -845,7 +845,7 @@
 | 旗标 | 必填 | 取值类型 | 写法 |
 | --- | --- | --- | --- |
 | `--host` | 必填 | `string` |  |
-| `--action` | 必填 | `string` | `memory | execute | finish | install | doctor` |
+| `--action` | 必填 | `string` | `memory | work | handoff | execute | submit | finish | decision | lesson | config | install | doctor` |
 | `--economy-root` | 可选 | `boolean` |  |
 | `--permission` | 可选 | `string` |  |
 

@@ -831,8 +831,10 @@ async function planInstructionChoice(projectRoot: string, state: WorkspaceState,
   // Older removals could leave plain instructions. Without markers they are user text.
   // Do not prepend a duplicate or silently adopt a partially edited copy.
   const plain = probe.before?.split(/\r?\n/u);
+  const ruleHeadings = configuredPrinciples(state).filter(part => part.id.startsWith(RULE_SECTION_PREFIX))
+    .map(part => part.body.match(/^- \*\*.+?\*\*/u)?.[0] ?? part.body);
   if (!present.has(PRINCIPLES_ID) && !present.has(NAVIGATION_SECTION.id)
-    && plain && NAVIGATION_LINES.some(line => plain.includes(line))) {
+    && plain && (NAVIGATION_LINES.some(line => plain.includes(line)) || plain.some(line => ruleHeadings.some(title => line.startsWith(title))))) {
     const sections = probe.sections.filter(section => instructionSection(section.id));
     return { ...probe, sections, write: false, after: null, pending: [PRINCIPLES_ID] };
   }

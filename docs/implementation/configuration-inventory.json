@@ -10354,7 +10354,7 @@
             "name": "action",
             "required": true,
             "valueKind": "string",
-            "valueShape": "memory | execute | finish | install | doctor"
+            "valueShape": "memory | work | handoff | execute | submit | finish | decision | lesson | config | install | doctor"
           },
           {
             "name": "economy-root",

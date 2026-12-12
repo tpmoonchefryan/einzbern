@@ -8,7 +8,6 @@ import { dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-file.js";
 import { deviceHome, userDisabledPath, userDisabledReceipt, withUserSwitchLock } from "./device-home.js";
 import { CODEX_CONFIG_FILE, HOST_HOOK_FILES } from "./host-hooks.js";
-import { ARRAY_TABLE_HEADER, KEY_ASSIGNMENT, TABLE_HEADER, statementLines } from "./host-writable-roots.js";
 import { BRAND } from "./names.js";
 import { SKILL_COPY_ROOTS, skillCopyPath } from "./skill-copies.js";
 
@@ -32,40 +31,51 @@ async function localFile(path: string): Promise<{ text: string; mode: number } |
   const stat = await lstat(path);
   if (!stat.isFile() || stat.nlink !== 1 || await realpath(path) !== path) return;
   if (process.getuid && stat.uid !== process.getuid()) return;
-  return { text: await readFile(path, "utf8"), mode: stat.mode & 0o777 };
+  const bytes = await readFile(path);
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  if (text.startsWith("\uFEFF")) return;
+  return { text, mode: stat.mode & 0o777 };
 }
 
 // Only edit the documented local file form. Ambiguous tables, duplicate
 // entries and other selectors require the host's own settings UI.
 function codexEdit(text: string, skill: string): string | undefined {
-  const statements = statementLines(text, CODEX_CONFIG_FILE);
   const lines = text.split("\n");
-  const path = JSON.stringify(skill);
+  const keys = new Set<string>();
+  const selectors = new Set<string>();
   let found = false;
-  for (const [index, line] of lines.entries()) {
-    if (!statements[index] || !line.trim() || line.trimStart().startsWith("#")) continue;
-    if (!KEY_ASSIGNMENT.test(line) && !TABLE_HEADER.test(line) && !ARRAY_TABLE_HEADER.test(line)) return;
-    if (!/^[^=#]*\bskills\b/u.test(line)) continue;
-    if (line.trim() !== "[[skills.config]]") return;
-    const selector = lines[index + 1]?.trim();
-    if (!selector?.startsWith("path = ")) return;
-    if (selector !== `path = ${path}`) {
-      if (selector.includes(BRAND.helper.id) || !/^path = "[^"\\]+"$/u.test(selector)) return;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line === "[[skills.config]]") {
+      const path = lines[++index]?.trim().match(/^path = "([^"\\]+)"$/u)?.[1];
+      const enabled = lines[++index];
+      if (!path || selectors.has(path) || !enabled || !/^enabled = (true|false)$/u.test(enabled.trim())) return;
+      selectors.add(path);
+      if (path !== skill) {
+        if (path.includes(BRAND.helper.id)) return;
+        continue;
+      }
+      if (enabled.trim() !== "enabled = true") return;
+      lines[index] = enabled.replace("true", "false");
+      found = true;
       continue;
     }
-    const enabled = lines[index + 2];
-    if (found || enabled?.trim() !== "enabled = true") return;
-    lines[index + 2] = enabled.replace("true", "false");
-    found = true;
+    // Only unambiguous top-level scalar entries are safe without a full TOML parser.
+    const key = /^([A-Za-z0-9_-]+)[ \t]*=[ \t]*(?:true|false|"[^"\\\x00-\x1f]*"|0|[1-9][0-9]{0,14})$/u.exec(line)?.[1];
+    if (selectors.size || !key || key === "skills" || keys.has(key)) return;
+    keys.add(key);
   }
   if (found) return lines.join("\n");
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  return text + ["", "[[skills.config]]", `path = ${path}`, "enabled = false", ""].join(newline);
+  return text + ["", "[[skills.config]]", `path = ${JSON.stringify(skill)}`, "enabled = false", ""].join(newline);
 }
 
 function claudeEdit(text: string): string | undefined {
   const settings = JSON.parse(text);
   if (Array.isArray(settings) || !settings || typeof settings !== "object") return;
+  // A parse/stringify round trip must not drop duplicate properties or alter numbers.
+  if (text.replace(/"(?:[^"\\]|\\.)*"|\s+/gu, token => token.startsWith('"') ? token : "") !== JSON.stringify(settings)) return;
   const permissions = settings?.permissions;
   if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) return;
   const deny = permissions.deny === undefined ? [] : permissions.deny;

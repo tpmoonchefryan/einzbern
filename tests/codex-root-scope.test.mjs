@@ -202,6 +202,12 @@ test("registered Economy root can start with a Main action and resumes only its 
   const command = [process.execPath, cli, "execution-host-prepare", "--workspace", f.workspace, "--request", requestPath,
     "--arguments", argumentsPath, "--codex-single-root", "true", "--codex-startup-evidence", startupPath,
     "--codex-admission", guard.admissionPath, "--output", outputPath];
+  await applyMachineSettingSet({ path: settingsFile, key: "execution.ignoreTiers", value: "true", occurredAt: occurredAt() });
+  const ignored = spawnSync(command[0], command.slice(1), { cwd: codexCwd, env, encoding: "utf8" });
+  assert.notEqual(ignored.status, 0);
+  assert.match(ignored.stderr, /EXECUTION_POLICY_INVALID|requires the Economy tier/u);
+  assert.equal((await readCodexRootScope(f.home, rootThreadId)).status, "unregistered");
+  await writeFile(settingsFile, settingsBytes);
   const prepared = spawnSync(command[0], command.slice(1), { cwd: codexCwd, env, encoding: "utf8" });
   assert.equal(prepared.status, 0, `${prepared.stdout}\n${prepared.stderr}`);
   const preparation = JSON.parse(prepared.stdout);
@@ -404,4 +410,26 @@ test("registered Economy root can start with a Main action and resumes only its 
 
   assert.deepEqual(await readCodexConversationSettings(f.home), { dualConversation: true, allowNonCoordinatorPolling: false });
   assert.deepEqual(await readFile(settingsFile), settingsBytes, "root registration and polling leave explicit legacy device values byte-for-byte unchanged");
+});
+
+test("754: a larger host override cannot lift the generic child cap in either tier mode", async t => {
+  const { workProjectContexts } = await import("../dist/build/packages/core/src/project-chain.js");
+  const f = await nativeFixture(t);
+  const policy = engineModelPolicyOnboarding("codex");
+  const occurredAt = new Date().toISOString();
+  await applyEngineModelPolicySet({
+    home: f.home, host: "codex", actor: "agent:fixture", occurredAt,
+    authorization: { target: "models.engine-policy", decidedIn: `minutes:${"a".repeat(24)}#D1`, libraryId: f.state.metadata.workspaceId },
+    policy: { ...policy, maxConcurrentSubagents: 4 },
+  });
+  const path = join(f.home, MACHINE_SETTINGS_FILE_NAME);
+  await applyMachineSettingSet({ path, key: "models.maxConcurrentSubagents", value: "1", occurredAt });
+  const request = { ...f.request, requestedAgents: 2, capabilities: { ...f.request.capabilities,
+    platformCapacity: { limit: 8, active: 1, includesParent: true, parentActive: true } } };
+  for (const value of ["false", "true"]) {
+    await applyMachineSettingSet({ path, key: "execution.ignoreTiers", value, occurredAt });
+    const context = await workProjectContexts(f.state, f.work.id, f.home, request);
+    assert.equal(context.dispatchAdmitted, false);
+    assert.ok(context.executionDecision.reasons.includes("configured-children-concurrency-exceeded"));
+  }
 });

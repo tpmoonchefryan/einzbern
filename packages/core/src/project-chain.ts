@@ -313,7 +313,7 @@ async function hostWorkProjectContexts(state: WorkspaceState, workId: string, re
   const validationProblem = validationDispatchProblem(state.work, work, request.action);
   if (validationProblem) constraintReasons.push(validationProblem);
   if (deviceCap !== undefined) enforceCap(Number(deviceCap), "total");
-  enforceCap(hostCap ?? genericCap, "children");
+  enforceCap(Math.min(hostCap ?? genericCap, genericCap), "children");
   if (["blocked", "pending-owner-acceptance", "done", "cancelled"].includes(work.status)) constraintReasons.push("current-work-state-does-not-allow-new-dispatch");
   // Optional project association is checked if requested. No selected target is fabricated.
   const target = request.projectRef === undefined ? undefined : contexts.find(context => dotDigest(context.reference) === dotDigest(request.projectRef));

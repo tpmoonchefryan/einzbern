@@ -112,21 +112,19 @@ test("479-AC1: every verb the navigation table names is a verb of the current co
   });
 });
 
-test("479-R1, 475-R4: the table records a decision as soon as it is judged one and echoes its number", () => {
-  const rows = tableRows(render());
-  const decision = rows.find(([, verbs]) => verbs === "`minutes-record`");
-  assert.ok(decision !== undefined, "the decision row names minutes-record");
-  assert.ok(decision[2].includes("As soon as you judge"), "the row records at the moment of judgement");
-  assert.ok(decision[2].includes("已记 <minutes key> Dn"), "the row echoes the minutes key and decision number");
-  const design = rows.find(([, verbs]) => verbs.includes("`settings-catalog`"));
-  assert.ok(design[2].includes("`design.authority`"), "UI design reads design.authority first");
+test("114: action guidance is discoverable without duplicating engine policy", () => {
+  const body = render();
+  for (const action of ["decision", "lesson", "config", "submit", "handoff", "work", "finish", "memory"]) {
+    assert.ok(body.includes("Guide action `" + action + "`"));
+  }
+  assert.doesNotMatch(body, /As soon as you judge|已记 <minutes key>|at most five|segments before manifest|design\.authority|Unresolved targets block|serial handoff|dispatchAdmitted=true/iu);
 });
 
 test("C.1: generated navigation points Kiro Spec work to its reference and managed helper", async () => {
   const markdown = render();
   const startingWork = tableRows(markdown).find(([, verbs]) => verbs.includes("`recall`"));
   assert.ok(!startingWork[2].includes("kiro-specs.md"));
-  assert.ok(startingWork[2].includes("Rephrase if useful. `recall-read --refs` is optional."));
+  assert.ok(startingWork[2].includes("`recall-read --refs <refs>`"));
   const reference = await readFile(join(repositoryRoot, "docs/kiro-specs.md"), "utf8");
   assert.ok(reference.includes("scripts/kiro-specs.mjs"));
   assert.doesNotMatch(reference, /KIRO-OPEN-OPERATIONAL-VALIDATION:BEGIN/);
@@ -134,27 +132,10 @@ test("C.1: generated navigation points Kiro Spec work to its reference and manag
   assert.ok(reference.includes("SPEC_EDIT_CONFLICT"));
 });
 
-// INIT-053 U10 (approved contract item 9): the native host dispatch passes each target's own handoff,
-// the object gate processes receive, and an unresolved target stops only the work that needs it.
-test("U10: the full-text row passes each target's handoff to the native host dispatch, as gate processes receive it", () => {
-  const fullText = tableRows(render()).find(([, verbs]) => verbs.includes("`work-project-context`"));
-  for (const phrase of ["each target's `handoff`", "dispatch/gates (`EINZBERN_PROJECT_CONTEXT`)", "Unresolved targets block dependent work"]) {
-    assert.ok(fullText[2].includes(phrase), phrase);
-  }
-});
-
-// Local write queues retain their scope: incremental remote publication needs serial handoff.
-test("532 / DOT-R01: local queue guidance does not imply a distributed lock or platform service", () => {
-  const markdown = render();
-  const lines = markdown.split("\n");
-  const navigation = lines.indexOf("## Navigation");
-  const table = lines.indexOf("| Moment | Verb | What to do |");
-  const note = lines.findIndex((line) => line.startsWith("Local writes queue"));
-  assert.ok(navigation > 0 && navigation < note && note < table);
-  for (const phrase of ["Local writes queue together", "not cross-device exclusion", "serial handoff"]) {
-    assert.ok(lines[note].includes(phrase), phrase);
-  }
-  assert.ok(Buffer.byteLength(markdown, "utf8") < 6000, `${Buffer.byteLength(markdown, "utf8")} bytes`);
+test("U10 and 532: handoff and shared submission link to separate engine actions", () => {
+  const rows = tableRows(render());
+  assert.match(rows.find(([, verbs]) => verbs.includes("`work-project-context`"))[2], /Guide action `handoff`/u);
+  assert.match(rows.find(([, verbs]) => verbs.includes("`shared-submit-plan`"))[2], /Guide action `submit`/u);
 });
 
 test("479-AC1: a verb the command catalog does not carry refuses the rendering", () => {
@@ -263,28 +244,14 @@ test("488-AC2 (MIN-238 D4): the install line and the fetch script name both repo
   assert.equal(engineOwner, LEGACY_REPOSITORY_NAMES.owner, "renamed under the existing account, not the placeholder");
 });
 
-test("552: generated dispatch workflow consumes admission rather than treating a catalog as permission", () => {
-  const row = tableRows(render()).find(([, verbs]) => verbs.includes("`work-project-context`"));
-  for (const phrase of ["--execution-request", "`dispatchAdmitted=true`", "selected runner/model/effort", "Keep that selection", "Evidence validation grants no execution permission", "stdout/stderr/exit code"]) assert.ok(row[2].includes(phrase), phrase);
-  assert.ok(row[2].includes("Evidence validation grants no execution permission"),
-    "J17: retain the exact public process-evidence navigation and its non-authentication boundary");
-  assert.ok(row[2].includes("specs/dispatch-admission-evidence-v1.md"));
-});
-
-// Original DOT-R01/R02/R03 generation consumers: authored here, actual sessions remain E4.
-test("DOT-R01/R02: generated navigation separates native evidence, rules, schedules and permission", async () => {
+test("552: generated navigation exposes evidence and action interfaces", async () => {
   const markdown = render();
-  // INIT065 intentionally replaces the normal dot-only row with a general versioned path.
-  // Legacy protocol behavior remains covered by native-tool-evidence and dispatch tests.
-  const native = tableRows(markdown).find(([, verbs]) => verbs.includes("`execution-host-prepare`"))[2];
-  for (const phrase of ["guide --host", "user-switch --action status", "disabled receipt"]) assert.ok(native.includes(phrase), phrase);
-  for (const phrase of ["Reuse sufficient current context", "at most five new sourced lessons", "repository-relative evidence paths", "No progress in AGENTS", "Installation, policy changes, restoration and publication need their own approvals", "--decisions-file <json>", "--full true", "verifiedReadback"]) assert.ok(markdown.includes(phrase), phrase);
+  for (const phrase of ["guide --host", "user-switch --action status", "specs/dispatch-admission-evidence-v1.md", "execution-evidence", "shared-submit-plan"]) assert.ok(markdown.includes(phrase), phrase);
+
   const contract = await readFile(join(repositoryRoot, "specs", "host-fallback-v1.md"), "utf8");
   for (const phrase of ["normal prompt/report instructions", "never ask the user to hand-fill repeated metadata", "Unknown outcomes require reconciliation before duplicate invocation", "Cancel-accepted records host acknowledgement, not termination", "Pending/unknown tasks keep follow-up responsibility", "execution-host-record --binding <file> [--events <json-array>] [--prior <file>]", "associate it to the existing local attempt"]) assert.ok(contract.includes(phrase), phrase);
   assert.ok(markdown.includes("Read engine bundle `specs/` beside `scripts/`, not this Skill"),
     "J02: closed inputs come from the actual shipped contracts, not only flag help or source TS");
-  const shared = tableRows(markdown).find(([, verbs]) => verbs.includes("`shared-submit-plan`"))[2];
-  for (const phrase of ["Complete baseline", "one complete pre-submit refresh", "engine reapply", "serial handoff", "segments before manifest", "verify remote bytes", "complete destination", "observe release", "Advisory is not a lock", "absence/age grants nothing", "Query unknown publication before retry"]) assert.ok(shared.includes(phrase), phrase);
 });
 
 test("DOT-R02: dot install reference is complete, source-bound and separate from traditional hooks", async () => {
@@ -358,14 +325,14 @@ test("MIN358 installed Skill navigates actual enabled rules without hard-coding 
 
 test("INIT068 R05/R08/R12–14: generated navigation uses typed native content and version-bound segmented reads", () => {
   const body = render();
-  for (const clause of ["work-list", "work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "development repairs in that INIT and reuse existing work", "inherited constraints and one acceptance record", "Local consumption separately", "unavailable remains unverified", "original source, behavior and assertions", "structure is not semantic acceptance", "guide --host", "Refresh changed or missing evidence"]) assert.ok(body.includes(clause), clause);
+  for (const clause of ["work-list", "work-draft", "work-content-context", "specs/work-content-v1.md", "specs/context-v1.md", "guide --host", "Guide action `work`"]) assert.ok(body.includes(clause), clause);
   for (const name of ["work-draft", "work-content-context"]) assert.throws(() => render({ catalogNames: catalogNames.filter(entry => entry !== name) }), refusal("SKILL_NAVIGATION_VERB_UNKNOWN"));
 });
 
 test("dot blocker recovery is an on-demand E-owned workflow, not a patrol context payload", async () => {
   const body = render();
   const start = tableRows(body).find(([moment]) => moment === "Starting work")[2];
-  assert.ok(start.includes("Reuse sufficient current context"));
+  assert.ok(start.includes("Guide action `memory`"));
   const spec = await readFile(join(repositoryRoot, "specs", "dot-rules-v1.md"), "utf8");
   for (const clause of ["task-targeted `recall`", "approved, implemented and verified", "sensitive material", "Current remote publication"]) {
     // The authoritative workflow carries detail; the high-frequency navigation remains compact.

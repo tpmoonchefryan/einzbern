@@ -131,16 +131,16 @@ test("479-AC1, AC3 through the CLI: every verb the generated table names is list
   for (const verb of ["work-list", "work-draft", "work-content-context"]) assert.ok(verbs.includes(verb), `${verb} appears in installed navigation`);
   assert.equal(verbs.filter(verb => verb === "rule-list").length, 1, "the normal installed starting-work row names current rule state exactly once");
   assert.ok(verbs.includes("execution-evidence"), "the installed workflow names its public evidence entry");
-  assert.match(markdown, /Evidence validation grants no execution permission/);
+  assert.match(markdown, /Guide action `handoff`/);
   assert.match(markdown, /specs\/dispatch-admission-evidence-v1\.md/);
   assert.ok(markdown.includes('`recall --view candidates --query "<task>" --at <UTC>`'));
-  assert.ok(markdown.includes('`recall-read --refs` is optional.'));
+  assert.ok(markdown.includes('`recall-read --refs <refs>`'));
   const recall = (await invoke(["recall", "--help"])).report.commands[0];
   assert.equal(recall.flags.find(({ name }) => name === "view").valueKind, "enum");
   assert.equal(recall.flags.find(({ name }) => name === "at").required, true);
   assert.match(markdown, /specs\/work-practices-v1\.md/);
   assert.match(markdown, /specs\/batch-execution-v1\.md/);
-  assert.match(markdown, /Reuse sufficient current context/u);
+  assert.match(markdown, /Guide action `memory`/u);
   assert.doesNotMatch(markdown, /codex/iu);
   assert.ok(markdown.includes("e guide --host \"$HOST\" --action execute"));
   assert.ok(markdown.includes('e rule-list --workspace="$w" --project-id="$p"'));
@@ -250,6 +250,6 @@ test("INIT068 R13/R14: actual skill-render output navigates the frozen content C
     assert.ok(COMMAND_CATALOG.some(entry => entry.name === verb));
     assert.ok(body.includes(verb));
   }
-  assert.ok(body.includes("unavailable remains unverified"));
-  assert.ok(body.includes("original source, behavior and assertions"));
+  assert.ok(body.includes("Guide action `finish`"));
+  assert.ok(!body.includes("structure is not semantic acceptance"));
 });

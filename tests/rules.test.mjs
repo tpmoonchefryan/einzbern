@@ -857,3 +857,21 @@ test("INIT003 navigation pointer uses the shared lines only when the library set
   assert.deepEqual(navigationPointerAnswer("codex", "SessionStart", false).lines, []);
   assert.match(navigationPointerAnswer("codex", "SessionStart", false).output, /"additionalContext":""/u);
 });
+
+test("750: rule-only legacy text remains untouched when no navigation was selected", async t => {
+  const paths = await scratch(t, "en");
+  await enable(paths, "batch");
+  const original = await readFile(paths.agents, "utf8");
+  const unmarked = original.split("\n").filter(line => !line.startsWith("<!-- einzbern:section")).join("\n");
+  assert.notEqual(unmarked, original);
+  assert.match(unmarked, /Batch processing/u);
+  await writeFile(paths.agents, unmarked);
+  for (const sectionChoice of ["remove", "write", "write"]) {
+    const result = await renderAgentsSections(paths.library, {
+      projectRoot: paths.project, configurationProjectId: paths.projectId, navigation: null,
+      backupRoot: paths.backups, occurredAt: at(), sectionChoice,
+    });
+    assert.equal(await readFile(paths.agents, "utf8"), unmarked);
+    if (sectionChoice === "write") assert.equal(result.pending.length, 1);
+  }
+});

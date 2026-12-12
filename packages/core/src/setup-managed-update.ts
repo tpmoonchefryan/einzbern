@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { AGENTS_FILE, CLAUDE_FILE, managedOutputBinding } from "./agents-sections.js";
 import { assertNotDotAgentsTarget } from "./dot-agents.js";
+import { userDisabled } from "./device-home.js";
 import { ENGINE_FILES } from "./engine-home.js";
 import { managedSectionRecordsFor, planManagedWrite } from "./managed-sections.js";
 import { readRegistry, withLibraryRepointLock } from "./registry.js";
@@ -33,8 +34,10 @@ function binding(entry: Pick<RegistryEntry, "projectPath" | "libraryPath" | "lib
 export async function planSetupManagedUpdates(recorder: SetupRecorder, deviceHome: string, plannedRoots: ReadonlyMap<string, string | null> = new Map()): Promise<readonly SetupManagedUpdate[]> {
   const outputs: SetupManagedUpdate[] = [];
   const registry = await readRegistry(deviceHome);
+  const disabled = userDisabled(deviceHome);
   for (const entry of registry.entries) {
     const target = binding(entry);
+    if (disabled) { outputs.push({ ...target, status: "skipped", reasonCode: "USER_DISABLED" }); continue; }
     try {
       if (await entryKind(entry.projectPath) !== "directory") {
         outputs.push({ ...target, status: "unavailable", reasonCode: "MANAGED_OUTPUT_UNAVAILABLE" }); continue;
@@ -81,7 +84,7 @@ export async function planSetupManagedUpdates(recorder: SetupRecorder, deviceHom
 export function runSetupEngineCommand<T>(engineDirectory: string, plan: Pick<SetupPlan, "home" | "deviceHome">, args: readonly string[]): Promise<T> {
   return new Promise((resolveRun, rejectRun) => {
     execFile(process.execPath, [join(engineDirectory, ENGINE_FILES.entry), ...args], {
-      encoding: "utf8", env: { ...process.env, EINZBERN_HOME: plan.deviceHome, HOME: plan.home, USERPROFILE: plan.home }, maxBuffer: 16 * 1024 * 1024,
+      encoding: "utf8", env: { ...process.env, EINZBERN_HOST: "setup", EINZBERN_HOME: plan.deviceHome, HOME: plan.home, USERPROFILE: plan.home }, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       try {
         const result = JSON.parse(stdout) as T & { reasonCode?: string };
@@ -105,6 +108,7 @@ export async function applySetupManagedUpdates(recorder: SetupRecorder, plan: Se
     const outputs: SetupManagedUpdate[] = [];
     for (const target of plan.managedUpdates ?? []) {
       if (target.status !== "planned") { outputs.push(target); continue; }
+      if (userDisabled(plan.deviceHome)) { outputs.push({ ...target, status: "skipped", reasonCode: "USER_DISABLED" }); continue; }
       const current = registry.entries.find(entry => entry.projectPath === target.projectPath);
       if (current === undefined || JSON.stringify(binding(current)) !== JSON.stringify(binding(target))) {
         outputs.push({ ...target, status: "unavailable", reasonCode: "MANAGED_OUTPUT_BINDING_CHANGED" }); continue;

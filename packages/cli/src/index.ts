@@ -1965,7 +1965,7 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   { name: "event-list", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "offset", required: false, valueKind: "integer" }, { name: "search", required: false, valueKind: "string" }, { name: "newest-first", required: false, valueKind: "boolean" }] },
   { name: "pending-actions", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }] },
   { name: "execution-evidence", availability: "cli", mutates: false, flags: [{ name: "from-file", required: true, valueKind: "string", valueShape: "Path to JSON {handoff, hostResult}; see specs/dispatch-admission-evidence-v1.md in the engine archive. Association only, not host authentication. Exit 0: complete association; exit 1: invalid, unavailable, or unreadable input." }] },
-  { name: "guide", availability: "cli", mutates: false, flags: [{ name: "host", required: true, valueKind: "string" }, { name: "action", required: true, valueKind: "string", valueShape: "memory | execute | finish | install | doctor" }, { name: "economy-root", required: false, valueKind: "boolean" }, { name: "permission", required: false, valueKind: "string" }] },
+  { name: "guide", availability: "cli", mutates: false, flags: [{ name: "host", required: true, valueKind: "string" }, { name: "action", required: true, valueKind: "string", valueShape: "memory | work | handoff | execute | submit | finish | decision | lesson | config | install | doctor" }, { name: "economy-root", required: false, valueKind: "boolean" }, { name: "permission", required: false, valueKind: "string" }] },
   { name: "execution-policy-resolve", availability: "cli", mutates: false, flags: [{ name: "host", required: true, valueKind: "string" }, { name: "category", required: true, valueKind: "string" }, { name: "rejections", required: true, valueKind: "integer" }, { name: "project-budget", required: false, valueKind: "integer" }, { name: "usage", required: false, valueKind: "json" }] },
   { name: "execution-prepare", availability: "cli", mutates: true, flags: [
     { name: "action", required: false, valueKind: "string", valueShape: "implementation, research or coordination; required to disambiguate legacy content-incomplete dispatch; does not grant authority" },
@@ -2996,7 +2996,9 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       projectPath: project.projectRoot,
       libraryPath: project.libraryPath,
       navigation: { key: AGENTS_NAVIGATION_SETTING, value: navigation },
-      sections: rendered.sections.map((section) => ({ id: section.id, file: section.file, result: section.result, state: section.state })),
+      ...(choice === "keep" || choice === "skip"
+        ? { sections: [], preview: { choice, wouldApply: choice === "keep" ? "remove" : "write", sections: rendered.sections } }
+        : { sections: rendered.sections.map((section) => ({ id: section.id, file: section.file, result: section.result, state: section.state })) }),
       pending: rendered.pending.map((section) => ({ id: section.id, file: section.file })),
       files: rendered.files.map((file) => ({ ...file })),
       backupDir: rendered.backupDir,
@@ -3401,7 +3403,9 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const enabled = !userDisabled();
     io.write(canonicalJson({ reasonCode: "USER_SWITCH_READY", enabled,
       sections: { command: "agents-render --project <project> --at <UTC> --section-choice <choice>",
-        choices: enabled ? ["skip", "write"] : ["keep", "remove"], default: enabled ? "skip" : "keep" } }));
+        choices: enabled ? ["skip", "write"] : ["keep", "remove"], default: enabled ? "skip" : "keep",
+        next: enabled ? "先用 skip 检查当前项目。询问是否写入缺失的受管段，保留手改内容。"
+          : "询问是否保留当前项目受管段。明确选择 remove 才移除受管正文与标记。保留时按停用回执继续任务。" } }));
     return;
   }
   // TCRN-CROSS-STORY-471 R2, R3 (engine-home.ts): the device's engine versions. engine-list is also
