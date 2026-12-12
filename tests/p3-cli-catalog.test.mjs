@@ -404,7 +404,7 @@ test("STORY-478 R3: agents-render and rule-resolve write, take --at and resolve 
   const render = entry("agents-render");
   assert.ok(render !== undefined, "agents-render is cataloged");
   assert.equal(render.mutates, true, "it writes the project's files and the library's records");
-  assert.deepEqual(render.flags.map((flag) => [flag.name, flag.required, flag.valueKind]), [["project", false, "string"], ["at", true, "instant"], ["actor", false, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"]]);
+  assert.deepEqual(render.flags.map((flag) => [flag.name, flag.required, flag.valueKind]), [["section-choice", false, "string"], ["project", false, "string"], ["at", true, "instant"], ["actor", false, "string"], ["project-id", false, "string"], ["timeout-ms", false, "integer"]]);
   const resolve = entry("rule-resolve");
   assert.ok(resolve !== undefined, "rule-resolve is cataloged (STORY-483 R2 reuses it)");
   assert.equal(resolve.mutates, true);
@@ -540,6 +540,7 @@ test("integrated engine: non-decision valueShapes document projection selection,
     ["execution-record", { name: "process-return", required: true, valueKind: "string", valueShape: "Actual process artifact per specs/dispatch-admission-evidence-v1.md; native tool responses unsupported." }],
     ["execution-record", { name: "output", required: true, valueKind: "string", valueShape: "Create-new private local record, retaining raw and normalized failures/unavailability. No dispatch." }],
     ["gates-config-propose", { name: "reason", required: false, valueKind: "string", valueShape: "Optional original proposal reason; distinct from proposal-reject --reason" }],
+    ["guide", { name: "action", required: true, valueKind: "string", valueShape: "memory | execute | finish" }],
     ["knowledge-capture", {
       name: "host", required: false, valueKind: "string",
       valueShape: "Explicit host for configured artifact-language model policy; required by that policy, not inferred.",

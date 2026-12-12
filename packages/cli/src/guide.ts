@@ -13,9 +13,9 @@ const controllers = new Map([
   ["opencode", "specs/opencode-host-v1.md"],
 ]);
 
-export async function guide(values: Readonly<Record<string, string>>) {
+export async function guide(values: Readonly<Record<string, string>>): Promise<Record<string, string | boolean>> {
   const { host, action } = values;
-  const base = { host, action, grantsPermission: false };
+  const base = { host: host!, action: action!, grantsPermission: false };
   if (action === "memory") return { ...base, next: "Recall candidates. Reuse sufficient current context. Expand changed or missing records for handoff and acceptance. Record a single decision with minutes-record. Use Initiative, Epic and Story for larger goals.", reference: "specs/work-practices-v1.md" };
   if (action === "finish") return { ...base, next: "Compare original requirements, behavior and assertions. Retain raw evidence and read back work-transition. Pending delivery remains pending.", reference: "specs/batch-execution-v1.md" };
   if (action !== "execute") fail("CLI_ARGUMENT_MALFORMED", "action");
