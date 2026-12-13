@@ -2520,7 +2520,7 @@
     "tests/ci-artifact-transport.test.mjs": "12daaa9bb950c6fb86f77e485d32618923c3c8c014dcf9c2c93e9b93055f5357",
     "tests/ci-baseline-evidence.test.mjs": "37363d2c5a681365c91c10a8630354b73ad62322319de4db20def4d3256cbe2e",
     "tests/ci-bootstrap-prerequisites.test.mjs": "431597715dd1eb9adb3c3a48c29b605774f097163f8b70360296ddbc91a053ec",
-    "tests/ci-bootstrap.test.mjs": "67357dbd539acf2f56a2a94444d0670d3b139621ae4be8072230096b8ac5d50f",
+    "tests/ci-bootstrap.test.mjs": "64fd839bc04569bdba8f5ee932e6a338284d2bdb45fb7414381c73145669a9ca",
     "tests/ci-evidence-retention.test.mjs": "154fb55ca5b9187b897e25ccdd4f2a6a6fedcb4dfd2ace923c632bcfefbcc5e7",
     "tests/ci-git-source-blobs.test.mjs": "febeb32b18bcce935e8f448b0de580b0c4951cc8950445d0993da987f7d47e16",
     "tests/ci-impact-plan.test.mjs": "04328353d79548ddffd68f357284aac5d64e8e66503805ba453f69871ecf80ae",
