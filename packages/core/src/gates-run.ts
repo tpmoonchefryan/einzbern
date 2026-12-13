@@ -1,4 +1,5 @@
-import { acquireMemoryChild, memoryGateCommand } from "../../../scripts/lib/memory-budget.mjs";
+import { HEAVY_SLOT_VARIABLE } from "../../../scripts/lib/heavy-runs.mjs";
+import { acquireMemoryChild, memoryGateCommand, MEMORY_LEASE_VARIABLE } from "../../../scripts/lib/memory-budget.mjs";
 import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
@@ -494,6 +495,8 @@ interface RunGatesOptions {
   readonly timeoutMs?: number;
   readonly outputBytes?: number;
   readonly env?: NodeJS.ProcessEnv;
+  /** Admission adds only slot metadata and keeps the current memory lease and all fingerprint inputs. */
+  readonly admissionPreservesInputs?: boolean;
   readonly admit?: () => Promise<RunGatesAdmission>;
 }
 
@@ -539,15 +542,7 @@ export async function runGates(plan: GatesPlan, options: RunGatesOptions): Promi
   const prior: GatePriorResult[] = [];
   for (const [index, gate] of plan.gates.entries()) {
     const context = await reuseContext(plan, gate, { ...options, rootBindings: plan.rootBindings });
-    const execute = () => resolveGateCheck(context, { runId, index, prior, timeoutMs, outputBytes }, options.admit);
-    let result: GateRunResult;
-    if (gate.reuse !== undefined) {
-      const proofDirectory = gateReuseDirectory(context);
-      await mkdir(proofDirectory, { recursive: true });
-      result = await withFileLock(join(proofDirectory, "run.lock"), execute, { command: "einzbern gates-run" });
-    } else {
-      result = await execute();
-    }
+    const result = await resolveGateCheck(context, { runId, index, prior, timeoutMs, outputBytes }, options);
     results.push(result);
     const sourceRunId = result.outputFile.split("/")[0]!;
     prior.push({
@@ -588,125 +583,132 @@ export async function runGates(plan: GatesPlan, options: RunGatesOptions): Promi
 async function resolveGateCheck(
   context: GateReuseContext,
   settings: { readonly runId: string; readonly index: number; readonly prior: readonly GatePriorResult[]; readonly timeoutMs: number; readonly outputBytes: number },
-  admit: RunGatesOptions["admit"],
+  options: RunGatesOptions,
 ): Promise<GateRunResult> {
   const { gate, directory, cwd } = context;
   const { runId, index, prior, timeoutMs, outputBytes } = settings;
   const identity = { name: gate.name, root: gate.root, required: gate.required, matched: gate.matched, matchedWorkIds: gate.matchedWorkIds };
 
-  // An admission callback may supply values that affect a check, so inspect early only when it
-  // cannot change the execution environment.
-  if (admit === undefined) {
-    const initial = await inspectGateReuse(context);
-    if (initial.proof) {
-      return {
-        ...identity,
-        ok: true,
-        exitCode: 0,
-        signal: null,
-        timedOut: false,
-        outputFile: initial.proof.outputFile,
-        outputBytes: initial.proof.outputBytes,
-        truncated: false,
-        verification: {
-          mode: "reused",
-          reason: initial.reason,
-          inputDigest: initial.proof.inputDigest,
-          outputSha256: initial.proof.outputSha256,
-          command: initial.proof.command ?? gate.command,
-        },
-      };
-    }
-  }
-
-  const admitted = await admit?.();
-  const fingerprintEnvironment = { ...context.environment, ...admitted?.env };
-  const gateEnvironment = { ...fingerprintEnvironment, [GATE_RUN_PRIOR_VARIABLE]: canonicalJson({ runId, gates: prior }) };
-  let memory: Awaited<ReturnType<typeof acquireMemoryChild>> | null = null;
-  let raw: Awaited<ReturnType<typeof open>> | null = null;
-  let decision: GateReuseInspection = { inputDigest: null, reason: "undeclared-inputs" };
-  try {
-    if (gate.command.includes("--test")) memory = await acquireMemoryChild("gate:node-test", gateEnvironment);
-    const command = memoryGateCommand(gate.command, cwd, gateEnvironment);
-    const runContext: GateReuseContext = { ...context, environment: fingerprintEnvironment, command };
-    decision = await inspectGateReuse(runContext);
-    if (decision.proof) {
-      return {
-        ...identity,
-        ok: true,
-        exitCode: 0,
-        signal: null,
-        timedOut: false,
-        outputFile: decision.proof.outputFile,
-        outputBytes: decision.proof.outputBytes,
-        truncated: false,
-        verification: {
-          mode: "reused",
-          reason: decision.reason,
-          inputDigest: decision.proof.inputDigest,
-          outputSha256: decision.proof.outputSha256,
-          command: decision.proof.command ?? command,
-        },
-      };
-    }
-
-    const outputFile = `${runId}/${index + 1}-${gate.name.replace(/[^A-Za-z0-9._-]/gu, "_")}.log`;
-    const outputPath = join(directory, ...outputFile.split("/"));
-    const startedAt = new Date().toISOString();
-    const started = performance.now();
-    if (decision.inputDigest !== null) raw = await open(outputPath, "wx", 0o600);
-    const outcome = await runGateProcess(command, cwd, timeoutMs, outputBytes, gateEnvironment, raw?.fd);
-    const durationMs = Math.max(0, Math.round(performance.now() - started));
-    const finishedAt = new Date().toISOString();
-    if (!raw) await writeFileAtomic(outputPath, outcome.output);
-    const ok = outcome.exitCode === 0 && !outcome.timedOut;
-    const actualBytes = raw ? (await lstat(outputPath)).size : outcome.output.length;
-    const inputDigest = decision.inputDigest;
-    const outputSha256 = inputDigest === null ? undefined : await gateFileSha256(outputPath);
-    let recordedInput: string | null = null;
-    let reason = decision.reason;
-    if (inputDigest !== null && outputSha256 !== undefined) {
-      const stable = inputDigest === await gateInputDigest(runContext);
-      const artifactsDigest = ok && stable ? await gateArtifactsDigest(runContext) : null;
-      await writeGateProof(runContext, {
-        inputDigest,
-        ok: ok && stable && artifactsDigest !== null,
-        outputSha256,
-        outputFile,
-        outputBytes: actualBytes,
-        artifactsDigest,
-        command,
-      });
-      if (!stable) reason = "inputs-changed-during-run";
-      else if (ok && artifactsDigest === null) reason = "output-artifact-not-recorded";
-      else if (ok) recordedInput = inputDigest;
-    }
+  function fromProof(decision: GateReuseInspection, command: readonly string[]): GateRunResult | null {
+    if (!decision.proof) return null;
     return {
       ...identity,
-      ok,
-      exitCode: outcome.exitCode,
-      signal: outcome.signal,
-      timedOut: outcome.timedOut,
-      outputFile,
-      outputBytes: actualBytes,
-      truncated: outcome.truncated,
-      startedAt,
-      finishedAt,
-      durationMs,
-      ...(gate.reuse === undefined ? {} : {
-        verification: {
-          mode: "executed" as const,
-          reason,
-          inputDigest: recordedInput,
-          ...(outputSha256 === undefined ? {} : { outputSha256 }),
-          command,
-        },
-      }),
+      ok: true,
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      outputFile: decision.proof.outputFile,
+      outputBytes: decision.proof.outputBytes,
+      truncated: false,
+      verification: {
+        mode: "reused",
+        reason: decision.reason,
+        inputDigest: decision.proof.inputDigest,
+        outputSha256: decision.proof.outputSha256,
+        command: decision.proof.command ?? command,
+      },
     };
+  }
+
+  const proofDirectory = gate.reuse === undefined ? undefined : gateReuseDirectory(context);
+  if (proofDirectory) await mkdir(proofDirectory, { recursive: true });
+  function withProofLock<T>(operation: () => Promise<T>): Promise<T> {
+    return proofDirectory === undefined ? operation()
+      : withFileLock(join(proofDirectory, "run.lock"), operation, { command: "einzbern gates-run" });
+  }
+
+  const leaseInput = gate.reuse?.environment?.some(name => name === HEAVY_SLOT_VARIABLE || name === MEMORY_LEASE_VARIABLE);
+  // A child budget can pick fewer workers than its parent. Its command is unknown until admission.
+  const needsChild = gate.command.includes("--test") && context.environment[MEMORY_LEASE_VARIABLE] !== undefined;
+  const stable = !options.admit || (options.admissionPreservesInputs && !leaseInput);
+  if (gate.reuse && !context.release && stable && !needsChild) {
+    const reused = await withProofLock(async () => {
+      const command = memoryGateCommand(gate.command, cwd, context.environment);
+      return fromProof(await inspectGateReuse({ ...context, command }), command);
+    });
+    if (reused) return reused;
+  }
+
+  // A release batch can already own the slot. Never wait for it under the proof lock.
+  // Reinspect after admission because another runner may have completed during the wait.
+  const admitted = await options.admit?.();
+  try {
+    return await withProofLock(execute);
   } finally {
-    memory?.release();
     admitted?.release?.();
-    await raw?.close();
+  }
+
+  async function execute(): Promise<GateRunResult> {
+    const fingerprintEnvironment = { ...context.environment, ...admitted?.env };
+    const gateEnvironment = { ...fingerprintEnvironment, [GATE_RUN_PRIOR_VARIABLE]: canonicalJson({ runId, gates: prior }) };
+    let memory: Awaited<ReturnType<typeof acquireMemoryChild>> | null = null;
+    let raw: Awaited<ReturnType<typeof open>> | null = null;
+    let decision: GateReuseInspection = { inputDigest: null, reason: "undeclared-inputs" };
+    try {
+      if (gate.command.includes("--test")) memory = await acquireMemoryChild("gate:node-test", gateEnvironment);
+      const command = memoryGateCommand(gate.command, cwd, gateEnvironment);
+      const runContext: GateReuseContext = { ...context, environment: fingerprintEnvironment, command };
+      decision = await inspectGateReuse(runContext);
+      const reused = fromProof(decision, command);
+      if (reused) return reused;
+
+      const outputFile = `${runId}/${index + 1}-${gate.name.replace(/[^A-Za-z0-9._-]/gu, "_")}.log`;
+      const outputPath = join(directory, ...outputFile.split("/"));
+      const startedAt = new Date().toISOString();
+      const started = performance.now();
+      if (decision.inputDigest !== null) raw = await open(outputPath, "wx", 0o600);
+      const outcome = await runGateProcess(command, cwd, timeoutMs, outputBytes, gateEnvironment, raw?.fd);
+      const durationMs = Math.max(0, Math.round(performance.now() - started));
+      const finishedAt = new Date().toISOString();
+      if (!raw) await writeFileAtomic(outputPath, outcome.output);
+      const ok = outcome.exitCode === 0 && !outcome.timedOut;
+      const actualBytes = raw ? (await lstat(outputPath)).size : outcome.output.length;
+      const inputDigest = decision.inputDigest;
+      const outputSha256 = inputDigest === null ? undefined : await gateFileSha256(outputPath);
+      let recordedInput: string | null = null;
+      let reason = decision.reason;
+      if (inputDigest !== null && outputSha256 !== undefined) {
+        const stable = inputDigest === await gateInputDigest(runContext);
+        const artifactsDigest = ok && stable ? await gateArtifactsDigest(runContext) : null;
+        await writeGateProof(runContext, {
+          inputDigest,
+          ok: ok && stable && artifactsDigest !== null,
+          outputSha256,
+          outputFile,
+          outputBytes: actualBytes,
+          artifactsDigest,
+          command,
+        });
+        if (!stable) reason = "inputs-changed-during-run";
+        else if (ok && artifactsDigest === null) reason = "output-artifact-not-recorded";
+        else if (ok) recordedInput = inputDigest;
+      }
+      return {
+        ...identity,
+        ok,
+        exitCode: outcome.exitCode,
+        signal: outcome.signal,
+        timedOut: outcome.timedOut,
+        outputFile,
+        outputBytes: actualBytes,
+        truncated: outcome.truncated,
+        startedAt,
+        finishedAt,
+        durationMs,
+        ...(gate.reuse === undefined ? {} : {
+          verification: {
+            mode: "executed" as const,
+            reason,
+            inputDigest: recordedInput,
+            ...(outputSha256 === undefined ? {} : { outputSha256 }),
+            command,
+          },
+        }),
+      };
+    } finally {
+      memory?.release();
+      await raw?.close();
+    }
   }
 }
 

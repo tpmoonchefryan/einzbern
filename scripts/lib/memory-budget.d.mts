@@ -34,7 +34,7 @@ export function readMemoryPolicy(deviceHome: string): MemoryPolicy | null;
 export function memoryPhase(env?: NodeJS.ProcessEnv): { workers: number; bytes: number; token: string } | null;
 export function memoryTestArguments(args: readonly string[], env?: NodeJS.ProcessEnv): readonly string[];
 export function suiteTestArguments(args: readonly string[], env?: NodeJS.ProcessEnv): readonly string[];
-export function acquireMemoryBudget(options: { deviceHome: string; directory: string; command: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<MemoryLease | null>;
+export function acquireMemoryBudget(options: { deviceHome: string; directory: string; command: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; stderr?: { write(text: string): unknown } }): Promise<MemoryLease | null>;
 export function memoryWorkerCheck(env?: NodeJS.ProcessEnv): void;
 
 export function acquireMemoryChild(command: string, env?: NodeJS.ProcessEnv): Promise<MemoryLease | null>;

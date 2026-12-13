@@ -528,3 +528,58 @@ test("607-R2: Release binds the full engine and helper trees while preserving St
   await put(helper, "unbound.md", "new helper source\n");
   assert.equal((await refusal(done)).reasonCode, "WORK_DONE_GATES_NOT_RUN");
 });
+
+test("782: only verified evidence bypasses admission, preserving order, prior outputs and failures", async (t) => {
+  const { project, desk, library, baseCommit } = await setup(t);
+  const state = await declareAll(library, {
+    artifact: declare([node, "-e", "console.log('pass')"], ["**"], { reuse: { source: ["src/a.ts"], portable: true } }),
+    browser: declare([node, "-e", "process.exit(3)"], ["**"]),
+    dependent: declare([node, "-e", `
+      const { gates } = JSON.parse(process.env.EINZBERN_GATE_RUN_PRIOR);
+      require("node:assert/strict").deepEqual(gates.map(g => [g.name, g.ok]), [["artifact", true], ["browser", false]]);
+      require("node:assert/strict").equal(require("node:fs").readFileSync(gates[0].outputFile, "utf8"), "pass\\n");
+    `], ["**"]),
+  });
+  await put(project, "src/a.ts", "candidate");
+  const plan = await planGates({ projectRoot: project, gates: listGates(state), base: baseCommit });
+  const single = { ...plan, gates: plan.gates.slice(0, 1) };
+  const scope = { libraryId: state.metadata.workspaceId, deviceHome: desk };
+  let calls = 0;
+  const admit = async () => {
+    calls++;
+    return { env: {} };
+  };
+  const run = async (candidate, extra = {}) => (await runGates(candidate, {
+    ...scope, at: at(), admit, admissionPreservesInputs: true, ...extra,
+  })).run;
+  const first = await run(single);
+  assert.equal(calls, 1);
+  const hit = await run(single, { admit: async () => assert.fail("a hit must not queue") });
+  assert.equal(hit.gates[0].verification.mode, "reused");
+  assert.equal(hit.gates[0].outputFile, first.gates[0].outputFile);
+  const mixed = await run(plan);
+  assert.equal(calls, 3);
+  assert.deepEqual(mixed.gates.map(g => g.name), ["artifact", "browser", "dependent"]);
+  assert.deepEqual(mixed.reds, ["browser"]);
+  assert.equal(mixed.treeDigest, first.treeDigest);
+  assert.equal((await run({ ...single, release: true })).gates[0].verification.mode, "executed");
+  assert.equal(calls, 4);
+  const changed = await run(single, {
+    admissionPreservesInputs: false,
+    admit: async () => ({ env: { TZ: "Etc/GMT+4" } }),
+  });
+  assert.equal(changed.gates[0].verification.mode, "executed");
+
+  // Simulate a release already holding the slot when this miss requests it.
+  await put(project, "src/a.ts", "replacement");
+  let released = false;
+  const raced = await run(single, {
+    admit: async () => {
+      const winner = await run({ ...single, release: true });
+      assert.equal(winner.gates[0].verification.mode, "executed");
+      return { env: {}, release() { released = true; } };
+    },
+  });
+  assert.equal(released, true);
+  assert.equal(raced.gates[0].verification.mode, "reused");
+});

@@ -21,7 +21,7 @@
 // never end.
 // A token whose slot file no longer carries it, or whose holder is provably dead, is ignored.
 //
-// A run that has to wait says so on stderr, once and again whenever the holders change: one JSON
+// A run that has to wait says so on stderr, on changes and every 30 seconds: one JSON
 // line naming each holder's slot file, pid, command and since when. It waits as long as it takes
 // unless its caller gave a timeout (HEAVY_SLOT_TIMEOUT).
 //
@@ -31,7 +31,8 @@
 
 import { MACHINE_SETTINGS_SCHEMA_VERSION, acquireMemoryBudget, readMemoryPolicy, resolveMemoryDirectory, supportsMachineSettingsSchema } from "./memory-budget.mjs";
 import { dirname } from "node:path";
-import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -62,6 +63,13 @@ const TOKEN = /^[a-f0-9]{32}$/u;
 // EINZBERN_HEAVY_SLOT: the holder's token, a colon, and the slot file it holds.
 const SLOT_VALUE = /^([a-f0-9]{32}):(.+)$/su;
 const WAIT_CEILING_MS = 200;
+const PROGRESS_MS = 30_000;
+const COMMANDS = new Set(["test", "verify-p1", "gates-run", "verify:portal", "release finish", "ci:light-tests", "portal:test"]);
+
+function projectTag(projectId) {
+  if (typeof projectId !== "string" || !projectId.trim()) return null;
+  return createHash("sha256").update(projectId).digest("hex").slice(0, 12);
+}
 
 export class HeavyRunsError extends Error {
   constructor(reasonCode, message, details = {}) {
@@ -145,7 +153,9 @@ function parseOwner(text) {
       typeof value.createdAt !== "string" || !Number.isFinite(Date.parse(value.createdAt))) {
       return null;
     }
-    return { pid: value.pid, token: value.token, hostname: value.hostname, createdAt: value.createdAt, command: typeof value.command === "string" ? value.command : null };
+    return { pid: value.pid, token: value.token, hostname: value.hostname, createdAt: new Date(value.createdAt).toISOString(),
+      command: COMMANDS.has(value.command) ? value.command : null,
+      project: typeof value.project === "string" && /^[a-f0-9]{12}$/u.test(value.project) ? value.project : null };
   } catch {
     return null;
   }
@@ -262,12 +272,6 @@ function holdSlot(env, slot, path, token, content) {
   return Object.freeze({ held: true, inherited: false, slot, path, token, release });
 }
 
-function delay(milliseconds) {
-  return new Promise((resolveDelay) => {
-    setTimeout(resolveDelay, Math.max(0, milliseconds));
-  });
-}
-
 /**
  * Take a heavy-run slot for `command` (gates-run, test, verify-p1, verify:portal, release finish), waiting
  * while every slot is held. Returns the slot, whose release() frees it and takes EINZBERN_HEAVY_SLOT
@@ -277,9 +281,10 @@ function delay(milliseconds) {
  * every process started from here inherits it). `timeoutMs` bounds the wait (HEAVY_SLOT_TIMEOUT);
  * omitted, the run waits until a slot is free.
  */
-async function acquireCountSlot({ command, timeoutMs, env = process.env, home = homedir(), stderr = process.stderr, processAlive = defaultProcessAlive } = {}) {
+async function acquireCountSlot({ command, projectId, signal, timeoutMs, env = process.env, home = homedir(), stderr = process.stderr, processAlive = defaultProcessAlive } = {}) {
   if (typeof command !== "string" || command.length === 0) fail("HEAVY_SLOT_OPTIONS_INVALID", "a heavy run names its command");
   if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) fail("HEAVY_SLOT_OPTIONS_INVALID", "timeoutMs must be a whole number of milliseconds");
+  signal?.throwIfAborted();
   const inherited = inheritedSlot(env, processAlive);
   if (inherited !== null) {
     return Object.freeze({ held: false, inherited: true, slot: null, path: inherited.path, token: inherited.token, release() {} });
@@ -290,11 +295,16 @@ async function acquireCountSlot({ command, timeoutMs, env = process.env, home = 
   const directory = readMemoryPolicy(deviceHome)?.enabled ? resolveMemoryDirectory(deviceHome, requestedDirectory) : requestedDirectory;
   mkdirSync(directory, { recursive: true });
   const token = randomBytes(16).toString("hex");
-  const content = `${JSON.stringify({ schemaVersion: LOCK_SCHEMA_VERSION, pid: process.pid, token, hostname: hostname(), createdAt: new Date().toISOString(), command })}\n`;
-  const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+  const project = projectTag(projectId);
+  const started = performance.now();
   let reported = null;
+  let nextReport = 0;
   let wait = 5;
   for (;;) {
+    signal?.throwIfAborted();
+    // A queued process is not yet a holder. Stamp each attempt, not the start of the queue.
+    const content = `${JSON.stringify({ schemaVersion: LOCK_SCHEMA_VERSION, pid: process.pid, token, hostname: hostname(),
+      createdAt: new Date().toISOString(), command: COMMANDS.has(command) ? command : null, project: project ?? undefined })}\n`;
     for (let slot = 1; slot <= limit; slot += 1) {
       const path = heavySlotPath(directory, slot);
       if (createExclusive(path, content)) return holdSlot(env, slot, path, token, content);
@@ -308,16 +318,30 @@ async function acquireCountSlot({ command, timeoutMs, env = process.env, home = 
         freed = true;
         continue;
       }
-      holders.push({ slot: basename(path), pid: held.owner?.pid ?? null, command: held.owner?.command ?? null, since: held.owner?.createdAt ?? null });
+      holders.push({ slot: basename(path), pid: held.owner?.pid ?? null, command: held.owner?.command ?? null, since: held.owner?.createdAt ?? null, project: held.owner?.project ?? null });
     }
     if (freed) continue;
     const seen = JSON.stringify(holders);
-    if (seen !== reported) {
-      reported = seen;
-      stderr.write(`${JSON.stringify({ reasonCode: "HEAVY_SLOT_WAITING", command, slots: limit, holders })}\n`);
+    const waitedMs = Math.floor(performance.now() - started);
+    const expired = timeoutMs !== undefined && waitedMs >= timeoutMs;
+    if (seen !== reported || waitedMs >= nextReport || expired) {
+      const now = Date.now();
+      const details = {
+        command: COMMANDS.has(command) ? command : null, project, slots: limit, waitedMs,
+        cancel: signal ? "AbortSignal" : "Ctrl+C",
+        holders: holders.map(holder => ({
+          ...holder, heldMs: holder.since === null ? null : Math.max(0, now - Date.parse(holder.since)),
+        })),
+      };
+      if (seen !== reported || waitedMs >= nextReport) {
+        reported = seen;
+        nextReport = waitedMs + PROGRESS_MS;
+        stderr.write(`${JSON.stringify({ reasonCode: "HEAVY_SLOT_WAITING", ...details })}\n`);
+      }
+      if (expired) fail("HEAVY_SLOT_TIMEOUT", `all ${limit} heavy-run slots are held`, details);
     }
-    if (deadline !== undefined && Date.now() >= deadline) fail("HEAVY_SLOT_TIMEOUT", `all ${limit} heavy-run slots are held`, { slots: limit, holders });
-    await delay(Math.min(wait + Math.floor(Math.random() * wait), deadline === undefined ? WAIT_CEILING_MS : deadline - Date.now()));
+    const remaining = timeoutMs === undefined ? WAIT_CEILING_MS : timeoutMs - waitedMs;
+    await delay(Math.min(wait + Math.floor(Math.random() * wait), remaining), undefined, { signal });
     wait = Math.min(wait * 2, WAIT_CEILING_MS);
   }
 }
@@ -328,7 +352,15 @@ export async function acquireHeavySlot(options = {}) {
   const env = options.env ?? process.env;
   let memory;
   try {
-    memory = await acquireMemoryBudget({ deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command, env, timeoutMs: options.timeoutMs ?? 0 });
+    options.signal?.throwIfAborted();
+    memory = await acquireMemoryBudget({
+      deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command,
+      env, timeoutMs: options.timeoutMs ?? 0, signal: options.signal, stderr: options.stderr,
+    });
+    if (options.signal?.aborted) {
+      memory?.release();
+      options.signal.throwIfAborted();
+    }
   } catch (error) { slot.release(); throw error; }
   if (memory === null) return slot;
   return Object.freeze({ ...slot, memory, release() { memory.release(); slot.release(); } });

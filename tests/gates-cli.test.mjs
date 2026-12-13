@@ -13,6 +13,7 @@
 
 import "./helpers/device-home.mjs";
 import { ATELIER_SURFACE, standInForAtelier, withSurface } from "./helpers/workspace-fixture.mjs";
+import { acquireHeavySlot } from "../scripts/lib/heavy-runs.mjs";
 import { heavyLockDirectoryUnder, usePrivateHeavySlots } from "./helpers/heavy-slots.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -169,7 +170,19 @@ test("the CLI plans reusable package checks and preserves the original gate outp
   assert.equal(first.run.evidenceOnly, true);
   assert.equal(first.run.gates[0].verification.mode, "executed");
   assert.equal((await plan()).verification[0].action, "reuse");
-  const reused = await run();
+  // The verified receipt remains usable while an unrelated project owns the only slot.
+  const holder = await acquireHeavySlot({ command: "test", env: { ...process.env } });
+  let expired = false;
+  const watchdog = setTimeout(() => { expired = true; holder.release(); }, 10_000);
+  let reused;
+  try {
+    reused = await run();
+    assert.equal(expired, false, "warm check queued behind the heavy holder");
+    assert.equal(JSON.parse(await readFile(holder.path, "utf8")).token, holder.token);
+  } finally {
+    clearTimeout(watchdog);
+    if (!expired) holder.release();
+  }
   assert.equal(reused.run.gates[0].verification.mode, "reused");
   assert.equal(reused.run.gates[0].outputFile, first.run.gates[0].outputFile);
   await put(project, "src/a.ts", "second candidate\n");

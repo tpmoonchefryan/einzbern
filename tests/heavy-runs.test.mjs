@@ -52,7 +52,7 @@ const at = () => {
 const HOLDER = [
   'const [moduleUrl, command, mode] = process.argv.slice(2);',
   'const { acquireHeavySlot } = await import(moduleUrl);',
-  'const slot = await acquireHeavySlot({ command });',
+  'const slot = await acquireHeavySlot({ command, projectId: process.env.FIXTURE_PROJECT });',
   'process.stdout.write(`${JSON.stringify({ event: "held", command, held: slot.held, inherited: slot.inherited, slot: slot.slot, variable: process.env.EINZBERN_HEAVY_SLOT ?? null })}\\n`);',
   'if (mode === "nested") {',
   '  const { spawnSync } = await import("node:child_process");',
@@ -147,22 +147,25 @@ test("SUB-484: the module's names are the engine's, and the slots sit in the dev
 
 test("SUB-484 (GWT5): at the default of one, a second taker waits, names the holder on stderr, and takes the slot once it is let go", async (context) => {
   const { locks, holder } = await scratch(context);
-  const first = holder("first");
+  const first = holder("test");
   await until(first.held, "the first taker's slot");
-  assert.deepEqual({ ...first.held(), variable: undefined }, { event: "held", command: "first", held: true, inherited: false, slot: 1, variable: undefined });
+  assert.deepEqual({ ...first.held(), variable: undefined }, { event: "held", command: "test", held: true, inherited: false, slot: 1, variable: undefined });
   const slotFile = join(locks, "heavy.lock");
   assert.match(first.held().variable, /^[a-f0-9]{32}:/u);
   assert.equal(first.held().variable.slice(33), slotFile, "the token names the slot file it holds");
   const owner = JSON.parse(await readFile(slotFile, "utf8"));
   assert.deepEqual(Object.keys(owner), ["schemaVersion", "pid", "token", "hostname", "createdAt", "command"]);
-  assert.deepEqual([owner.schemaVersion, owner.pid, owner.token, owner.command], [FILE_LOCK_SCHEMA_VERSION, first.child.pid, first.held().variable.slice(0, 32), "first"]);
+  assert.deepEqual([owner.schemaVersion, owner.pid, owner.token, owner.command], [FILE_LOCK_SCHEMA_VERSION, first.child.pid, first.held().variable.slice(0, 32), "test"]);
   if (process.platform !== "win32") assert.equal((await stat(slotFile)).mode & 0o777, 0o600);
 
-  const second = holder("second");
+  const second = holder("gates-run");
   const [notice] = await until(() => second.notices().length > 0 && second.notices(), "the second taker's notice");
+  assert.ok(Number.isSafeInteger(notice.waitedMs) && notice.waitedMs >= 0);
+  assert.ok(Number.isSafeInteger(notice.holders[0].heldMs) && notice.holders[0].heldMs >= 0);
   assert.deepEqual(notice, {
-    reasonCode: "HEAVY_SLOT_WAITING", command: "second", slots: 1,
-    holders: [{ slot: "heavy.lock", pid: first.child.pid, command: "first", since: owner.createdAt }],
+    project: null, cancel: "Ctrl+C", waitedMs: notice.waitedMs,
+    reasonCode: "HEAVY_SLOT_WAITING", command: "gates-run", slots: 1,
+    holders: [{ slot: "heavy.lock", pid: first.child.pid, command: "test", since: owner.createdAt, project: null, heldMs: notice.holders[0].heldMs }],
   });
   await pause(300);
   assert.equal(second.held(), undefined, "the second taker is still waiting");
@@ -170,13 +173,88 @@ test("SUB-484 (GWT5): at the default of one, a second taker waits, names the hol
 
   first.release();
   await first.closed;
-  assert.deepEqual(first.lines().at(-1), { event: "released", command: "first" });
+  assert.deepEqual(first.lines().at(-1), { event: "released", command: "test" });
   await until(second.held, "the second taker's slot");
   assert.deepEqual([second.held().held, second.held().slot], [true, 1]);
-  assert.equal(JSON.parse(await readFile(slotFile, "utf8")).command, "second");
+  assert.equal(JSON.parse(await readFile(slotFile, "utf8")).command, "gates-run");
   second.release();
   await second.closed;
   await assert.rejects(stat(slotFile), { code: "ENOENT" }, "a released slot leaves no file");
+});
+
+test("784: cancellation leaves the holder intact, and a retry recovers after its unexpected exit", async (context) => {
+  const { locks, holder, environment } = await scratch(context);
+  const first = holder("/private/secret-command", { env: environment({ FIXTURE_PROJECT: "/private/secret-project" }) });
+  await until(first.held, "the original holder");
+  const path = join(locks, "heavy.lock");
+  const original = await readFile(path, "utf8");
+  const controller = new AbortController();
+  const env = environment();
+  let output = "";
+  const waiting = heavy.acquireHeavySlot({
+    command: "test", projectId: "/private/another-project", env, signal: controller.signal,
+    stderr: { write(text) { output += text; } },
+  });
+  await until(() => output, "the queue notice");
+  controller.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(env.EINZBERN_HEAVY_SLOT, undefined);
+  assert.equal(await readFile(path, "utf8"), original);
+  assert.doesNotMatch(original + output, /private|secret|another-project/u);
+  assert.ok(!output.includes(JSON.parse(original).token));
+  const notice = JSON.parse(output);
+  assert.equal(notice.cancel, "AbortSignal");
+  assert.equal(notice.holders[0].command, null);
+  assert.match(notice.holders[0].project, /^[a-f0-9]{12}$/u);
+  assert.notEqual(notice.project, notice.holders[0].project);
+
+  const interrupted = holder("gates-run");
+  await until(() => interrupted.notices().length, "CLI waiter");
+  interrupted.child.kill("SIGINT");
+  await interrupted.closed;
+  assert.equal(interrupted.stdout, "");
+  assert.equal(await readFile(path, "utf8"), original);
+
+  const retry = holder("gates-run");
+  await until(() => retry.notices().length, "retry waiting");
+  first.child.kill("SIGKILL");
+  await first.closed;
+  await until(retry.held, "retry recovery");
+  assert.equal(JSON.parse(await readFile(path, "utf8")).pid, retry.child.pid);
+  retry.release();
+  await retry.closed;
+  await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
+test("784: unknown liveness preserves the slot and replacement updates the notice without polling noise", async (context) => {
+  const { locks, environment } = await scratch(context);
+  await mkdir(locks);
+  const path = join(locks, "heavy.lock");
+  const owner = { schemaVersion: FILE_LOCK_SCHEMA_VERSION, hostname: hostname(), pid: process.pid,
+    createdAt: "2000-01-01T00:00:00.000Z", token: "a".repeat(32), command: "test" };
+  await writeFile(path, JSON.stringify(owner));
+  const notices = [];
+  let now = 0;
+  context.mock.method(performance, "now", () => now);
+  const controller = new AbortController();
+  const waiting = heavy.acquireHeavySlot({
+    env: environment(), command: "gates-run", signal: controller.signal, timeoutMs: 60000,
+    processAlive() { throw new Error("unknown"); },
+    stderr: { write(text) { notices.push(JSON.parse(text)); } },
+  });
+  await pause(250);
+  assert.equal(notices.length, 1);
+  now = 30_000;
+  await until(() => notices.length === 2, "quiet progress reminder");
+  assert.equal(notices[1].waitedMs, now);
+  assert.equal(notices[1].holders[0].command, "test");
+  const replacement = JSON.stringify({ ...owner, token: "b".repeat(32), command: "verify-p1" });
+  await writeFile(path, replacement);
+  await until(() => notices.some(n => n.holders[0].command === "verify-p1"), "replacement");
+  controller.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.ok(notices.at(-1).waitedMs >= 200);
+  assert.equal(await readFile(path, "utf8"), replacement);
 });
 
 test("SUB-484 (GWT6): a run a holder starts inherits its slot through EINZBERN_HEAVY_SLOT and takes none, and a token that holds nothing is not trusted", async (context) => {
@@ -215,16 +293,16 @@ test("SUB-484 (GWT6): a run a holder starts inherits its slot through EINZBERN_H
 test("SUB-484 (GWT7): at two, two takers run side by side and a third waits for either", async (context) => {
   const { home, locks, holder } = await scratch(context);
   await applyMachineSettingSet({ key: KEY, value: "2", occurredAt: at(), path: join(home, "machine-settings.json") });
-  const first = holder("first");
+  const first = holder("test");
   await until(first.held, "the first slot");
-  const second = holder("second");
+  const second = holder("gates-run");
   await until(second.held, "the second slot");
   assert.deepEqual([first.held().slot, second.held().slot], [1, 2]);
   assert.deepEqual([first.notices().length, second.notices().length], [0, 0], "neither waited");
   const third = holder("third");
   const [notice] = await until(() => third.notices().length > 0 && third.notices(), "the third taker's notice");
   assert.equal(notice.slots, 2);
-  assert.deepEqual(notice.holders.map(({ slot, pid, command }) => [slot, pid, command]), [["heavy.lock", first.child.pid, "first"], ["heavy-2.lock", second.child.pid, "second"]]);
+  assert.deepEqual(notice.holders.map(({ slot, pid, command }) => [slot, pid, command]), [["heavy.lock", first.child.pid, "test"], ["heavy-2.lock", second.child.pid, "gates-run"]]);
   await pause(300);
   assert.equal(third.held(), undefined);
   first.release();
@@ -275,7 +353,7 @@ test("SUB-484: a slot whose holder on this host is dead is taken over; a malform
   await mkdir(locks, { recursive: true });
   const slotFile = join(locks, "heavy.lock");
   const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-  const owner = (pid, host) => `${JSON.stringify({ schemaVersion: FILE_LOCK_SCHEMA_VERSION, pid, token: "a".repeat(32), hostname: host, createdAt: "2026-10-14T00:00:00.000Z", command: "crashed" })}\n`;
+  const owner = (pid, host) => `${JSON.stringify({ schemaVersion: FILE_LOCK_SCHEMA_VERSION, pid, token: "a".repeat(32), hostname: host, createdAt: "2026-10-14T00:00:00.000Z", command: "test" })}\n`;
   const notices = [];
   const stderr = { write: (text) => notices.push(...jsonLines(text)) };
 
@@ -288,12 +366,16 @@ test("SUB-484: a slot whose holder on this host is dead is taken over; a malform
 
   for (const [text, holder] of [
     ["not an owner\n", { slot: "heavy.lock", pid: null, command: null, since: null }],
-    [owner(dead, "elsewhere.invalid"), { slot: "heavy.lock", pid: dead, command: "crashed", since: "2026-10-14T00:00:00.000Z" }],
+    [owner(dead, "elsewhere.invalid"), { slot: "heavy.lock", pid: dead, command: "test", since: "2026-10-14T00:00:00.000Z" }],
   ]) {
     notices.length = 0;
     await writeFile(slotFile, text);
-    await assert.rejects(heavy.acquireHeavySlot({ command: "patient", env: environment(), stderr, timeoutMs: 300 }), { reasonCode: "HEAVY_SLOT_TIMEOUT" });
-    assert.deepEqual(notices, [{ reasonCode: "HEAVY_SLOT_WAITING", command: "patient", slots: 1, holders: [holder] }]);
+    await assert.rejects(heavy.acquireHeavySlot({ command: "verify-p1", env: environment(), stderr, timeoutMs: 300 }), { reasonCode: "HEAVY_SLOT_TIMEOUT" });
+    assert.equal(notices.length, 1);
+    const { waitedMs, holders, ...notice } = notices[0];
+    assert.deepEqual(notice, { reasonCode: "HEAVY_SLOT_WAITING", command: "verify-p1", project: null, cancel: "Ctrl+C", slots: 1 });
+    assert.ok(waitedMs >= 0);
+    assert.deepEqual(holders, [{ ...holder, project: null, heldMs: holder.since ? holders[0].heldMs : null }]);
     assert.equal(await readFile(slotFile, "utf8"), text, "the slot file is left as it was");
   }
 });
@@ -355,10 +437,10 @@ test("SUB-484: gates-run holds a slot while its gates run, hands it to them, and
   // Another process's gates-run waits for a slot this test holds, and runs once it is let go. It
   // runs as this fixture's device, and its home is the private one gateFixture made under base,
   // named here rather than read back from the environment (TCRN-CROSS-SUB-492).
-  const holding = await heavy.acquireHeavySlot({ command: "holder", env: environment() });
+  const holding = await heavy.acquireHeavySlot({ command: "test", env: environment() });
   const child = track(spawn(process.execPath, [join(repositoryRoot, "scripts/einzbern.mjs"), ...run()], { env: environment({ EINZBERN_HOME: process.env.EINZBERN_HOME, HOME: join(base, "home") }), stdio: ["ignore", "pipe", "pipe"] }));
   const [notice] = await until(() => child.notices().length > 0 && child.notices(), "gates-run's notice");
-  assert.deepEqual([notice.command, notice.holders.map(({ pid, command }) => [pid, command])], ["gates-run", [[process.pid, "holder"]]]);
+  assert.deepEqual([notice.command, notice.holders.map(({ pid, command }) => [pid, command])], ["gates-run", [[process.pid, "test"]]]);
   await pause(300);
   assert.equal(child.stdout, "", "gates-run has not run while the slot is held");
   holding.release();
@@ -370,7 +452,7 @@ test("SUB-484: gates-run holds a slot while its gates run, hands it to them, and
 
 test("SUB-484: release finish and the portal train take a slot before they do anything else", async (context) => {
   const { base, locks, environment, track } = await scratch(context);
-  const holding = await heavy.acquireHeavySlot({ command: "holder", env: environment() });
+  const holding = await heavy.acquireHeavySlot({ command: "test", env: environment() });
   const finish = track(spawn(process.execPath, [join(repositoryRoot, "scripts/release.mjs"), "finish", "--version", "not-a-version", "--helper", base, "--workspace", base, "--project", base, "--receipt", join(base, "receipt.json")], { cwd: base, env: environment(), stdio: ["ignore", "pipe", "pipe"] }));
   // An empty PATH: were the train to start, its first step could not find pnpm and would end at once.
   const emptyPath = join(base, "empty-path");
@@ -378,7 +460,7 @@ test("SUB-484: release finish and the portal train take a slot before they do an
   const portal = track(spawn(process.execPath, [join(repositoryRoot, "scripts/verify-portal.mjs")], { cwd: base, env: environment({ PATH: emptyPath }), stdio: ["ignore", "pipe", "pipe"] }));
   for (const [child, command] of [[finish, "release finish"], [portal, "verify:portal"]]) {
     const [notice] = await until(() => child.notices().length > 0 && child.notices(), `${command}'s notice`);
-    assert.deepEqual([notice.command, notice.holders.map(({ command: holder }) => holder)], [command, ["holder"]]);
+    assert.deepEqual([notice.command, notice.holders.map(({ command: holder }) => holder)], [command, ["test"]]);
   }
   await pause(300);
   assert.deepEqual([finish.child.exitCode, portal.child.exitCode, finish.stdout, portal.stdout], [null, null, "", ""], "neither has started its work");
@@ -450,14 +532,14 @@ test("SUB-493: verify-p1 takes its slot before its output session, and its legs 
   // Every leg but the portal train is injected, so the one leg that runs is the probe.
   const injection = Object.fromEntries(P1_TASKS.filter((task) => task !== "portal").map((task) => [task, true]));
   assert.equal(Object.keys(injection).length, P1_TASKS.length - 1);
-  const holding = await heavy.acquireHeavySlot({ command: "holder", env: environment() });
+  const holding = await heavy.acquireHeavySlot({ command: "test", env: environment() });
   const p1 = track(spawn(process.execPath, [join(root, "scripts/task.mjs"), "verify-p1"], {
     cwd: root,
     env: environment({ HOME: userHome, EINZBERN_P1_INJECT: JSON.stringify(injection) }),
     stdio: ["ignore", "pipe", "pipe"],
   }));
   const [notice] = await until(() => p1.notices().length > 0 && p1.notices(), "verify-p1's notice");
-  assert.deepEqual([notice.command, notice.holders.map(({ pid, command }) => [pid, command])], ["verify-p1", [[process.pid, "holder"]]]);
+  assert.deepEqual([notice.command, notice.holders.map(({ pid, command }) => [pid, command])], ["verify-p1", [[process.pid, "test"]]]);
   await pause(300);
   assert.equal(p1.stdout, "", "verify-p1 is still waiting");
   assert.deepEqual((await readdir(join(root, ".git"))).filter((name) => name.includes("einzbern-output")), [], "it waits before its output session");
