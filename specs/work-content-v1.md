@@ -265,3 +265,41 @@ Alternatively supply `{"initiatives":[{"id":"work:0123456789abcdef01234567","aut
 A `ready` finding identifies an actionable implementation remainder. An `in-flight` finding identifies its existing attempt. Every finding names the current work revision, reviewed scope and actual evidence. Reconcile stale rows individually. Check all applicable work in a parent and its children. When a source condition covers only part of a work item, carry out the applicable remainder. For a wholly dormant Story or Subtask the proposed batch records its criterion, observation and trigger. Its original workflow state and evidence remain accessible. Each implementation child must be accounted for before the parent can be marked dormant. A new revision invalidates the observation. When a trigger occurs the next review removes the marker and returns the work to scheduling. An implementation blocker is a scheduling finding. Formal validation `blocked` retains the failed-hard-predecessor contract.
 
 Apply nonempty `batch` output through the existing `work-batch` command with the actual actor, then read back and run reconciliation on the new revisions. The batch uses optimistic revision checks and writes atomically. The audit itself makes no changes. Main dispatches ready packages through the existing coordinator and resumes the same audit after new receipts. `canStop` requires the current scope digest and a host observation taken after its latest work update, accounting for attempts and undelivered results, a complete authorized inventory, and either terminal Initiatives or evidence that every remaining applicable route is blocked. Pending implementation roll-ups and available INIT validation are work to do. Record genuine release conditions for the Owner and resume when they occur.
+
+### Reading and closing accepted work
+
+Use work-show or work-list for a read-only status and revision. The queue
+projects the same status and closureReady flag. A validated item stays open,
+even when an older event stores done with a validation marker. A true flag
+means the library's business checks passed at that revision. It grants no
+authority and makes no claim about device checks or a successful write.
+
+When the existing grant covers closure, take ready-to-close rows bottom-up.
+Verify the candidate, required evidence, gates and lease. Use work-transition
+to done with the observed expected revision (or equivalent work-batch members).
+Read back the same IDs and revisions with work-show after each level. Continue
+with each newly eligible parent without seeking the same approval again.
+On conflict or uncertain delivery, reconcile the receipt and current record
+before retrying. Report only observed results, remaining work, who owns it
+and any specific decision needed. Reserve “closed” for confirmed done.
+Keep ordinary answers free of work reports.
+
+### Project reminders
+
+At project entry or a related handoff, an enabled controller can reuse the
+current authorized queue and roster. Skip the call entirely when disabled.
+Pass the following additional field in assessments to execution-queue-reconcile
+for a read-only reminder result. No background service or per-prompt hook runs.
+
+```json
+{"reminder":{"enabled":true,"event":"project-entry","projectId":"<current project>","seen":[],"ownerDecisions":[]}}
+```
+
+Use only grants for this project. Supply the fresh execution observation above,
+including unreceived results. A handoff uses event "handoff". Only include
+work IDs in ownerDecisions for evidenced blocked findings requiring an Owner
+decision, with the specific question in resumeWhen. Keep model actions internal. Each action group gives a count and one work ID. Consult the queue for the complete group.
+Retain delivered keys per project in the controller and pass them back in seen
+at the next event. Never infer permission to resume from a reminder. Reassess
+changed conditions before issuing a fresh finding. A disabled reminder returns
+before loading the scope or library.

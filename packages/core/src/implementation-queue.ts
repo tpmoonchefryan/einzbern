@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
+import { workLeaseView } from "./work-lease.js";
 import { canonicalSha256, parseStrictInstant } from "../../protocol/src/index.js";
 import type { WorkRecord } from "../../protocol/src/index.js";
-import type { WorkspaceState } from "./workspace.js";
+import { closureReady, type WorkspaceState } from "./workspace.js";
 import { hostObject, hostText } from "./host-capabilities.js";
 import { minutesById, parseDecisionAddress } from "./minutes.js";
 import { workContent } from "./work-content.js";
 import { storedRelations } from "./work-relations.js";
 import { conditionUntriggered, implementationReady, initiativeValidationProblem, isConditionLabel, verificationOnly, workflowStatus } from "./work-validation.js";
 
-type Action = "closed" | "review" | "review-legacy" | "refresh-assessment" | "dispatch" | "in-flight" |
+type Action = "cancelled" | "inactive" | "review-closure" | "ready-to-close" | "closed" | "review" | "review-legacy" | "refresh-assessment" | "dispatch" | "in-flight" |
   "apply" | "blocked" | "condition-not-triggered" | "wait-for-children" | "await-init-validation" | "roll-up" | "validate";
 type Finding = "implemented" | "ready" | "blocked" | "condition-not-triggered" | "in-flight";
 interface Assessment {
   workId: string; revision: number; finding: Finding; evidence: string; reason: string; resumeWhen: string; basis: string;
 }
 interface Row {
-  id: string; key: string; title: string | null; parentId: string | null; revision: number; status: string; next: Action;
+  id: string; initiativeId: string; key: string; title: string | null; parentId: string | null; revision: number; status: string; closureReady: boolean; next: Action;
   prerequisites: readonly string[]; assessment?: Assessment;
 }
-interface Visit { row: Row; implemented: boolean }
+interface Visit { row: Row; implemented: boolean; conditionChanged: boolean }
 type Member = { verb: string; id: string; expectedRevision: number; status?: string; summary?: string; implementationCondition?: { basis: string; evidence: string; resumeWhen: string } | null };
 
 interface ExecutionObservation { scopeDigest: string; observedAt: string; evidence: string; inFlight: string[]; unreceived: string[] }
@@ -119,17 +120,20 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
   const members: Member[] = [];
   const visited = new Set<string>();
   let terminalRoots = 0;
+  let cancelledRoots = 0;
   for (const root of grants.keys()) {
-    const terminal = ["done", "cancelled", "validated"].includes(workflowStatus(root));
+    const rootStatus = workflowStatus(root);
+    const terminal = rootStatus === "done" || rootStatus === "cancelled";
+    if (rootStatus === "cancelled") cancelledRoots++;
     if (terminal) terminalRoots++;
-    const validating = workflowStatus(root) === "pending-validate";
+    const validating = rootStatus === "pending-validate";
     const formalOpen = validating && !initiativeValidationProblem(state.work, root);
     function visit(work: WorkRecord, verification: boolean, skippedVerification = false): Visit {
       visited.add(work.id);
       const status = workflowStatus(work);
       const assessment = items.get(work.id);
-      const row: Row = { id: work.id, key: work.externalKey, title: work.title ?? null, parentId: work.parentId, revision: work.revision,
-        status, next: "review", prerequisites: storedRelations(work).blockedBy ?? [], ...(assessment ? { assessment } : {}) };
+      const row: Row = { id: work.id, initiativeId: root.id, key: work.externalKey, title: work.title ?? null, parentId: work.parentId, revision: work.revision,
+        status, closureReady: status === "validated" && closureReady(state, work), next: "review", prerequisites: storedRelations(work).blockedBy ?? [], ...(assessment ? { assessment } : {}) };
       const dormant = conditionUntriggered(state.work, work);
       const descendants = (children.get(work.id) ?? []).map(child => ({ verification: verificationOnly(work, child), child }));
       const delivery = descendants.map(({ child, verification: only }) => ({ only, result: visit(child, verification || only, skippedVerification || (dormant && only)) })).filter(d => !d.only);
@@ -137,13 +141,25 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       const content = workContent(work);
       const retainedRequirement = content?.requirements.some(requirement => requirement.disposition === "required" &&
         !content.allocations.some(a => a.workId === work.id && a.requirementId === requirement.id && a.version === requirement.version && a.responsibility === "implementation"));
+      // A new finding can supersede a stored condition before the revision-guarded
+      // annotation is applied. Never recommend closing an ancestor in that window.
+      const conditionChanged = delivery.some(d => d.result.conditionChanged) ||
+        (dormant && assessment !== undefined && (assessment.revision !== work.revision || assessment.finding !== "condition-not-triggered"));
       const terminalItem = ["done", "validated", "cancelled"].includes(status);
       const activeCondition = work.labels?.some(isConditionLabel);
-      if (terminal || terminalItem) row.next = "closed";
+      if (status === "done") row.next = "closed";
+      else if (status === "cancelled") row.next = "cancelled";
+      else if (terminal) row.next = dormant || skippedVerification ? "condition-not-triggered" : "inactive";
+      else if (status === "validated") {
+        if (assessment && assessment.revision !== work.revision) row.next = "refresh-assessment";
+        else if (assessment?.finding === "blocked" || assessment?.finding === "in-flight") row.next = assessment.finding;
+        else row.next = row.closureReady && !conditionChanged ? "ready-to-close" : "review-closure";
+      } else if (rootStatus === "validated" && dormant && !assessment) row.next = "condition-not-triggered";
       else if (skippedVerification) row.next = "condition-not-triggered";
       else if (verification && !formalOpen) row.next = "await-init-validation";
       else if (assessment && assessment.revision !== work.revision) row.next = "refresh-assessment";
       else if (assessment?.finding === "in-flight") row.next = "in-flight";
+      else if (status === "pending-owner-acceptance" || status === "blocked") row.next = assessment?.finding === "blocked" ? "blocked" : "review";
       else if (assessment?.finding === "condition-not-triggered") {
         if (dormant) row.next = "condition-not-triggered";
         else if (!["Story", "Subtask"].includes(work.kind) || !["planned", "ready", "active"].includes(status)) row.next = "review";
@@ -153,13 +169,13 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
             implementationCondition: { basis: assessment.basis, evidence: [assessment.reason, assessment.evidence].join(" "), resumeWhen: assessment.resumeWhen } });
           row.next = "apply";
         }
-      } else if (activeCondition) {
+      } else if (assessment?.finding === "blocked") row.next = "blocked";
+      else if (activeCondition) {
         if (assessment) {
           members.push({ verb: "work-annotate", id: work.id, expectedRevision: work.revision, implementationCondition: null });
           row.next = "apply";
         } else row.next = "review";
-      } else if (assessment?.finding === "blocked") row.next = "blocked";
-      else if (assessment?.finding === "ready" && status === "pending-validate" && !verification) {
+      } else if (assessment?.finding === "ready" && status === "pending-validate" && !verification) {
         members.push({ verb: "work-transition", id: work.id, expectedRevision: work.revision, status: "active", summary: [assessment.reason, assessment.evidence].join("\n") });
         row.next = "apply";
       } else if (assessment?.finding === "ready") row.next = verification ? "validate" : "dispatch";
@@ -171,10 +187,18 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       else if (awaitsChildren) row.next = retainedRequirement && !assessment ? "review" : "wait-for-children";
       else if (delivery.length || work.kind === "Initiative" || work.kind === "Epic") row.next = "roll-up";
       rows.push(row);
-      return { row, implemented: terminalItem || row.next === "condition-not-triggered" ||
+      return { row, conditionChanged, implemented: terminalItem || row.next === "condition-not-triggered" ||
         (implementationReady(work) && row.next !== "dispatch" && row.next !== "blocked" && row.next !== "in-flight") };
     }
-    visit(root, false);
+    const start = rows.length;
+    const result = visit(root, false);
+    // Validation depends on all delivery branches. Earlier siblings may have
+    // been visited before the changed condition surfaced in the last branch.
+    if (formalOpen && result.conditionChanged) {
+      for (const row of rows.slice(start)) {
+        if (row.next === "validate") row.next = "await-init-validation";
+      }
+    }
   }
   for (const id of items.keys()) if (!visited.has(id)) throw new Error("assessment outside the authorized Initiatives: " + id);
   const scopeDigest = canonicalSha256({ grants: [...grants].map(([root, refs]) => [root.id, [...refs].sort()]).sort(),
@@ -184,12 +208,52 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
     observed <= parseStrictInstant(new Date().toISOString()) && state.work.every(row => !visited.has(row.id) || parseStrictInstant(row.updatedAt) <= observed));
   const actions = new Set(rows.map(row => row.next));
   const outstanding = execution && (execution.inFlight.length > 0 || execution.unreceived.length > 0);
-  const unfinished = ["review", "review-legacy", "refresh-assessment", "dispatch", "in-flight", "apply", "roll-up", "validate"] as const;
+  const unfinished = ["review-closure", "ready-to-close", "review", "review-legacy", "refresh-assessment", "dispatch", "in-flight", "apply", "roll-up", "validate"] as const;
   let outcome = "continue";
   if (!outstanding && currentExecution && !unfinished.some(action => actions.has(action))) {
-    if (terminalRoots === grants.size) outcome = "completed";
-    else if (actions.has("blocked")) outcome = "all-applicable-blocked";
+    if (terminalRoots === grants.size) {
+      outcome = cancelledRoots === 0 ? "completed" : cancelledRoots === grants.size ? "cancelled" : "completed-with-cancellations";
+    } else if (actions.has("blocked")) outcome = "all-applicable-blocked";
   }
   return { outcome, canStop: outcome !== "continue", scopeDigest, currentExecution, execution, initiatives: [...grants].map(([root, authority]) => ({ id: root.id, key: root.externalKey, authority: [...authority] })),
     rows, batch: { schemaVersion: "tcrn.work-batch.v1", members } };
+}
+
+// Invoked by the controller at project entry or after a related handoff. The host
+// keeps acknowledgement keys, so this read-only path never writes a reminder log.
+export async function queueReminder(value: unknown, load: () => Promise<{ state: WorkspaceState; scope: unknown }>, observations: unknown) {
+  const input = hostObject(value, "queue reminder", ["enabled", "event", "projectId", "seen", "ownerDecisions"]);
+  if (input.enabled !== true) return { reminders: [] };
+  if (input.event !== "project-entry" && input.event !== "handoff") throw new Error("unsupported reminder event");
+  const projectId = text(input.projectId, "projectId");
+  const seen = new Set(list(input.seen, "seen").map(key => text(key, "acknowledgement")));
+  const decisions = new Set(list(input.ownerDecisions ?? [], "ownerDecisions").map(id => text(id, "decision work ID")));
+  const { state, scope } = await load();
+  const work = state.work.filter(row => row.projectId === projectId);
+  const queue = reconcileImplementationQueue({ ...state, work }, scope, observations);
+  const now = new Date().toISOString();
+  if (!queue.currentExecution || !queue.execution || queue.execution.inFlight.length || queue.execution.unreceived.length) return { reminders: [] };
+  const busy = new Set(queue.rows.filter(row =>
+    (row.assessment?.revision === row.revision && row.assessment.finding === "in-flight") ||
+    workLeaseView(state, row.id, now)?.active).map(row => row.initiativeId));
+  const groups = new Map<string, Row[]>();
+  for (const row of queue.rows) {
+    if (busy.has(row.initiativeId)) continue;
+    const owner = decisions.has(row.id) && row.next === "blocked" && row.assessment?.finding === "blocked";
+    if (!owner && ((row.status === "planned" && row.assessment?.finding !== "ready") || !["ready-to-close", "dispatch", "validate", "apply"].includes(row.next))) continue;
+    const group = owner ? row.id : row.next;
+    const rows = groups.get(group) ?? [];
+    rows.push(row);
+    groups.set(group, rows);
+  }
+  const reminders = [];
+  for (const rows of groups.values()) {
+    const row = rows[0]!;
+    const owner = row.next === "blocked";
+    const question = owner ? row.assessment!.resumeWhen : null;
+    const members = rows.map(item => [item.id, item.status]).sort();
+    const key = canonicalSha256({ library: state.metadata.workspaceId, projectId, members, action: row.next, question });
+    if (!seen.has(key)) reminders.push({ key, workId: row.id, count: rows.length, next: row.next, audience: owner ? "owner" : "model", question });
+  }
+  return { reminders };
 }

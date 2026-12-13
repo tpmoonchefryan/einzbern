@@ -317,12 +317,12 @@ export function inScope(record, id) {
   return !id || record.projectId === id || rowsOf(record.involvedProjects).some((member) => member === id || member?.projectId === id);
 }
 
-const differentStatus = {
-  notDone: (state) => ["planned", "ready", "active", "blocked", "pending-validate", "pending-owner-acceptance"].includes(state),
+export const differentStatus = {
+  notDone: (state) => ["planned", "ready", "active", "blocked", "pending-validate", "pending-owner-acceptance", "validated"].includes(state),
   pendingValidate: (state) => ["pending-validate", "pending-owner-acceptance"].includes(state),
   blocked: (state) => state === "blocked",
   planned: (state) => state === "planned",
-  complete: (state) => ["done", "completed", "validated", "closed"].includes(state),
+  complete: (state) => state === "done",
   all: () => true,
 };
 
@@ -437,7 +437,7 @@ export function Work({ ctx, primary }) {
     if (primary.data) setLastWork({ scopeKey, data: primary.data });
   }, [primary.data, scopeKey]);
   const retained = lastWork?.scopeKey === scopeKey ? lastWork.data : null;
-  const workData = primary.data ?? retained;
+  const workData = primary.error ? null : primary.data ?? retained;
   const visiblePrimary = { ...primary, data: workData };
   const [tab, setTab] = useState("all");
   const [filter, setFilter] = useState("");
@@ -509,13 +509,13 @@ export function Work({ ctx, primary }) {
     }, trigger);
   };
   const detail = record && h(Detail, { title: record.title, eyebrow: record.externalKey,
-    actions: record.status === "pending-validate" && [
+    actions: !primary.loading && record.status === "pending-validate" && [
       h(Button, { key: "validate", size: "sm", variant: "primary", disabled: read.loading || Boolean(read.error),
         disabledReason: t(read.error ? "failed" : "loading"), onClick: (event) => validation("validated", event.currentTarget) }, t("validate")),
       h(Button, { key: "return", size: "sm", variant: "secondary", onClick: (event) => validation("active", event.currentTarget) }, t("returnWork")),
     ] },
     h(Facts, { entries: [
-      [t("stage"), h(WorkDot, { status: record.status === "done" ? "completed" : record.status === "pending-owner-acceptance" ? "pending-validate" : record.status, t })], [t("kind"), record.kind],
+      [t("stage"), h(WorkDot, { status: record.status, closureReady: record.closureReady, t })], [t("kind"), record.kind],
       [t("project"), involved(record) || projectNames.get(record.projectId)], [t("updated"), displayDate(record.updatedAt ?? record.createdAt, locale)],
     ] }),
     record.parentId && h(Section, { title: t("hierarchy") },
@@ -564,13 +564,13 @@ export function Work({ ctx, primary }) {
       draftProject && draftScope !== scopeKey && h(Button, { size: "sm", variant: "secondary", onClick: () => setDraftScope(scopeKey) }, t("workDraft"))),
     draftProject && draftScope === scopeKey && h(WorkDraft, { key: scopeKey, ctx, projectId: draftProject, records: all, close: () => setDraftScope(null) }),
     h(ReadState, { result: visiblePrimary, t, keepPrevious: true },
-    h(ClickableGrid, { label: t("work"), t, columns: [["name", "work", "minmax(16rem, 1fr)"], ["stage", "stage", "7rem"], ["scope", "project", "9rem"], ["lease", "lease", "7.5rem"], ["updated", "updated", "8rem"]],
+    h(ClickableGrid, { label: t("work"), t, columns: [["name", "work", "minmax(16rem, 1fr)"], ["stage", "stage", "13rem"], ["scope", "project", "9rem"], ["lease", "lease", "7.5rem"], ["updated", "updated", "8rem"]],
       rows: rows.map(({ record: entry, depth, branch, expanded }) => ({
         id: entry.id,
         name: h(RowTitle, { id: entry.externalKey, title: entry.title, depth, selected: record?.id === entry.id, onSelect: () => open("work", entry.id),
           disclosure: branch && !filter && !kind ? { expanded, label: t(expanded ? "collapse" : "expand") + " " + entry.title,
             toggle: () => toggleBranch(entry.id) } : null }),
-        stage: h(WorkDot, { status: entry.status === "done" ? "completed" : entry.status === "pending-owner-acceptance" ? "pending-validate" : entry.status, t }), scope: dash(involved(entry) || projectNames.get(entry.projectId)),
+        stage: h(WorkDot, { status: entry.status, closureReady: entry.closureReady, t }), scope: dash(involved(entry) || projectNames.get(entry.projectId)),
         lease: dash(entry.lease?.actorId), updated: h(Code, null, displayDate(entry.updatedAt ?? entry.createdAt, locale, true)),
       })),
       emptyState: rows.length === 0 && (emptyProject

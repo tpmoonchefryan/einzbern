@@ -1,7 +1,7 @@
 import { libraryHeadDigest } from "./library-head-digest.js";
 import { validateSettingValue } from "./settings.js";
 import { observeMaterialization, observeStage, observeCheckpoint, observeCacheReason, observeReplay } from "./recall-observation.js";
-import { WORK_CONTENT_KEY, workContent, validateWorkContent, contentFail } from "./work-content.js";
+import { WORK_CONTENT_KEY, WorkContentError, workContent, validateWorkContent, contentFail } from "./work-content.js";
 import type { ContentWorkKind } from "./work-content.js";
 import { WORK_CONTENT_POLICY_KEY, readWorkContentPolicy, validateWorkContentPolicy, workContentPolicyApplies, workContentRolloutReadiness } from "./work-content-templates.js";
 import type { WorkContentRolloutReadiness, WorkContentPolicy } from "./work-content-templates.js";
@@ -4252,7 +4252,7 @@ export async function readBackWorkspaceWrite(
       return {
         id, matches,
         revision: observed?.revision ?? null,
-        status: observed !== undefined && "status" in observed ? observed.status : null,
+        status: observed !== undefined && "status" in observed ? workflowStatus(observed) : null,
         title: observed !== undefined && "title" in observed ? observed.title : null,
         summary: observed !== undefined && "summary" in observed ? observed.summary : null,
         recordDigest: observed === undefined ? null : canonicalSha256(observed),
@@ -4998,6 +4998,20 @@ interface WorkTransitionInput {
   readonly blockedCriteria?: readonly string[];
   readonly occurredAt: string;
   readonly actorId?: string;
+}
+
+// Local business checks only. The writer still verifies revision, actor, lease and device evidence.
+export function closureReady(state: WorkspaceState, record: WorkRecord): boolean {
+  if (record.tombstone || workflowStatus(record) !== "validated") return false;
+  if (validationTransition(state.work, record, "done").problem) return false;
+  try {
+    assertTransitionAdmission(state, { id: record.id, status: "done" }, false, true);
+    assertGateClearance(state.gates, record.id, "done", "WORKSPACE_GATE_PENDING");
+    return true;
+  } catch (error) {
+    if (error instanceof WorkspaceError || error instanceof WorkContentError || error instanceof TemplateAdmissionError) return false;
+    throw error;
+  }
 }
 
 export function transitionWorkDelta(input: WorkTransitionInput): (state: WorkspaceState) => MutationDelta {

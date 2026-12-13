@@ -246,6 +246,7 @@ import { fileURLToPath } from "node:url";
 
 import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
 import { compareWorkOrder } from "../../protocol/src/work-order.js";
+import { closureReady } from "../../core/src/workspace.js";
 import { isWorkflowStatus, workflowStatus } from "../../core/src/work-validation.js";
 import type { WorkflowStatus } from "../../core/src/work-validation.js";
 import { isWorkStatus } from "../../protocol/src/index.js";
@@ -4829,7 +4830,10 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       // silent wrong answer (total=0), not a cosmetic inconsistency. Sharing nullableValue
       // makes the round trip closed for every spelling the writer accepts, by construction.
       (values["parent-id"] === undefined || (nullableValue(values["parent-id"]) === null ? entry.parentId === null : entry.parentId === values["parent-id"])))
-      .map((entry) => full ? workListSummary(entry) : search === undefined ? workSummary(entry) : workSearchSummary(entry, scopeBytes))
+      .map((entry): Readonly<Record<string, unknown>> => ({
+        ...(full ? workListSummary(entry) : search === undefined ? workSummary(entry) : workSearchSummary(entry, scopeBytes)),
+        closureReady: closureReady(state, entry),
+      }))
       // TCRN-CROSS-STORY-528 (SUB-458): each record's own lease, null when it holds none; active is
       // judged by this machine's clock as it reads, for reading only (MIN-256 R1 Q6).
       .map((summary) => ({ ...summary, relations: workRelations(state, String(summary.id)), lease: workLeaseView(state, String(summary.id), now) }));
@@ -4885,7 +4889,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       version: state.version,
       headEventHash: state.headEventHash,
       kind: "work",
-      record: workSummary(record),
+      record: { ...workSummary(record), closureReady: closureReady(state, record) },
       projectContexts,
       contentRolloutReadiness: projectContexts.contentRolloutReadiness,
       content: workContent(record),

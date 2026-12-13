@@ -272,8 +272,8 @@ const PRINCIPLE_LINES: Readonly<Record<BuiltInRuleId, RuleText>> = {
     en: "- **Silent reporting** Report when work is complete or all remaining work is blocked, and speak sooner for safety, permission denials, Owner questions or decisions, or required host communication.",
   },
   "discussion-style": {
-    zh: "- **讨论表达** 先回答问题，用对方熟悉的词说清理由和关键条件，解释必要的术语，省去客套和重复。",
-    en: "- **Discussion** Answer the question first, explain your reasoning and key conditions in familiar words, define necessary terms, and leave out pleasantries and repetition.",
+    zh: "- **讨论表达** 先回答问题，用对方熟悉的词说清理由和关键条件，解释必要的术语。分清已做、在做、计划和推断。",
+    en: "- **Discussion** Answer the question first, explain your reasoning and key conditions in familiar words, define necessary terms, and distinguish results, work in progress, plans and inferences.",
   },
   "design-authority": {
     zh: "- **设计权威** 依据项目配置，复用设计权威已发布的契约和组件。",

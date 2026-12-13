@@ -1995,7 +1995,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
             },
             before: { id: beforeRecord.id, revision: beforeRecord.revision, status: beforeRecord.status, title: beforeRecord.title ?? null },
             after: { id: transitionEvent.payload.record.id, revision: transitionEvent.payload.record.revision,
-              status: transitionEvent.payload.record.status, title: transitionEvent.payload.record.title ?? null },
+              status: engineReceipt.record.status, title: transitionEvent.payload.record.title ?? null },
             engineReceipt,
           };
           await rememberActivityReceipt(selected.libraryId, atelierReceipt, transitionEvent);

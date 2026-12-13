@@ -203,11 +203,13 @@ export function displayDate(value, locale, short = false) {
 const WORK_STATES = {
   planned: ["planned", "neutral"], ready: ["ready", "neutral"], active: ["active", "accent"],
   blocked: ["blocked", "danger"], "pending-validate": ["pendingValidate", "warning"],
-  validated: ["complete", "positive"], completed: ["complete", "positive"],
-  closed: ["closed", "positive"], cancelled: ["cancelled", "neutral"],
+  "pending-owner-acceptance": ["pendingValidate", "warning"],
+  validated: ["validated", "warning"], done: ["closed", "positive"],
+  cancelled: ["cancelled", "neutral"],
 };
 
-export function WorkDot({ status, t }) {
-  const [message, tone] = WORK_STATES[status] ?? ["unknown", "neutral"];
+export function WorkDot({ status, closureReady, t }) {
+  if (status === "validated" && closureReady === true) return h(Dot, { tone: "accent" }, t("readyToClose"));
+  const [message, tone] = Object.hasOwn(WORK_STATES, status) ? WORK_STATES[status] : ["unknown", "neutral"];
   return h(Dot, { tone }, t(message));
 }
