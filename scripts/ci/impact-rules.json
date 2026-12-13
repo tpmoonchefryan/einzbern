@@ -2790,7 +2790,7 @@
     "tests/opencode-host.test.mjs": "50982105bcf94dc24fb064ff8de4e64a9d4adbcd3151913fcdf3d9d08abcc25a",
     "tests/operational-audit-boundaries.test.mjs": "8851644112c05386281f08c2a4a8b9795a6417e1b299348d73c70d4ed536ca2e",
     "tests/otel-privacy-guard.test.mjs": "1e019b3be602d7fd56e2f10e27a6826426ff774b15f24016953e0f1d40ffdb2c",
-    "tests/output-session-lifecycle.test.mjs": "7129c726e86fad07ba2ba249061bb44d4ed69eadadc8f3ffe32b69c0a7f39984",
+    "tests/output-session-lifecycle.test.mjs": "73d1e75bf57a0be3dd2f0e1618b458850805801190f6907af3559a8dd641e1c2",
     "tests/p1-all-legs.test.mjs": "8e483c54642a1db2b3f8634af7ca72ac22b8cd40bb613ab998d4969a406b714c",
     "tests/p1-roster.test.mjs": "4f551696ba44f1405dd55c74785b0dbcd08f56a6d912e545ea5b1ae6480ba586",
     "tests/p3-cli-catalog.test.mjs": "c77d0681039144cdaf160ed3522df0b87f13b413738b40acd05a60a16d9b6663",

@@ -2673,7 +2673,9 @@ test("an unbound detached test controller exits before discovery after its task 
     TMPDIR: await runTemporaryDirectory(context),
   });
   await waitForPath(lockPath(root), interrupted.result);
-  await waitForPath(readyPath, interrupted.result);
+  // This marker follows the build. Race startup against child exit instead
+  // of spending the binding probe window while the compiler is still running.
+  await waitForFixtureReadiness(readyPath, interrupted.result);
   const ready = await readJsonWhenReady(readyPath, interrupted.result);
   assert.ok(Number.isSafeInteger(ready.processGroup) && ready.processGroup > 0);
   assert.deepEqual(JSON.parse(await readFile(resolve(lockPath(root), "owner.json"), "utf8")).processGroup, null);
@@ -3013,7 +3015,9 @@ test("a bound bootstrap blocks recovery before it starts the test controller", a
     TMPDIR: await runTemporaryDirectory(context),
   });
   await waitForPath(lockPath(root), interrupted.result);
-  await waitForPath(boundPath, interrupted.result);
+  // The bootstrap cannot pass its run gate until this test observes binding.
+  // Waiting for child exit on a slow build would force the run gate to time out.
+  await waitForFixtureReadiness(boundPath, interrupted.result);
   const bound = await readJsonWhenReady(boundPath, interrupted.result);
   assert.ok(Number.isSafeInteger(bound.processGroup) && bound.processGroup > 0);
   assert.ok(Number.isSafeInteger(bound.ownerProcessGroup) && bound.ownerProcessGroup > 0);
