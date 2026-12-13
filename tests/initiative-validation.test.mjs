@@ -190,6 +190,12 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
   await apply(await audit([current, mac, found(e1, 1, "implemented")]));
   await apply(await audit([current, mac, found(one, 1, "implemented")]));
   assert.equal(at(await audit([current, mac]), one).next, "validate");
+  for (const finding of ["ready", "blocked", "in-flight"]) {
+    const changed = found(conditional, current.revision, finding, { resumeWhen: "Check the release" });
+    const waiting = await audit([changed, mac]);
+    assert.deepEqual(waiting.rows.filter(row => row.next === "validate"), []);
+    for (const id of [delivered, e1, one]) assert.equal(at(waiting, id).next, "await-init-validation");
+  }
   for (const id of [delivered, e1, one]) await run("work-transition", "--id", id, "--status", "validated", "--summary", "Independent applicable-scope report");
   let reads = 0;
   assert.deepEqual(await queueReminder({ enabled: false }, () => { reads++; }, {}), { reminders: [] });

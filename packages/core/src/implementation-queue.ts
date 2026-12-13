@@ -190,7 +190,15 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       return { row, conditionChanged, implemented: terminalItem || row.next === "condition-not-triggered" ||
         (implementationReady(work) && row.next !== "dispatch" && row.next !== "blocked" && row.next !== "in-flight") };
     }
-    visit(root, false);
+    const start = rows.length;
+    const result = visit(root, false);
+    // Validation depends on all delivery branches. Earlier siblings may have
+    // been visited before the changed condition surfaced in the last branch.
+    if (formalOpen && result.conditionChanged) {
+      for (const row of rows.slice(start)) {
+        if (row.next === "validate") row.next = "await-init-validation";
+      }
+    }
   }
   for (const id of items.keys()) if (!visited.has(id)) throw new Error("assessment outside the authorized Initiatives: " + id);
   const scopeDigest = canonicalSha256({ grants: [...grants].map(([root, refs]) => [root.id, [...refs].sort()]).sort(),
