@@ -12,7 +12,12 @@ async function readWorkflow() {
 
 test("CI acquires pinned pnpm online only after pinned Node and verifies it before dependencies", async () => {
   const workflow = await readWorkflow();
-  const node = workflow.indexOf("uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
+  const installs = [...workflow.matchAll(/^        uses: actions\/setup-node@(\S+)[ \t]*(?:#.*)?$/gmu)];
+  assert.equal(installs.length, 2, "P1 and evidence verification both install Node");
+  for (const install of installs) assert.equal(install[1], "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
+  const node = installs[0].index;
+  const verify = workflow.search(/^  verify:$/mu);
+  assert.ok(node < verify && verify < installs[1].index, "each job installs its own pinned Node");
   const bootstrap = workflow.indexOf("- name: Acquire exact pnpm under explicit online bootstrap policy");
   const version = workflow.indexOf("- name: Verify acquired pnpm version");
   const dependencies = workflow.indexOf("- name: Acquire exact dependencies explicitly");
