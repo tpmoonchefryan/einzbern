@@ -11,6 +11,13 @@ Versioning after the first accepted release.
   can use `css-what` 8.1.0. This fixes selector escaping in GHSA-4x64-245j-54h4
   without changing the portal's runtime dependencies.
 
+### Portal library selection
+
+- Defer automatic directory refreshes while a library switch is being
+  confirmed. A late response from the previous library can no longer
+  interrupt that confirmation. The Portal still rejects a stale or
+  untrusted selection.
+
 ### Local test runs and resource limits
 
 - Check an eligible, verified gate result before joining the heavy task queue.

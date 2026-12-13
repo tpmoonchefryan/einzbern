@@ -60,8 +60,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/atelier/app.mjs",
-      "bytes": 42678,
-      "sha256": "a2061930f50cc1e177f7e811065e460d74a53bd97189740a902c012ed65d7e0b"
+      "bytes": 42778,
+      "sha256": "93e8b76410dd21774c256bd1ec176f3de75225f05ba587488f62dd6fdbe1e933"
     },
     {
       "path": "portal/atelier/atelier.css",
@@ -110,8 +110,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/atelier-frontend.test.mjs",
-      "bytes": 18897,
-      "sha256": "33ecce1e0422468e91168290f99be58a9d29b6626339636b660bc770cc9da70e"
+      "bytes": 20929,
+      "sha256": "34584c9daf29c89c148e58b126cb1ce72277741f766661e41f2682f778badb27"
     },
     {
       "path": "portal/tests/portal-support.mjs",
@@ -150,8 +150,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "portal/tests/ui-shell-scope.test.mjs",
-      "bytes": 43155,
-      "sha256": "c632df00722c93c7f5a9b236e2956f0459e0433eea3e224d695ff7567713f7db"
+      "bytes": 46565,
+      "sha256": "cc3f452e87f3b323bdd7a1e9c11d61b3c1760e5a18a38ad3278666c6a1cc9241"
     },
     {
       "path": "tests/helpers/register-portal-libraries.mjs",
