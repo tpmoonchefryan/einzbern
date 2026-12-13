@@ -21,6 +21,7 @@ import { gatesRun, leaseGatesLibrary } from "./helpers/work-lease-gates-fixture.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -637,4 +638,69 @@ test("heavy-run device resolution refuses cwd-relative EINZBERN_HOME before read
     assert.throws(() => heavy.heavyLockDirectory(env), { reasonCode: "DEVICE_HOME_INVALID" });
     assert.throws(() => heavy.maxConcurrentHeavyRuns(env), { reasonCode: "DEVICE_HOME_INVALID" });
   }
+});
+
+test("783: fresh and queued takers count high slots after a decrease and resume on an increase", async (context) => {
+  const { home, locks, holder, environment } = await scratch(context);
+  const setLimit = value => applyMachineSettingSet({ key: KEY, value, occurredAt: at(), path: join(home, "machine-settings.json") });
+  await setLimit("2");
+  const first = holder("test");
+  await until(first.held, "first slot");
+  const second = holder("gates-run");
+  await until(second.held, "second slot");
+  const high = join(locks, "heavy-2.lock");
+  const original = await readFile(high);
+  const queued = holder("verify-p1");
+  await until(() => queued.notices().length, "queued taker");
+  await setLimit("1");
+  first.release();
+  await first.closed;
+  await until(() => queued.notices().some(n => n.slots === 1 && n.holders.length === 1), "lower cap");
+  await assert.rejects(heavy.acquireHeavySlot({
+    command: "test", env: environment(), timeoutMs: 50, stderr: { write() {} },
+  }), { reasonCode: "HEAVY_SLOT_TIMEOUT" });
+  assert.equal(queued.held(), undefined);
+  assert.deepEqual(await readFile(high), original);
+  await setLimit("2");
+  await until(queued.held, "raised cap");
+  assert.equal(queued.held().slot, 1);
+  queued.release();
+  second.release();
+  await Promise.all([queued.closed, second.closed]);
+});
+
+test("783: an unknown high slot consumes capacity and survives cancellation", async (context) => {
+  const { locks, environment } = await scratch(context);
+  await mkdir(locks);
+  const high = join(locks, "heavy-16.lock");
+  await writeFile(high, "partial");
+  const controller = new AbortController();
+  await assert.rejects(heavy.acquireHeavySlot({
+    command: "test", env: environment(), signal: controller.signal,
+    stderr: { write(text) {
+      assert.equal(JSON.parse(text).holders[0].slot, "heavy-16.lock");
+      controller.abort();
+    } },
+  }), { name: "AbortError" });
+  assert.equal(await readFile(high, "utf8"), "partial");
+  assert.deepEqual(await readdir(locks), ["heavy-16.lock"]);
+});
+
+test("783: a decrease during admission rolls back only the provisional slot", async (context) => {
+  const { home, locks, environment } = await scratch(context);
+  const path = join(home, "machine-settings.json");
+  const settings = await applyMachineSettingSet({ key: KEY, value: "2", occurredAt: at(), path });
+  const first = await heavy.acquireHeavySlot({ command: "test", env: environment() });
+  context.after(first.release);
+  const original = await readFile(first.path);
+  const env = environment();
+  const pending = heavy.acquireHeavySlot({ command: "test", env, timeoutMs: 100, stderr: { write() {} } });
+  // The exclusive claim exists, but the caller has not yet received the admission result.
+  assert.ok(env[heavy.HEAVY_SLOT_VARIABLE].endsWith("heavy-2.lock"));
+  writeFileSync(path, JSON.stringify({ ...settings, values: { [KEY]: "1" } }));
+  await assert.rejects(pending, { reasonCode: "HEAVY_SLOT_TIMEOUT" });
+  assert.equal(env[heavy.HEAVY_SLOT_VARIABLE], undefined);
+  assert.deepEqual(await readdir(locks), ["heavy.lock"]);
+  assert.deepEqual(await readFile(first.path), original);
+  first.release();
 });

@@ -289,11 +289,9 @@ async function acquireCountSlot({ command, projectId, signal, timeoutMs, env = p
   if (inherited !== null) {
     return Object.freeze({ held: false, inherited: true, slot: null, path: inherited.path, token: inherited.token, release() {} });
   }
-  const limit = maxConcurrentHeavyRuns(env, home);
   const requestedDirectory = heavyLockDirectory(env, home);
   const deviceHome = deviceDirectory(env, home);
-  const directory = readMemoryPolicy(deviceHome)?.enabled ? resolveMemoryDirectory(deviceHome, requestedDirectory) : requestedDirectory;
-  mkdirSync(directory, { recursive: true });
+  let previousDirectory;
   const token = randomBytes(16).toString("hex");
   const project = projectTag(projectId);
   const started = performance.now();
@@ -305,23 +303,40 @@ async function acquireCountSlot({ command, projectId, signal, timeoutMs, env = p
     // A queued process is not yet a holder. Stamp each attempt, not the start of the queue.
     const content = `${JSON.stringify({ schemaVersion: LOCK_SCHEMA_VERSION, pid: process.pid, token, hostname: hostname(),
       createdAt: new Date().toISOString(), command: COMMANDS.has(command) ? command : null, project: project ?? undefined })}\n`;
-    for (let slot = 1; slot <= limit; slot += 1) {
-      const path = heavySlotPath(directory, slot);
-      if (createExclusive(path, content)) return holdSlot(env, slot, path, token, content);
+    const limit = maxConcurrentHeavyRuns(env, home);
+    const directory = readMemoryPolicy(deviceHome)?.enabled ? resolveMemoryDirectory(deviceHome, requestedDirectory) : requestedDirectory;
+    if (directory !== previousDirectory) {
+      mkdirSync(directory, { recursive: true });
+      previousDirectory = directory;
     }
     const holders = [];
-    let freed = false;
-    for (let slot = 1; slot <= limit; slot += 1) {
+    let vacancy;
+    // A lower cap does not revoke existing holders, including those above the new range.
+    for (let slot = 1; slot <= HEAVY_RUNS_MAX; slot += 1) {
       const path = heavySlotPath(directory, slot);
       const held = readOwner(path);
       if (held === null || (provablyDead(held.owner, processAlive) && reclaim(path, held.text, content, processAlive))) {
-        freed = true;
+        if (slot <= limit) vacancy ??= slot;
         continue;
       }
       holders.push({ slot: basename(path), pid: held.owner?.pid ?? null, command: held.owner?.command ?? null, since: held.owner?.createdAt ?? null, project: held.owner?.project ?? null });
     }
-    if (freed) continue;
-    const seen = JSON.stringify(holders);
+    signal?.throwIfAborted();
+    if (holders.length < limit && vacancy !== undefined) {
+      const path = heavySlotPath(directory, vacancy);
+      // Contenders compete for the same first vacancy. A loser must recount before trying another.
+      if (createExclusive(path, content)) {
+        const claim = holdSlot(env, vacancy, path, token, content);
+        let admitted = false;
+        try {
+          admitted = withinCurrentLimit(claim, env, home);
+          if (admitted) return claim;
+        } finally {
+          if (!admitted) claim.release();
+        }
+      }
+    }
+    const seen = JSON.stringify([limit, holders]);
     const waitedMs = Math.floor(performance.now() - started);
     const expired = timeoutMs !== undefined && waitedMs >= timeoutMs;
     if (seen !== reported || waitedMs >= nextReport || expired) {
@@ -346,22 +361,50 @@ async function acquireCountSlot({ command, projectId, signal, timeoutMs, env = p
   }
 }
 
+// Count even partially written owners. Only the normal acquisition loop may reclaim dead slots.
+function withinCurrentLimit(claim, env, home) {
+  const directory = dirname(claim.path);
+  let count = 0;
+  for (let slot = 1; slot <= HEAVY_RUNS_MAX; slot += 1) {
+    const held = readOwner(heavySlotPath(directory, slot));
+    if (slot === claim.slot && held?.owner?.token !== claim.token) return false;
+    if (held !== null) count += 1;
+  }
+  const limit = maxConcurrentHeavyRuns(env, home);
+  return claim.slot <= limit && count <= limit;
+}
+
 /** Memory admission is additional to, and cannot raise, the existing heavy-run cap. */
 export async function acquireHeavySlot(options = {}) {
-  const slot = await acquireCountSlot(options);
   const env = options.env ?? process.env;
-  let memory;
-  try {
-    options.signal?.throwIfAborted();
-    memory = await acquireMemoryBudget({
-      deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command,
-      env, timeoutMs: options.timeoutMs ?? 0, signal: options.signal, stderr: options.stderr,
-    });
-    if (options.signal?.aborted) {
-      memory?.release();
-      options.signal.throwIfAborted();
+  const started = performance.now();
+  let remaining = options.timeoutMs;
+  for (;;) {
+    const slot = await acquireCountSlot({ ...options, timeoutMs: remaining });
+    let memory;
+    let admitted = false;
+    try {
+      options.signal?.throwIfAborted();
+      memory = await acquireMemoryBudget({
+        deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command,
+        env, timeoutMs: options.timeoutMs === undefined ? 0 : Math.max(0, options.timeoutMs - Math.floor(performance.now() - started)), signal: options.signal, stderr: options.stderr,
+      });
+      options.signal?.throwIfAborted();
+      // Memory admission can wait while the device limit changes.
+      admitted = slot.inherited || withinCurrentLimit(slot, env, options.home);
+      if (admitted) {
+        if (memory === null) return slot;
+        return Object.freeze({ ...slot, memory, release() { memory.release(); slot.release(); } });
+      }
+    } finally {
+      if (!admitted) {
+        try { memory?.release(); } finally { slot.release(); }
+      }
     }
-  } catch (error) { slot.release(); throw error; }
-  if (memory === null) return slot;
-  return Object.freeze({ ...slot, memory, release() { memory.release(); slot.release(); } });
+    if (options.timeoutMs !== undefined) {
+      remaining = options.timeoutMs - Math.floor(performance.now() - started);
+      if (remaining <= 0) fail("HEAVY_SLOT_TIMEOUT", "heavy-run capacity changed during admission");
+    }
+    await delay(5, undefined, { signal: options.signal });
+  }
 }
