@@ -4252,7 +4252,7 @@ export async function readBackWorkspaceWrite(
       return {
         id, matches,
         revision: observed?.revision ?? null,
-        status: observed !== undefined && "status" in observed ? observed.status : null,
+        status: observed !== undefined && "status" in observed ? workflowStatus(observed) : null,
         title: observed !== undefined && "title" in observed ? observed.title : null,
         summary: observed !== undefined && "summary" in observed ? observed.summary : null,
         recordDigest: observed === undefined ? null : canonicalSha256(observed),

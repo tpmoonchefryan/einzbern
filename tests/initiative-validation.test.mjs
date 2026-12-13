@@ -29,7 +29,7 @@ test("normal work commands defer formal validation to the INIT, preserve partial
     await writeFile(path, JSON.stringify({ schemaVersion: "tcrn.work-batch.v1", members }));
     return cmd("work-batch", "--from-file", path);
   };
-  await move(a, "pending-validate");
+  assert.equal((await move(a, "pending-validate")).readback.records[0].status, "pending-validate");
   await assert.rejects(move(e1, "pending-validate"), /still open/);
   await move(b, "pending-validate");
   await move(e1, "pending-validate");
@@ -42,11 +42,13 @@ test("normal work commands defer formal validation to the INIT, preserve partial
   assert.equal((await list("pending-validate")).records.length, 6);
   await move(a, "active", "--summary", "Independent report A found an invalid interface");
   await assert.rejects(move(b, "blocked", "--summary", "Cannot run checks"), /predecessor/);
-  await batch([{ verb: "work-annotate", id: b, relations: { blockedBy: [a] } },
+  const receipt = await batch([{ verb: "work-annotate", id: b, relations: { blockedBy: [a] } },
     { verb: "work-transition", id: b, status: "blocked", summary: "Every criterion needs the failed A interface" },
     { verb: "work-transition", id: c, status: "validated", summary: "Independent report C, candidate 1" }]);
   assert.equal((await show(b)).record.status, "blocked");
   assert.deepEqual((await show(a)).relations.reverse.blocks, [b]);
+  assert.equal(receipt.verifiedReadback, true);
+  assert.equal(receipt.readback.records.find(row => row.id === c).status, "validated");
   assert.equal((await show(c)).record.status, "validated");
   await assert.rejects(move(b, "pending-validate"), /hard predecessor/);
   await move(a, "pending-validate");
@@ -176,6 +178,11 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
   assert.equal((await status(conditional)).status, "planned");
   assert.equal(at(await audit([dormant, mac]), conditional).next, "refresh-assessment");
   const current = { ...dormant, revision: (await status(conditional)).revision };
+  const restored = await audit([found(conditional, current.revision, "ready"), mac]);
+  await writeFile(evidence, JSON.stringify({ items: [found(conditional, current.revision, "ready"), mac],
+    execution: restored.execution, reminder: { enabled: true, event: "handoff", projectId, seen: [] } }));
+  const resumed = await cli(["execution-queue-reconcile", "--workspace", workspace, "--scope", scope, "--assessments", evidence]);
+  assert.deepEqual(resumed.reminders.map(row => [row.workId, row.next]), [[conditional, "apply"]]);
   const rest = await audit([current, mac]);
   assert.equal(at(rest, conditional).next, "condition-not-triggered");
   assert.equal(at(rest, e1).next, "roll-up");
@@ -188,13 +195,20 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
   assert.deepEqual(await queueReminder({ enabled: false }, () => { reads++; }, {}), { reminders: [] });
   assert.equal(reads, 0);
   const accepted = await audit([mac, found(delivered, (await status(delivered)).revision, "ready")]);
-  const remind = async (options = {}, changes = {}) => {
+  const remind = async (options = {}, changes = {}, items = [mac]) => {
     const reminder = { enabled: true, projectId, event: "project-entry", seen: [], ...options };
-    await writeFile(evidence, JSON.stringify({ reminder, items: [mac], execution: { ...accepted.execution, ...changes } }));
+    await writeFile(evidence, JSON.stringify({ reminder, items, execution: { ...accepted.execution, ...changes } }));
     return (await cli(["execution-queue-reconcile", "--workspace", workspace, "--scope", scope, "--assessments", evidence])).reminders;
   };
   const first = await remind();
   assert.deepEqual(first.map(row => [row.workId, row.audience]), [[delivered, "model"]]);
+  const hold = found(delivered, at(accepted, delivered).revision, "blocked", { resumeWhen: "Approve closure?" });
+  assert.deepEqual(await remind({}, {}, [hold]), []);
+  const [approval] = await remind({ ownerDecisions: [delivered] }, {}, [hold]);
+  assert.deepEqual([approval.audience, approval.question], ["owner", hold.resumeWhen]);
+  assert.deepEqual(await remind({ ownerDecisions: [delivered] }, {}, [{ ...hold, revision: 1 }]), []);
+  assert.deepEqual(await remind({}, {}, [found(blocked, 1, "in-flight")]), first);
+  assert.deepEqual(await remind({}, {}, [found(one, at(accepted, one).revision, "in-flight")]), []);
   const seen = first.map(row => row.key);
   assert.deepEqual(await remind({ event: "handoff", seen }), []);
   assert.deepEqual(await remind({}, { inFlight: ["worker"] }), []);
