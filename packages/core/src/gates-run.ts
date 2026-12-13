@@ -299,6 +299,18 @@ interface GateProcess {
   readonly truncated: boolean;
 }
 
+// The local full controller starts after Corepack, build and binding. Reserve two
+// minutes for that work and process-group cleanup. Caller deadlines always win.
+function gateTimeoutMs(configured: number | undefined, gate: PlannedGate, env: NodeJS.ProcessEnv): number {
+  if (configured !== undefined) return configured;
+  const [program, manager, run, silent, task] = gate.command;
+  const localCore = process.platform === "linux" && env.GITHUB_ACTIONS !== "true"
+    && gate.name === "engine:test" && gate.root === "einzbern"
+    && gate.command.length === 5 && program === "corepack" && /^pnpm@\d+\.\d+\.\d+$/u.test(manager ?? "")
+    && run === "run" && silent === "--silent" && task === "test";
+  return localCore ? GATE_RUN_DEFAULT_TIMEOUT_MS + 120_000 : GATE_RUN_DEFAULT_TIMEOUT_MS;
+}
+
 function runGateProcess(command: readonly string[], cwd: string, timeoutMs: number, outputBytes: number, env: NodeJS.ProcessEnv, outputFd?: number): Promise<GateProcess> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -539,7 +551,7 @@ export async function runGates(plan: GatesPlan, options: RunGatesOptions): Promi
   const prior: GatePriorResult[] = [];
   for (const [index, gate] of plan.gates.entries()) {
     const context = await reuseContext(plan, gate, { ...options, rootBindings: plan.rootBindings });
-    const execute = () => resolveGateCheck(context, { runId, index, prior, timeoutMs, outputBytes }, options.admit);
+    const execute = () => resolveGateCheck(context, { runId, index, prior, timeoutMs: options.timeoutMs, outputBytes }, options.admit);
     let result: GateRunResult;
     if (gate.reuse !== undefined) {
       const proofDirectory = gateReuseDirectory(context);
@@ -587,7 +599,7 @@ export async function runGates(plan: GatesPlan, options: RunGatesOptions): Promi
 
 async function resolveGateCheck(
   context: GateReuseContext,
-  settings: { readonly runId: string; readonly index: number; readonly prior: readonly GatePriorResult[]; readonly timeoutMs: number; readonly outputBytes: number },
+  settings: { readonly runId: string; readonly index: number; readonly prior: readonly GatePriorResult[]; readonly timeoutMs: number | undefined; readonly outputBytes: number },
   admit: RunGatesOptions["admit"],
 ): Promise<GateRunResult> {
   const { gate, directory, cwd } = context;
@@ -655,7 +667,7 @@ async function resolveGateCheck(
     const startedAt = new Date().toISOString();
     const started = performance.now();
     if (decision.inputDigest !== null) raw = await open(outputPath, "wx", 0o600);
-    const outcome = await runGateProcess(command, cwd, timeoutMs, outputBytes, gateEnvironment, raw?.fd);
+    const outcome = await runGateProcess(command, cwd, gateTimeoutMs(timeoutMs, gate, gateEnvironment), outputBytes, gateEnvironment, raw?.fd);
     const durationMs = Math.max(0, Math.round(performance.now() - started));
     const finishedAt = new Date().toISOString();
     if (!raw) await writeFileAtomic(outputPath, outcome.output);

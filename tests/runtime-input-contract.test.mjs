@@ -346,7 +346,10 @@ test("full-core controller uses bounded platform budgets and keeps P8 bounded", 
   assert.equal(budget("1800000", false, "win32"), 1_800_000);
   assert.equal(budget("3600000", false, "win32"), 3_600_000);
   assert.throws(() => budget("3600001", false, "win32"), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
-  assert.equal(budget(undefined), 900_000);
+  assert.equal(budget(undefined), 1_800_000);
+  assert.equal(budget("1800000"), 1_800_000);
+  assert.equal(budget(undefined, false, "linux", false, false), 900_000);
+  assert.throws(() => budget("900001", false, "linux", false, false), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
   assert.equal(budget(undefined, true), 600_000);
   assert.equal(budget(undefined, false, "linux", true), 1_800_000);
   assert.equal(budget("800000", false, "linux", true), 800_000);
@@ -356,12 +359,31 @@ test("full-core controller uses bounded platform budgets and keeps P8 bounded", 
   assert.equal(budget(undefined, false, "darwin", true), 900_000);
   for (const value of ["1", "100", "3000", "599999", "600000", "600001", "899999", "900000", " 100 ", "1e3", "0x64"]) assert.equal(budget(value), Number(value));
   for (const value of ["1", "100", "3000", "600000"]) assert.equal(budget(value, true), Number(value));
-  for (const p8Only of [false, true]) for (const value of ["", " ", "0", "-1", "1.5", "900001", "9007199254740992", "Infinity", "-Infinity", "NaN", "abc"]) assert.throws(() => budget(value, p8Only), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
-  for (const value of ["600001", "899999", "900000"]) assert.throws(() => budget(value, true), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
+  for (const p8Only of [false, true]) for (const value of ["", " ", "0", "-1", "1.5", "1800001", "9007199254740992", "Infinity", "-Infinity", "NaN", "abc"]) assert.throws(() => budget(value, p8Only), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
+  for (const value of ["600001", "899999", "900000", "900001"]) assert.throws(() => budget(value, true), { reasonCode: "TEST_CONTROLLER_TIMEOUT_INVALID" });
   assert.ok(text.includes("const timeoutMs = controllerTimeoutMs(p8Only, ciPlan === undefined);"));
-  assert.ok(text.includes("coreTestArgv(tests), environment, tests, timeoutMs);"));
+  assert.ok(text.includes("coreTestArgv(tests), environment, tests, timeoutMs, localFullSuite);"));
   assert.ok(text.includes('const dogfood = await runTests({ p8Only: true });'));
   assert.ok(text.includes('return runTests();'));
+});
+
+test("only the default local full engine gate reserves build and cleanup time", async () => {
+  const body = namedFunction(await source("packages/core/src/gates-run.ts"), "gateTimeoutMs");
+  const command = ["corepack", "pnpm@11.3.0", "run", "--silent", "test"];
+  const gate = { name: "engine:test", root: "einzbern", command };
+  const budget = (overrides = {}, configured, platform = "linux", github = false) =>
+    vm.runInNewContext(`${body}\ngateTimeoutMs(configured, gate, env)`, {
+      gate: { ...gate, ...overrides }, configured, process: { platform }, env: { GITHUB_ACTIONS: String(github) },
+      GATE_RUN_DEFAULT_TIMEOUT_MS: 1_800_000,
+    });
+  assert.equal(budget(), 1_920_000);
+  assert.equal(budget({}, 1_800_000), 1_800_000);
+  assert.equal(budget({}, 500), 500);
+  assert.equal(budget({}, undefined, "linux", true), 1_800_000);
+  assert.equal(budget({}, undefined, "win32"), 1_800_000);
+  for (const change of [{ name: "other" }, { root: "other" }, { command: [...command, "--ci-plan", "plan.json"] }, { command: ["node", "other"] }]) {
+    assert.equal(budget(change), 1_800_000);
+  }
 });
 
 test("retired Codex collector socket is not a runtime input", () => {

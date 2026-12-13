@@ -53,7 +53,15 @@ import {
   withExclusiveOutputSession,
 } from "./lib/safe-io.mjs";
 import { delay, PROGRESS_WAIT_MAX_MS, readProgressDelta, summarizeProgress, waitForProgress } from "./lib/incremental-output.mjs";
-import { collectTestDiagnostics, prepareTestDiagnostics, snapshotTestController } from "./lib/test-run-diagnostics.mjs";
+import {
+  DIAGNOSTIC_LIMITS,
+  collectTestDiagnostics,
+  decodeFileLedger,
+  prepareTestDiagnostics,
+  readPrivateDiagnosticFile,
+  reduceFileRecords,
+  snapshotTestController,
+} from "./lib/test-run-diagnostics.mjs";
 import { installNoNetworkGuard } from "./no-network.mjs";
 import { ScopedStripTypesError, stripTypesWithScopedExperimentalWarning } from "./lib/scoped-strip-types.mjs";
 import { TarError, writeUstar } from "./lib/tar.mjs";
@@ -110,8 +118,8 @@ function run(executable, arguments_, options = {}) {
 }
 
 function controllerTimeoutMs(p8Only, fullSuite) {
-  const hostedLinuxSuite = fullSuite && process.platform === "linux" && process.env.GITHUB_ACTIONS === "true";
-  const platformMaximum = process.platform === "win32" ? 3_600_000 : hostedLinuxSuite ? 1_800_000 : 900_000;
+  const fullLinuxSuite = fullSuite && process.platform === "linux";
+  const platformMaximum = process.platform === "win32" ? 3_600_000 : fullLinuxSuite ? 1_800_000 : 900_000;
   const maximum = p8Only ? 600_000 : platformMaximum;
   const configured = Number(process.env.TCRN_TEST_CONTROLLER_TIMEOUT_MS ?? String(maximum));
   assertion(Number.isSafeInteger(configured) && configured > 0 && configured <= maximum, "TEST_CONTROLLER_TIMEOUT_INVALID", String(configured));
@@ -124,16 +132,51 @@ function terminateTestControllerGroup(processGroup) {
   }
 }
 
-async function runDetachedTestController(arguments_, extraEnvironment, tests, timeoutMs) {
+// A live ledger can change mid-read. Missing progress is never a verdict.
+function observedFileProgress({ ledgerPath, plan }) {
+  if (!ledgerPath) return null;
+  try {
+    const { buffer, sourceBytes } = readPrivateDiagnosticFile(ledgerPath, DIAGNOSTIC_LIMITS.ledgerBytes, plan.ledgerIdentity);
+    const decoded = decodeFileLedger(plan, buffer, sourceBytes);
+    if (decoded.error || decoded.truncated) return null;
+    const { fileStates, ambiguous, observerError } = reduceFileRecords(plan, decoded.records);
+    if (ambiguous || observerError) return null;
+    const returned = fileStates.filter((file) => file.wrapperTerminal);
+    return {
+      selected: plan.files.length,
+      returned: returned.length,
+      running: fileStates.filter((file) => file.state === "execution-entry-observed").length,
+      lastReturnMs: returned.length ? Math.max(...returned.map((file) => file.wrapperTerminal.observedElapsedMs)) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function runDetachedTestController(arguments_, extraEnvironment, tests, timeoutMs, localFullSuite) {
   const progressDirectory = await mkdtemp(join(tmpdir(), "tcrn-test-progress-"));
   const progressPath = join(progressDirectory, "events.ndjson");
   const reaperReadyPath = join(progressDirectory, "reaper.json");
   const coverageDirectory = typeof extraEnvironment?.NODE_V8_COVERAGE === "string" ? extraEnvironment.NODE_V8_COVERAGE : null;
   let child;
+  let warningTimer;
   try {
     // The runner owns creation; a late reaper must never recreate this file during cleanup.
     await writeFile(progressPath, "", { mode: 0o600, flag: "wx" });
-    const diagnostics = prepareTestDiagnostics(progressDirectory, tests, repositoryRoot, resolve(repositoryRoot, "scripts/test-file-progress-reporter.mjs"));
+    const reporter = localFullSuite
+      ? new URL("./test-file-progress-reporter.mjs?local-full", import.meta.url).href
+      : resolve(repositoryRoot, "scripts/test-file-progress-reporter.mjs");
+    const diagnostics = prepareTestDiagnostics(progressDirectory, tests, repositoryRoot, reporter);
+    function firstFailure() {
+      if (!localFullSuite || !diagnostics.ledgerPath) return {};
+      try {
+        const { buffer } = readPrivateDiagnosticFile(join(progressDirectory, "first-failure.json"), 65_536);
+        return { firstFailure: JSON.parse(buffer.toString("utf8")) };
+      } catch {
+        // Diagnostic loss must never replace the timeout or change the verdict.
+        return {};
+      }
+    }
     const controllerEnvironment = {
       ...process.env,
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
@@ -212,6 +255,15 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
       nextPollMs = value.nextPollMs;
       counters = { polls: value.polls, unchangedPolls: value.unchangedPolls, bytesRead: value.bytesRead, returnedBytes: value.returnedBytes };
     };
+    const warningMs = 900_000;
+    if (localFullSuite && timeoutMs > warningMs) {
+      warningTimer = setTimeout(() => {
+        process.stderr.write(`${JSON.stringify({
+          reasonCode: "TEST_CONTROLLER_SLOW", elapsedMs: Date.now() - startedAt, timeoutMs,
+          files: observedFileProgress(diagnostics), ...firstFailure(),
+        })}\n`);
+      }, warningMs);
+    }
     let completed;
     while (completed === undefined) {
       const remaining = timeoutMs - (Date.now() - startedAt);
@@ -226,6 +278,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
         catch (error) { groupJoinError ??= {reasonCode: error.reasonCode ?? "TEST_CONTROLLER_REAPER_JOIN_FAILED", message: error.message}; }
         fail("TEST_CONTROLLER_TIMEOUT", JSON.stringify({
           primaryError: "controller timeout",
+          ...firstFailure(),
           cleanupErrors: groupJoinError === null ? [] : [groupJoinError],
           processGroup: child.pid,
           coverageDirectory,
@@ -304,6 +357,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
           catch (error) { groupJoinError ??= {reasonCode: error.reasonCode ?? "TEST_CONTROLLER_REAPER_JOIN_FAILED", message: error.message}; }
           fail("TEST_CONTROLLER_TIMEOUT", JSON.stringify({
             primaryError: "controller did not close after " + outcome.value.status,
+            ...firstFailure(),
             cleanupErrors: groupJoinError === null ? [] : [groupJoinError],
             processGroup: child.pid,
             coverageDirectory,
@@ -327,6 +381,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
     }
     if (completed.code !== 0) {
       fail("COMMAND_FAILED", JSON.stringify({
+        ...firstFailure(),
         command: [process.execPath, ...arguments_],
         primaryError: { code: completed.code, signal: completed.signal, reasonCode: "COMMAND_FAILED" },
         cleanupErrors: progress.cleanupErrors ?? [],
@@ -351,6 +406,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
     }
     return { progress };
   } finally {
+    clearTimeout(warningTimer);
     await rm(progressDirectory, { recursive: true, force: true });
   }
 }
@@ -717,9 +773,10 @@ async function runTests({ p8Only = false, extraEnvironment = {}, ciPlan } = {}) 
       ...extraEnvironment,
     };
     const timeoutMs = controllerTimeoutMs(p8Only, ciPlan === undefined);
+    const localFullSuite = process.platform === "linux" && process.env.GITHUB_ACTIONS !== "true" && !p8Only && ciPlan === undefined;
     controller = process.platform === "win32"
       ? await (await import("./lib/windows-test-controller.mjs")).runWindowsTestController(coreTestArgv(tests), { cwd: repositoryRoot, env: environment, timeoutMs, onFailure: fail, tests })
-      : await runDetachedTestController(coreTestArgv(tests), environment, tests, timeoutMs);
+      : await runDetachedTestController(coreTestArgv(tests), environment, tests, timeoutMs, localFullSuite);
   } finally {
     await rm(deviceDirectory, { recursive: true, force: true });
   }

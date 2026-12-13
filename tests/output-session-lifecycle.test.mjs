@@ -301,6 +301,10 @@ async function slotGroups() {
   return states.filter((state) => state?.state === "bound").map((state) => state.processGroup);
 }
 
+if (mode === "controller-timeout") {
+  test("early assertion before a hanging gate", () => assert.equal(1, 2, "early gate failure"));
+}
+
 test("the controller registers, bounds, captures, and reaps gate groups", async () => {
   if (mode === "registration-race") {
     const command = [process.execPath, "-e", "require('node:fs').writeFileSync(process.env.TCRN_GATE_STARTED_PATH, 'started\\n'); setInterval(() => {}, 1000);"];
@@ -3558,7 +3562,14 @@ test("the real gates-run child policy privately manages groups, registration rac
   assert.equal(timeout.code, 1, timeout.stderr);
   assert.equal(timeout.signal, null);
   assert.equal(timeout.stdout, "");
-  assert.equal(JSON.parse(timeout.stderr).reasonCode, "TEST_CONTROLLER_TIMEOUT");
+  const receipt = JSON.parse(timeout.stderr);
+  assert.equal(receipt.reasonCode, "TEST_CONTROLLER_TIMEOUT");
+  if (process.platform === "linux" && process.env.GITHUB_ACTIONS !== "true") {
+    const { firstFailure } = JSON.parse(receipt.error);
+    assert.equal(firstFailure.name, "early assertion before a hanging gate");
+    assert.match(firstFailure.stack, /early gate failure/u);
+    assert.match(firstFailure.stack, /entrypoint\.test\.mjs:\d+:\d+/u);
+  }
   const timeoutProbe = await readJsonWhenReady(common.TCRN_TEST_CONTROLLER_CHILD_RACE_PROBE_PATH);
   assert.equal(timeoutProbe.stage, "spawned-before-bind");
   assert.ok(Number.isSafeInteger(timeoutProbe.processGroup) && timeoutProbe.processGroup > 0);
