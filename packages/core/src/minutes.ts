@@ -766,16 +766,25 @@ export function minutesView(state: Pick<WorkspaceState, "minutes" | "conferenceM
  * read of that one decision whatever its state, answered with it alone as an explicit read shows it.
  */
 export function minutesById(state: Pick<WorkspaceState, "minutes" | "conferenceMinutes" | "conferences">, idOrKey: string, filter: DecisionStatusFilter = "valid"): MinutesViewEntry {
-  const numbered = /^(.+)#D([1-9][0-9]*)$/u.exec(idOrKey);
-  const recordRef = numbered === null ? idOrKey : numbered[1] ?? "";
-  const key = recordRef.startsWith("minutes:") ? null : recordRef.toUpperCase();
-  const base = viewBases(state).find((entry) => (key === null ? entry.id === recordRef : entry.externalKey === key));
-  if (base === undefined) fail("MINUTES_NOT_FOUND", `no minutes ${idOrKey} in this library`);
-  const ledger = decisionLedger(state);
-  if (numbered === null) return viewEntry(base, ledger, filter) ?? { ...base, decisions: [], ...withheldOf(base, ledger, filter) };
-  const decision = ledger.decisions.get(decisionAddress(base.id, Number(numbered[2])));
-  if (decision === undefined) fail("MINUTES_NOT_FOUND", `no decision ${idOrKey} in this library`);
-  return { ...base, decisions: [decisionEntry(decision, ledger, true)] };
+  return minutesReader(state)(idOrKey, filter);
+}
+
+/** Share preparation only across reads of one validated snapshot. */
+export function minutesReader(state: Pick<WorkspaceState, "minutes" | "conferenceMinutes" | "conferences">): (idOrKey: string, filter?: DecisionStatusFilter) => MinutesViewEntry {
+  let bases: readonly ViewBase[] | undefined;
+  let ledger: DecisionLedger | undefined;
+  return (idOrKey: string, filter: DecisionStatusFilter = "valid"): MinutesViewEntry => {
+    const numbered = /^(.+)#D([1-9][0-9]*)$/u.exec(idOrKey);
+    const recordRef = numbered === null ? idOrKey : numbered[1] ?? "";
+    const key = recordRef.startsWith("minutes:") ? null : recordRef.toUpperCase();
+    const base = (bases ??= viewBases(state)).find((entry) => (key === null ? entry.id === recordRef : entry.externalKey === key));
+    if (base === undefined) fail("MINUTES_NOT_FOUND", `no minutes ${idOrKey} in this library`);
+    ledger ??= decisionLedger(state);
+    if (numbered === null) return viewEntry(base, ledger, filter) ?? { ...base, decisions: [], ...withheldOf(base, ledger, filter) };
+    const decision = ledger.decisions.get(decisionAddress(base.id, Number(numbered[2])));
+    if (decision === undefined) fail("MINUTES_NOT_FOUND", `no decision ${idOrKey} in this library`);
+    return { ...base, decisions: [decisionEntry(decision, ledger, true)] };
+  };
 }
 
 function withheldOf(base: ViewBase, ledger: DecisionLedger, filter: DecisionStatusFilter): { readonly withheldDecisions?: readonly number[] } {

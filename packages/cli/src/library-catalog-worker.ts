@@ -16,6 +16,7 @@ type CatalogBody = {
   entries?: CatalogLibrary[];
   records?: { id: unknown; name?: unknown }[];
   workspaceId?: unknown;
+  libraryId?: unknown;
   identity?: unknown;
   reasonCode?: string;
   error?: string;
@@ -69,8 +70,22 @@ export async function runLibraryCatalogWorker(): Promise<void> {
       const entries = result.body.entries
         .filter((entry) => typeof entry?.projectPath === "string" && typeof entry?.libraryPath === "string" && typeof entry?.libraryId === "string")
         .map(publicLibrary);
+      // Registration resolves real paths and library-list expands stored paths.
+      // Keep each verb independent so a partial failure retries only the failed read.
+      const reads = new Map<string, ReturnType<typeof cliResult>>();
+      function read(entry: CatalogLibrary, command: "project-list" | "chain-identity"): ReturnType<typeof cliResult> {
+        const key = JSON.stringify([command, entry.libraryId, entry.libraryPath]);
+        const previous = reads.get(key);
+        const query = () => cliResult([command, "--workspace", entry.libraryPath]);
+        const next = previous ? previous.then(result => {
+          const id = command === "project-list" ? result.body.workspaceId : result.body.libraryId;
+          return result.ok && id === entry.libraryId ? result : query();
+        }) : query();
+        reads.set(key, next);
+        return next;
+      }
       return Promise.all(entries.map(async entry => {
-        const [projects, identity] = await Promise.all([cliResult(["project-list", "--workspace", entry.libraryPath]), cliResult(["chain-identity", "--workspace", entry.libraryPath])]);
+        const [projects, identity] = await Promise.all([read(entry, "project-list"), read(entry, "chain-identity")]);
         if (projects.ok && projects.body.workspaceId !== entry.libraryId) throw startupError("PORTAL_LIBRARY_IDENTITY_MISMATCH", { expected: entry.libraryId, actual: projects.body.workspaceId }, "registered location holds a different library");
         const project = projects.body?.records?.find(project => project.id === entry.projectId);
         return { ...entry, name: project?.name ?? null, chain: identity.ok ? identity.body.identity : null };

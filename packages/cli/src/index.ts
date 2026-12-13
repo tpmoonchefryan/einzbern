@@ -42,7 +42,7 @@ import { coordinationCatalogRows } from "../../core/src/project-scope.js";
 import { chainIdentity, declareChainIdentity, resolveProjectTarget, workProjectContexts, effectiveProjectState, ensureProjectCoordination, settingsCatalogState, markUnresolvedCommonDefault } from "../../core/src/project-chain.js";
 import { normalizeInvolvedProjects, involvedProjectsOf, projectReference, hasInvolvedProject } from "../../core/src/involved-projects.js";
 import { normalizedWorkGates } from "../../core/src/work-gates.js";
-import { declarationsFromInput, standBesideWarnings } from "../../core/src/minutes.js";
+import { declarationsFromInput, minutesReader, standBesideWarnings } from "../../core/src/minutes.js";
 import type { MinutesDecisionMetadata } from "../../core/src/minutes.js";
 import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 import { acquireHeavySlot, HEAVY_SLOT_VARIABLE } from "../../../scripts/lib/heavy-runs.mjs";
@@ -380,6 +380,7 @@ async function readRecallReferences(workspace: string, at: string, references: r
     }
   }
   const work = new Map(state.work.filter(item => !item.tombstone).map(item => [item.id, item]));
+  const readMinutes = minutesReader(state);
   for (const ref of references) {
     if (records.has(ref.ref)) continue;
     if (ref.kind === "work") {
@@ -389,8 +390,8 @@ async function readRecallReferences(workspace: string, at: string, references: r
         : { ok: true, record: workListSummary(item), ...(full ? { context: workContentContext(state, ref.id) } : {}) });
     } else if (ref.kind === "minutes") {
       try {
-        const record = minutesById(state, ref.id);
-        records.set(ref.ref, { ok: true, record: full ? { ...minutesById(state, record.id, "all") } : { ...record } });
+        const record = readMinutes(ref.id);
+        records.set(ref.ref, { ok: true, record: full ? { ...readMinutes(record.id, "all") } : { ...record } });
       } catch (error) {
         const reasonCode = (error as { reasonCode?: string }).reasonCode;
         if (reasonCode === undefined) throw error;
@@ -4889,7 +4890,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       contentRolloutReadiness: projectContexts.contentRolloutReadiness,
       content: workContent(record),
       contentImpact: readWorkContentImpact(record),
-      workContent: workContentContext(state, record.id),
+      workContent: projectContexts.workContent,
       // TCRN-CROSS-STORY-473 R2, AC3: the goal, acceptance and body whole, with where they come
       // from -- the record's own fields, or the blocks of an old scope mapped on this read.
       // TCRN-CROSS-STORY-525 (TCRN-CROSS-SUB-446): with the gate names the record carries, when it

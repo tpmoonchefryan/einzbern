@@ -8,7 +8,7 @@ test("755: a standalone decision survives a new session and an old reference ide
   const scope = ["--workspace", workspace, "--project-id", projectId];
   const record = (second, key, text, ...extra) => cli(["minutes-record", ...scope, "--at", instant(second),
     "--external-key", key, "--title", "修复计划", "--summary", text, "--decisions", text, ...extra]);
-  const first = await record(2, "BUG-MIN-1", "这个 bug 明天修");
+  const first = await record(2, "BUG-MIN-1", "这个 bug 明天修,补回归测试");
   assert.equal(first.verifiedReadback, true);
   assert.deepEqual((await cli(["work-list", "--workspace", workspace])).records, []);
 
@@ -28,6 +28,27 @@ test("755: a standalone decision survives a new session and an old reference ide
   const decision = current.records[0].record.decisions[0];
   assert.equal(decision.status, "obsolete");
   assert.deepEqual(decision.supersededBy, { decision: replacement.ids[0] + "#D1", status: "valid", text: "这个 bug 今天修" });
+
+  const missing = first.ids[0] + "#D3";
+  const refs = [ref, missing, replacement.ids[0] + "#D1", first.ids[0], ref];
+  const batch = (root, full) => cli(["recall-read", "--workspace", root, "--refs", refs.join(","),
+    "--full", String(full), "--at", instant(6)]);
+  const light = await batch(workspace, false);
+  assert.deepEqual(light.records.map(row => row.ref), refs);
+  assert.deepEqual(light.records[0], current.records[0]);
+  assert.deepEqual(light.records[1], { ref: missing, kind: "minutes", ok: false, reasonCode: "MINUTES_NOT_FOUND" });
+  assert.equal(light.records[2].record.decisions[0].text, "这个 bug 今天修");
+  assert.deepEqual(light.records[3].record.decisions.map(item => item.text), ["补回归测试"]);
+  assert.deepEqual(light.records[4], light.records[0]);
+
+  const other = await workspaceFixture(t);
+  const isolated = await batch(other.workspace, true);
+  assert.deepEqual(isolated.records, refs.map(ref => ({ ref, kind: "minutes", ok: false, reasonCode: "MINUTES_NOT_FOUND" })));
+  const full = await batch(workspace, true);
+  assert.deepEqual(full.records[0].record.decisions.map(item => item.status), ["obsolete", "valid"]);
+  assert.deepEqual(full.records[1], light.records[1]);
+  assert.deepEqual(full.records[3].record, full.records[0].record);
+  assert.deepEqual(full.records[4], full.records[0]);
 });
 
 test("755: project variables and candidate reads stay scoped when the goal changes", async t => {
@@ -62,4 +83,7 @@ test("755: project variables and candidate reads stay scoped when the goal chang
   assert.equal(updated.headEventHash, changed.headEventHash);
   assert.equal(updated.records[0].record.fields.goal, "Export encrypted reports");
   assert.deepEqual(updated.records[0].context.records.map(row => row.workId), [story, epic, initiative]);
+  const shown = await cli(["work-show", ...base, "--id", story]);
+  assert.deepEqual(shown.workContent, updated.records[0].context);
+  assert.deepEqual(shown.projectContexts.workContent, shown.workContent);
 });
