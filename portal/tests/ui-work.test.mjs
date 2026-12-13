@@ -7,6 +7,28 @@ import { pathToFileURL } from "node:url";
 import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
 import { CLI, TEST_ACTOR, cli, execFileAsync, readBoot, readOptions, request, rm, scratch, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
 
+test("STORY-763: accepted work stays unfinished until closure is read back", async () => {
+  const { WorkDot } = await import("../atelier/ui.mjs");
+  const { differentStatus } = await import("../atelier/views-memory.mjs");
+  for (const [status, closureReady, label, unfinished] of [
+    ["active", false, "active", true],
+    ["pending-validate", false, "pendingValidate", true],
+    ["pending-owner-acceptance", false, "pendingValidate", true],
+    ["validated", undefined, "validated", true],
+    ["validated", false, "validated", true],
+    ["validated", true, "readyToClose", true],
+    ["done", false, "closed", false],
+    ["cancelled", true, "cancelled", false],
+    ["expired", true, "unknown", false],
+    [undefined, true, "unknown", false],
+  ]) {
+    assert.equal(WorkDot({ status, closureReady, t: String }).props.children, label);
+    assert.equal(differentStatus.notDone(status), unfinished);
+    assert.equal(differentStatus.complete(status), status === "done");
+    assert.equal(differentStatus.pendingValidate(status), status?.startsWith("pending-") ?? false);
+  }
+});
+
 async function loadChromium() {
   try {
     const module = process.env.TCRN_PLAYWRIGHT_MODULE

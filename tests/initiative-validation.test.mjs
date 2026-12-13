@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { cli, instant, workspaceFixture } from "./helpers/workspace-fixture.mjs";
+import { queueReminder } from "../dist/build/packages/core/src/implementation-queue.js";
 import { planImplementationBatch } from "../dist/build/packages/core/src/implementation-batch.js";
 import { validationDispatchProblem, validationTransition } from "../dist/build/packages/core/src/work-validation.js";
 import { codexWorkerArguments, observedCodexCapacity, observedCodexUsage, observedHooks } from "../dist/build/packages/core/src/codex-dispatch-input.js";
@@ -53,7 +54,12 @@ test("normal work commands defer formal validation to the INIT, preserve partial
   await move(a, "validated", "--summary", "Independent report A, fixed candidate 2");
   await move(b, "pending-validate");
   for (const id of [b, e1, e2, init]) await move(id, "validated", "--summary", "Independent report for frozen candidate 2");
-  assert.equal((await list("validated")).records.length, 6);
+  const accepted = (await list("validated")).records;
+  assert.equal(accepted.length, 6);
+  for (const row of accepted) {
+    assert.equal(row.closureReady, [a, b, c].includes(row.id));
+    assert.equal((await show(row.id)).record.closureReady, row.closureReady);
+  }
   assert.equal((await list("done")).records.length, 0);
   await assert.rejects(move(init, "done"), /live non-terminal work/);
   await assert.rejects(move(e1, "done"), /live non-terminal work/);
@@ -77,6 +83,8 @@ test("typed INIT scope retains child criteria and counts only fully blocked vali
   assert.deepEqual(workRequirementProblems(work, i), []);
   assert.match(validationTransition(work, b, "blocked", "requires A", ["A"]).problem, /every acceptance criterion/);
   assert.equal(validationTransition(work, b, "blocked", "both require A", ["A", "B"]).status, "blocked");
+  const passed = { ...b, status: "done", labels: ["einzbern:validation:passed"] };
+  for (const action of ["implementation", undefined]) assert.match(validationDispatchProblem([passed], passed, action), /already validated/);
   assert.equal(validationDispatchProblem(work, b, "validation"), null);
   assert.match(validationDispatchProblem(work, b, "implementation"), /already pending/);
   assert.match(validationDispatchProblem([i, { ...e, labels: [] }, a, b], b, "validation"), /still open/);
@@ -176,13 +184,52 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
   await apply(await audit([current, mac, found(one, 1, "implemented")]));
   assert.equal(at(await audit([current, mac]), one).next, "validate");
   for (const id of [delivered, e1, one]) await run("work-transition", "--id", id, "--status", "validated", "--summary", "Independent applicable-scope report");
+  let reads = 0;
+  assert.deepEqual(await queueReminder({ enabled: false }, () => { reads++; }, {}), { reminders: [] });
+  assert.equal(reads, 0);
+  const accepted = await audit([mac, found(delivered, (await status(delivered)).revision, "ready")]);
+  const remind = async (options = {}, changes = {}) => {
+    const reminder = { enabled: true, projectId, event: "project-entry", seen: [], ...options };
+    await writeFile(evidence, JSON.stringify({ reminder, items: [mac], execution: { ...accepted.execution, ...changes } }));
+    return (await cli(["execution-queue-reconcile", "--workspace", workspace, "--scope", scope, "--assessments", evidence])).reminders;
+  };
+  const first = await remind();
+  assert.deepEqual(first.map(row => [row.workId, row.audience]), [[delivered, "model"]]);
+  const seen = first.map(row => row.key);
+  assert.deepEqual(await remind({ event: "handoff", seen }), []);
+  assert.deepEqual(await remind({}, { inFlight: ["worker"] }), []);
+  assert.deepEqual(await remind({}, { unreceived: ["receipt"] }), []);
+  assert.deepEqual(await remind({}, { scopeDigest: initial.scopeDigest }), []);
+  await assert.rejects(remind({ projectId: "another-project" }), /no linked Initiative/);
+  const [decision] = await remind({ seen, ownerDecisions: [blocked] });
+  assert.deepEqual([decision.workId, decision.audience, decision.question], [blocked, "owner", mac.resumeWhen]);
+  assert.equal(accepted.outcome, "continue");
+  assert.equal(accepted.canStop, false);
+  assert.deepEqual(accepted.batch.members, []);
+  assert.equal(at(accepted, delivered).status, "validated");
+  assert.equal(at(accepted, delivered).closureReady, true);
+  assert.equal(at(accepted, delivered).next, "ready-to-close");
+  assert.equal(at(accepted, conditional).next, "condition-not-triggered");
+  for (const id of [e1, one]) {
+    assert.equal(at(accepted, id).closureReady, false);
+    assert.equal(at(accepted, id).next, "review-closure");
+  }
+  for (const id of [delivered, e1, one]) await run("work-transition", "--id", id, "--status", "done");
   const stalled = await audit([mac]);
+  assert.equal(at(stalled, one).next, "closed");
+  assert.equal(at(stalled, conditional).next, "condition-not-triggered");
   assert.equal(stalled.outcome, "all-applicable-blocked");
   assert.equal((await audit([mac], null)).canStop, false);
   assert.equal((await audit([mac], { ...execution, scopeDigest: initial.scopeDigest })).canStop, false);
   assert.equal((await audit([mac], { ...execution, observedAt: instant(0) })).canStop, false);
   assert.equal((await audit([mac], { ...execution, unreceived: ["prior-attempt"] })).canStop, false);
   assert.equal((await audit([found(blocked, 1, "ready")])).canStop, false);
+  await run("work-transition", "--id", two, "--status", "cancelled");
+  const mixed = await audit([found(blocked, 1, "ready")]);
+  assert.equal(mixed.outcome, "completed-with-cancellations");
+  assert.equal(at(mixed, two).next, "cancelled");
+  assert.equal(at(mixed, blocked).next, "inactive");
+  assert.deepEqual(mixed.batch.members, []);
 });
 
 test("untriggered parents cannot hide applicable children and a new observation reopens the scoped work", async t => {

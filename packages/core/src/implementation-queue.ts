@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
+import { workLeaseView } from "./work-lease.js";
 import { canonicalSha256, parseStrictInstant } from "../../protocol/src/index.js";
 import type { WorkRecord } from "../../protocol/src/index.js";
-import type { WorkspaceState } from "./workspace.js";
+import { closureReady, type WorkspaceState } from "./workspace.js";
 import { hostObject, hostText } from "./host-capabilities.js";
 import { minutesById, parseDecisionAddress } from "./minutes.js";
 import { workContent } from "./work-content.js";
 import { storedRelations } from "./work-relations.js";
 import { conditionUntriggered, implementationReady, initiativeValidationProblem, isConditionLabel, verificationOnly, workflowStatus } from "./work-validation.js";
 
-type Action = "closed" | "review" | "review-legacy" | "refresh-assessment" | "dispatch" | "in-flight" |
+type Action = "cancelled" | "inactive" | "review-closure" | "ready-to-close" | "closed" | "review" | "review-legacy" | "refresh-assessment" | "dispatch" | "in-flight" |
   "apply" | "blocked" | "condition-not-triggered" | "wait-for-children" | "await-init-validation" | "roll-up" | "validate";
 type Finding = "implemented" | "ready" | "blocked" | "condition-not-triggered" | "in-flight";
 interface Assessment {
   workId: string; revision: number; finding: Finding; evidence: string; reason: string; resumeWhen: string; basis: string;
 }
 interface Row {
-  id: string; key: string; title: string | null; parentId: string | null; revision: number; status: string; next: Action;
+  id: string; key: string; title: string | null; parentId: string | null; revision: number; status: string; closureReady: boolean; next: Action;
   prerequisites: readonly string[]; assessment?: Assessment;
 }
 interface Visit { row: Row; implemented: boolean }
@@ -119,17 +120,20 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
   const members: Member[] = [];
   const visited = new Set<string>();
   let terminalRoots = 0;
+  let cancelledRoots = 0;
   for (const root of grants.keys()) {
-    const terminal = ["done", "cancelled", "validated"].includes(workflowStatus(root));
+    const rootStatus = workflowStatus(root);
+    const terminal = rootStatus === "done" || rootStatus === "cancelled";
+    if (rootStatus === "cancelled") cancelledRoots++;
     if (terminal) terminalRoots++;
-    const validating = workflowStatus(root) === "pending-validate";
+    const validating = rootStatus === "pending-validate";
     const formalOpen = validating && !initiativeValidationProblem(state.work, root);
     function visit(work: WorkRecord, verification: boolean, skippedVerification = false): Visit {
       visited.add(work.id);
       const status = workflowStatus(work);
       const assessment = items.get(work.id);
       const row: Row = { id: work.id, key: work.externalKey, title: work.title ?? null, parentId: work.parentId, revision: work.revision,
-        status, next: "review", prerequisites: storedRelations(work).blockedBy ?? [], ...(assessment ? { assessment } : {}) };
+        status, closureReady: status === "validated" && closureReady(state, work), next: "review", prerequisites: storedRelations(work).blockedBy ?? [], ...(assessment ? { assessment } : {}) };
       const dormant = conditionUntriggered(state.work, work);
       const descendants = (children.get(work.id) ?? []).map(child => ({ verification: verificationOnly(work, child), child }));
       const delivery = descendants.map(({ child, verification: only }) => ({ only, result: visit(child, verification || only, skippedVerification || (dormant && only)) })).filter(d => !d.only);
@@ -139,7 +143,11 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
         !content.allocations.some(a => a.workId === work.id && a.requirementId === requirement.id && a.version === requirement.version && a.responsibility === "implementation"));
       const terminalItem = ["done", "validated", "cancelled"].includes(status);
       const activeCondition = work.labels?.some(isConditionLabel);
-      if (terminal || terminalItem) row.next = "closed";
+      if (status === "done") row.next = "closed";
+      else if (status === "cancelled") row.next = "cancelled";
+      else if (terminal) row.next = dormant || skippedVerification ? "condition-not-triggered" : "inactive";
+      else if (status === "validated") row.next = row.closureReady ? "ready-to-close" : "review-closure";
+      else if (rootStatus === "validated" && dormant && !assessment) row.next = "condition-not-triggered";
       else if (skippedVerification) row.next = "condition-not-triggered";
       else if (verification && !formalOpen) row.next = "await-init-validation";
       else if (assessment && assessment.revision !== work.revision) row.next = "refresh-assessment";
@@ -184,12 +192,49 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
     observed <= parseStrictInstant(new Date().toISOString()) && state.work.every(row => !visited.has(row.id) || parseStrictInstant(row.updatedAt) <= observed));
   const actions = new Set(rows.map(row => row.next));
   const outstanding = execution && (execution.inFlight.length > 0 || execution.unreceived.length > 0);
-  const unfinished = ["review", "review-legacy", "refresh-assessment", "dispatch", "in-flight", "apply", "roll-up", "validate"] as const;
+  const unfinished = ["review-closure", "ready-to-close", "review", "review-legacy", "refresh-assessment", "dispatch", "in-flight", "apply", "roll-up", "validate"] as const;
   let outcome = "continue";
   if (!outstanding && currentExecution && !unfinished.some(action => actions.has(action))) {
-    if (terminalRoots === grants.size) outcome = "completed";
-    else if (actions.has("blocked")) outcome = "all-applicable-blocked";
+    if (terminalRoots === grants.size) {
+      outcome = cancelledRoots === 0 ? "completed" : cancelledRoots === grants.size ? "cancelled" : "completed-with-cancellations";
+    } else if (actions.has("blocked")) outcome = "all-applicable-blocked";
   }
   return { outcome, canStop: outcome !== "continue", scopeDigest, currentExecution, execution, initiatives: [...grants].map(([root, authority]) => ({ id: root.id, key: root.externalKey, authority: [...authority] })),
     rows, batch: { schemaVersion: "tcrn.work-batch.v1", members } };
+}
+
+// Invoked by the controller at project entry or after a related handoff. The host
+// keeps acknowledgement keys, so this read-only path never writes a reminder log.
+export async function queueReminder(value: unknown, load: () => Promise<{ state: WorkspaceState; scope: unknown }>, observations: unknown) {
+  const input = hostObject(value, "queue reminder", ["enabled", "event", "projectId", "seen", "ownerDecisions"]);
+  if (input.enabled !== true) return { reminders: [] };
+  if (input.event !== "project-entry" && input.event !== "handoff") throw new Error("unsupported reminder event");
+  const projectId = text(input.projectId, "projectId");
+  const seen = new Set(list(input.seen, "seen").map(key => text(key, "acknowledgement")));
+  const decisions = new Set(list(input.ownerDecisions ?? [], "ownerDecisions").map(id => text(id, "decision work ID")));
+  const { state, scope } = await load();
+  const work = state.work.filter(row => row.projectId === projectId);
+  const queue = reconcileImplementationQueue({ ...state, work }, scope, observations);
+  const now = new Date().toISOString();
+  if (!queue.currentExecution || !queue.execution || queue.execution.inFlight.length || queue.execution.unreceived.length ||
+      queue.rows.some(row => row.assessment?.finding === "in-flight" || workLeaseView(state, row.id, now)?.active)) return { reminders: [] };
+  const groups = new Map<string, Row[]>();
+  for (const row of queue.rows) {
+    const owner = decisions.has(row.id) && row.next === "blocked" && row.assessment?.finding === "blocked";
+    if (!owner && (row.status === "planned" || !["ready-to-close", "dispatch", "validate", "apply"].includes(row.next))) continue;
+    const group = owner ? row.id : row.next;
+    const rows = groups.get(group) ?? [];
+    rows.push(row);
+    groups.set(group, rows);
+  }
+  const reminders = [];
+  for (const rows of groups.values()) {
+    const row = rows[0]!;
+    const owner = row.next === "blocked";
+    const question = owner ? row.assessment!.resumeWhen : null;
+    const revisions = rows.map(item => [item.id, item.revision]).sort();
+    const key = canonicalSha256({ library: state.metadata.workspaceId, projectId, revisions, action: row.next, question });
+    if (!seen.has(key)) reminders.push({ key, workId: row.id, count: rows.length, next: row.next, audience: owner ? "owner" : "model", question });
+  }
+  return { reminders };
 }

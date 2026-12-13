@@ -1,7 +1,7 @@
 import { codexWorkerArguments, observedCodexCapacity, observedCodexUsage, observedHooks } from "../../core/src/codex-dispatch-input.js";
 import { armBatchRun, advanceBatchRun, batchRunStatus, registerBatchReceipt } from "../../core/src/codex-batch-run.js";
 import { prepareCodexBatch } from "../../core/src/codex-batch-prepare.js";
-import { reconcileImplementationQueue } from "../../core/src/implementation-queue.js";
+import { queueReminder, reconcileImplementationQueue } from "../../core/src/implementation-queue.js";
 import { planImplementationBatch } from "../../core/src/implementation-batch.js";
 import { isCodexNativeSpawn } from "../../core/src/native-tool-evidence.js";
 import { recordCodexPeerBatch, normalizeCodexPeerBatch, normalizeCodexPeerBatchForEnrolledRole } from "../../core/src/codex-peer-batch.js";
@@ -132,8 +132,14 @@ export async function runNativeToolCommand(command: string, values: Readonly<Rec
     return json(await resolveCodexPollingPolicy(context.home ?? deviceHome(), process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"]));
   }
   if (command === "execution-queue-reconcile") {
-    const workspace = await context.resolveWorkspace(values.workspace!);
     const assessments = values.assessments === undefined ? {} : await input(values.assessments);
+    if (assessments && typeof assessments === "object" && "reminder" in assessments) {
+      const { reminder, ...observations } = assessments;
+      return json(await queueReminder(reminder, async () => ({
+        state: (await context.resolveWorkspace(values.workspace!)).state, scope: await input(values.scope!),
+      }), observations));
+    }
+    const workspace = await context.resolveWorkspace(values.workspace!);
     return json(reconcileImplementationQueue(workspace.state, await input(values.scope!), assessments));
   }
   if (command === "execution-batch-plan") return json(planImplementationBatch(await input(values["from-file"]!)));

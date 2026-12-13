@@ -404,13 +404,14 @@ test("INIT-004: validation requires candidate-bound typed Owner visual evidence 
   assert.deepEqual([receipt.schemaVersion, receipt.workspaceId, receipt.actorId, receipt.actorSource, receipt.surface, receipt.surfaceSource, receipt.operation], ["atelier.activity-receipt.v1", (await cli(["status", "--workspace", fixture.workspace], fixture.deviceEnv)).workspaceId, actor, "portal-invocation-context", "atelier", "portal-write-context", "work.updated"]);
   assert.equal(receipt.reasonCode, "WORKSPACE_COMMAND_COMPLETED");
   assert.match(receipt.receiptDigest, /^[a-f0-9]{64}$/u);
-  assert.deepEqual([receipt.before.id, receipt.before.status, receipt.before.revision, receipt.after.id, receipt.after.status, receipt.after.revision], [story.id, work.record.status, validated.body.evidence.revision, story.id, "done", validated.body.record.revision]);
+  assert.deepEqual([receipt.before.id, receipt.before.status, receipt.before.revision, receipt.after.id, receipt.after.status, receipt.after.revision], [story.id, work.record.status, validated.body.evidence.revision, story.id, "validated", validated.body.record.revision]);
   assert.ok(receipt.event.id && receipt.event.eventHash && receipt.event.payloadHash && receipt.event.streamId);
   const readback = await request(url, `/api/work/content?id=${encodeURIComponent(story.id)}`, readOptions(boot.token));
   const persisted = readback.body.content.evidence.find(entry => entry.acceptanceId === "A-VISUAL");
   assert.deepEqual([readback.body.record.status, persisted.codeVersion, persisted.acceptanceVersion, persisted.kind, persisted.outcome], ["validated", candidate, 1, "owner-visual", "satisfied"]);
   const activity = await request(url, `/api/activity?q=${encodeURIComponent(story.id)}`, readOptions(boot.token));
   const actual = activity.body.records.find((event) => event.id === receipt.event.id);
+  assert.equal(actual?.payload.record.status, "done", "the original event retains its physical storage state");
   assert.deepEqual(actual?.atelierReceipt, receipt, "activity carries the same retained receipt for the exact event identity");
   const original = activity.body.records.find((event) => event.payload?.operation === "work.created" && event.payload?.record?.id === story.id);
   assert.ok(original && !Object.hasOwn(original, "atelierReceipt"), "older raw events remain separate when they have no retained write receipt");

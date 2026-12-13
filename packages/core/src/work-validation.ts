@@ -82,6 +82,7 @@ export function validationDispatchProblem(work: readonly WorkRecord[], item: Wor
     if (status !== "pending-validate") return "formal validation requires pending-validate work";
     return initiativeValidationProblem(work, item);
   }
+  if (status === "validated" && (action === "implementation" || action === undefined)) return "implementation is already validated";
   if (status === "pending-validate" && (action === "implementation" || action === undefined)) return "implementation is already pending validation";
   return null;
 }
