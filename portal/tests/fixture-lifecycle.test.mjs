@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { browserResources, launchBrowser } from "./portal-support.mjs";
 import { portalFixture } from "./helpers/portal-fixture.mjs";
 
 const url = "http://127.0.0.1:12345";
@@ -132,4 +133,21 @@ test("fixture cleanup escalates when a child ignores SIGTERM", { skip: process.p
   await fixture.cleanup();
   assert.equal(child.signalCode, "SIGKILL");
   await missing(fixture.base);
+});
+
+test("browser teardown owns a pending launch and continues after a cleanup failure", async () => {
+  const hooks = [];
+  const context = { after: hook => hooks.push(hook) };
+  const events = [];
+  const pending = Promise.withResolvers();
+  browserResources(context).defer(() => { events.push("server"); });
+  const browser = launchBrowser(context, { launch: () => pending.promise });
+  browserResources(context).defer(() => { throw new Error("context close failed"); });
+  assert.equal(hooks.length, 1);
+  const cleanup = hooks[0]();
+  pending.resolve({ close: async () => { events.push("browser"); } });
+  await browser;
+  await assert.rejects(cleanup, /context close failed/u);
+  assert.deepEqual(events, ["browser", "server"]);
+  assert.throws(() => launchBrowser(context, { launch: assert.fail }), /already cleaned up/u);
 });
