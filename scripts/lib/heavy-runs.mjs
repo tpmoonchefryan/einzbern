@@ -21,7 +21,7 @@
 // never end.
 // A token whose slot file no longer carries it, or whose holder is provably dead, is ignored.
 //
-// A run that has to wait says so on stderr, once and again whenever the holders change: one JSON
+// A run that has to wait says so on stderr, on changes and every 30 seconds: one JSON
 // line naming each holder's slot file, pid, command and since when. It waits as long as it takes
 // unless its caller gave a timeout (HEAVY_SLOT_TIMEOUT).
 //
@@ -31,7 +31,8 @@
 
 import { MACHINE_SETTINGS_SCHEMA_VERSION, acquireMemoryBudget, readMemoryPolicy, resolveMemoryDirectory, supportsMachineSettingsSchema } from "./memory-budget.mjs";
 import { dirname } from "node:path";
-import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -62,6 +63,13 @@ const TOKEN = /^[a-f0-9]{32}$/u;
 // EINZBERN_HEAVY_SLOT: the holder's token, a colon, and the slot file it holds.
 const SLOT_VALUE = /^([a-f0-9]{32}):(.+)$/su;
 const WAIT_CEILING_MS = 200;
+const PROGRESS_MS = 30_000;
+const COMMANDS = new Set(["test", "verify-p1", "gates-run", "verify:portal", "release finish", "ci:light-tests", "portal:test"]);
+
+function projectTag(projectId) {
+  if (typeof projectId !== "string" || !projectId.trim()) return null;
+  return createHash("sha256").update(projectId).digest("hex").slice(0, 12);
+}
 
 export class HeavyRunsError extends Error {
   constructor(reasonCode, message, details = {}) {
@@ -145,7 +153,9 @@ function parseOwner(text) {
       typeof value.createdAt !== "string" || !Number.isFinite(Date.parse(value.createdAt))) {
       return null;
     }
-    return { pid: value.pid, token: value.token, hostname: value.hostname, createdAt: value.createdAt, command: typeof value.command === "string" ? value.command : null };
+    return { pid: value.pid, token: value.token, hostname: value.hostname, createdAt: new Date(value.createdAt).toISOString(),
+      command: COMMANDS.has(value.command) ? value.command : null,
+      project: typeof value.project === "string" && /^[a-f0-9]{12}$/u.test(value.project) ? value.project : null };
   } catch {
     return null;
   }
@@ -262,12 +272,6 @@ function holdSlot(env, slot, path, token, content) {
   return Object.freeze({ held: true, inherited: false, slot, path, token, release });
 }
 
-function delay(milliseconds) {
-  return new Promise((resolveDelay) => {
-    setTimeout(resolveDelay, Math.max(0, milliseconds));
-  });
-}
-
 /**
  * Take a heavy-run slot for `command` (gates-run, test, verify-p1, verify:portal, release finish), waiting
  * while every slot is held. Returns the slot, whose release() frees it and takes EINZBERN_HEAVY_SLOT
@@ -277,59 +281,130 @@ function delay(milliseconds) {
  * every process started from here inherits it). `timeoutMs` bounds the wait (HEAVY_SLOT_TIMEOUT);
  * omitted, the run waits until a slot is free.
  */
-async function acquireCountSlot({ command, timeoutMs, env = process.env, home = homedir(), stderr = process.stderr, processAlive = defaultProcessAlive } = {}) {
+async function acquireCountSlot({ command, projectId, signal, timeoutMs, env = process.env, home = homedir(), stderr = process.stderr, processAlive = defaultProcessAlive } = {}) {
   if (typeof command !== "string" || command.length === 0) fail("HEAVY_SLOT_OPTIONS_INVALID", "a heavy run names its command");
   if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) fail("HEAVY_SLOT_OPTIONS_INVALID", "timeoutMs must be a whole number of milliseconds");
+  signal?.throwIfAborted();
   const inherited = inheritedSlot(env, processAlive);
   if (inherited !== null) {
     return Object.freeze({ held: false, inherited: true, slot: null, path: inherited.path, token: inherited.token, release() {} });
   }
-  const limit = maxConcurrentHeavyRuns(env, home);
   const requestedDirectory = heavyLockDirectory(env, home);
   const deviceHome = deviceDirectory(env, home);
-  const directory = readMemoryPolicy(deviceHome)?.enabled ? resolveMemoryDirectory(deviceHome, requestedDirectory) : requestedDirectory;
-  mkdirSync(directory, { recursive: true });
+  let previousDirectory;
   const token = randomBytes(16).toString("hex");
-  const content = `${JSON.stringify({ schemaVersion: LOCK_SCHEMA_VERSION, pid: process.pid, token, hostname: hostname(), createdAt: new Date().toISOString(), command })}\n`;
-  const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+  const project = projectTag(projectId);
+  const started = performance.now();
   let reported = null;
+  let nextReport = 0;
   let wait = 5;
   for (;;) {
-    for (let slot = 1; slot <= limit; slot += 1) {
-      const path = heavySlotPath(directory, slot);
-      if (createExclusive(path, content)) return holdSlot(env, slot, path, token, content);
+    signal?.throwIfAborted();
+    // A queued process is not yet a holder. Stamp each attempt, not the start of the queue.
+    const content = `${JSON.stringify({ schemaVersion: LOCK_SCHEMA_VERSION, pid: process.pid, token, hostname: hostname(),
+      createdAt: new Date().toISOString(), command: COMMANDS.has(command) ? command : null, project: project ?? undefined })}\n`;
+    const limit = maxConcurrentHeavyRuns(env, home);
+    const directory = readMemoryPolicy(deviceHome)?.enabled ? resolveMemoryDirectory(deviceHome, requestedDirectory) : requestedDirectory;
+    if (directory !== previousDirectory) {
+      mkdirSync(directory, { recursive: true });
+      previousDirectory = directory;
     }
     const holders = [];
-    let freed = false;
-    for (let slot = 1; slot <= limit; slot += 1) {
+    let vacancy;
+    // A lower cap does not revoke existing holders, including those above the new range.
+    for (let slot = 1; slot <= HEAVY_RUNS_MAX; slot += 1) {
       const path = heavySlotPath(directory, slot);
       const held = readOwner(path);
       if (held === null || (provablyDead(held.owner, processAlive) && reclaim(path, held.text, content, processAlive))) {
-        freed = true;
+        if (slot <= limit) vacancy ??= slot;
         continue;
       }
-      holders.push({ slot: basename(path), pid: held.owner?.pid ?? null, command: held.owner?.command ?? null, since: held.owner?.createdAt ?? null });
+      holders.push({ slot: basename(path), pid: held.owner?.pid ?? null, command: held.owner?.command ?? null, since: held.owner?.createdAt ?? null, project: held.owner?.project ?? null });
     }
-    if (freed) continue;
-    const seen = JSON.stringify(holders);
-    if (seen !== reported) {
-      reported = seen;
-      stderr.write(`${JSON.stringify({ reasonCode: "HEAVY_SLOT_WAITING", command, slots: limit, holders })}\n`);
+    signal?.throwIfAborted();
+    if (holders.length < limit && vacancy !== undefined) {
+      const path = heavySlotPath(directory, vacancy);
+      // Contenders compete for the same first vacancy. A loser must recount before trying another.
+      if (createExclusive(path, content)) {
+        const claim = holdSlot(env, vacancy, path, token, content);
+        let admitted = false;
+        try {
+          admitted = withinCurrentLimit(claim, env, home);
+          if (admitted) return claim;
+        } finally {
+          if (!admitted) claim.release();
+        }
+      }
     }
-    if (deadline !== undefined && Date.now() >= deadline) fail("HEAVY_SLOT_TIMEOUT", `all ${limit} heavy-run slots are held`, { slots: limit, holders });
-    await delay(Math.min(wait + Math.floor(Math.random() * wait), deadline === undefined ? WAIT_CEILING_MS : deadline - Date.now()));
+    const seen = JSON.stringify([limit, holders]);
+    const waitedMs = Math.floor(performance.now() - started);
+    const expired = timeoutMs !== undefined && waitedMs >= timeoutMs;
+    if (seen !== reported || waitedMs >= nextReport || expired) {
+      const now = Date.now();
+      const details = {
+        command: COMMANDS.has(command) ? command : null, project, slots: limit, waitedMs,
+        cancel: signal ? "AbortSignal" : "Ctrl+C",
+        holders: holders.map(holder => ({
+          ...holder, heldMs: holder.since === null ? null : Math.max(0, now - Date.parse(holder.since)),
+        })),
+      };
+      if (seen !== reported || waitedMs >= nextReport) {
+        reported = seen;
+        nextReport = waitedMs + PROGRESS_MS;
+        stderr.write(`${JSON.stringify({ reasonCode: "HEAVY_SLOT_WAITING", ...details })}\n`);
+      }
+      if (expired) fail("HEAVY_SLOT_TIMEOUT", `all ${limit} heavy-run slots are held`, details);
+    }
+    const remaining = timeoutMs === undefined ? WAIT_CEILING_MS : timeoutMs - waitedMs;
+    await delay(Math.min(wait + Math.floor(Math.random() * wait), remaining), undefined, { signal });
     wait = Math.min(wait * 2, WAIT_CEILING_MS);
   }
 }
 
+// Count even partially written owners. Only the normal acquisition loop may reclaim dead slots.
+function withinCurrentLimit(claim, env, home) {
+  const directory = dirname(claim.path);
+  let count = 0;
+  for (let slot = 1; slot <= HEAVY_RUNS_MAX; slot += 1) {
+    const held = readOwner(heavySlotPath(directory, slot));
+    if (slot === claim.slot && held?.owner?.token !== claim.token) return false;
+    if (held !== null) count += 1;
+  }
+  const limit = maxConcurrentHeavyRuns(env, home);
+  return claim.slot <= limit && count <= limit;
+}
+
 /** Memory admission is additional to, and cannot raise, the existing heavy-run cap. */
 export async function acquireHeavySlot(options = {}) {
-  const slot = await acquireCountSlot(options);
   const env = options.env ?? process.env;
-  let memory;
-  try {
-    memory = await acquireMemoryBudget({ deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command, env, timeoutMs: options.timeoutMs ?? 0 });
-  } catch (error) { slot.release(); throw error; }
-  if (memory === null) return slot;
-  return Object.freeze({ ...slot, memory, release() { memory.release(); slot.release(); } });
+  const started = performance.now();
+  let remaining = options.timeoutMs;
+  for (;;) {
+    const slot = await acquireCountSlot({ ...options, timeoutMs: remaining });
+    let memory;
+    let admitted = false;
+    try {
+      options.signal?.throwIfAborted();
+      memory = await acquireMemoryBudget({
+        deviceHome: deviceDirectory(env, options.home), directory: dirname(slot.path), command: options.command,
+        env, timeoutMs: options.timeoutMs === undefined ? 0 : Math.max(0, options.timeoutMs - Math.floor(performance.now() - started)), signal: options.signal, stderr: options.stderr,
+      });
+      options.signal?.throwIfAborted();
+      // Memory admission can wait while the device limit changes.
+      admitted = slot.inherited || withinCurrentLimit(slot, env, options.home);
+      if (admitted) {
+        if (memory === null) return slot;
+        return Object.freeze({ ...slot, memory, release() { memory.release(); slot.release(); } });
+      }
+    } finally {
+      if (!admitted) {
+        try { memory?.release(); } finally { slot.release(); }
+      }
+    }
+    if (options.timeoutMs !== undefined) {
+      remaining = options.timeoutMs - Math.floor(performance.now() - started);
+      if (remaining <= 0) fail("HEAVY_SLOT_TIMEOUT", "heavy-run capacity changed during admission");
+    }
+    await delay(5, undefined, { signal: options.signal });
+  }
 }

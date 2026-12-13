@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { localeMenu } from "../atelier/copy.mjs";
-import { TEST_ACTOR, cli, readBoot, request, rm, scratch, startPortal } from "./portal-support.mjs";
+import { TEST_ACTOR, cli, readBoot, request, browserScratch, launchBrowser, startPortal } from "./portal-support.mjs";
 
 let chromium;
 try {
@@ -70,8 +70,7 @@ function recordTraffic(page, prefix) {
 }
 
 async function seed(t, prefix) {
-  const fixture = await scratch("atelier-shell-scope-", primaryName);
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "atelier-shell-scope-", primaryName);
   const engine = (command, ...args) => cli([command, "--workspace", fixture.workspace, ...args], fixture.deviceEnv);
   const project = await engine("project-create", "--external-key", "SHELL-BETA", "--name", secondaryName, "--at", at);
   const betaRoot = join(fixture.base, "beta");
@@ -116,12 +115,9 @@ test("a rebuilt Atelier preserves preferences and follows only a confirmed libra
   skip: !chromium,
   timeout: 100_000,
 }, async (t) => {
-  const fixture = await scratch("atelier-upgrade-selection-", "UPGRADE-SELECTION");
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "atelier-upgrade-selection-", "UPGRADE-SELECTION");
   const portal = await startPortal(fixture);
-  t.after(() => portal.child.kill());
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium, { headless: true });
   const page = await browser.newPage({ locale: "ja", colorScheme: "light" });
   page.setDefaultTimeout(22_000);
   await page.addInitScript(() => {
@@ -195,10 +191,10 @@ test("Atelier applies board defaults, remembered choices, and real shell state t
   timeout: 210_000,
 }, async (t) => {
   const { fixture, beta, alphaWork, betaWork } = await seed(t, "working-directory");
-  const browser = await chromium.launch({ headless: true });
+  const portal = await startPortal({ ...fixture, library: null, cwd: fixture.proseRoot });
+  const browser = await launchBrowser(t, chromium, { headless: true });
   const context = await browser.newContext({ locale: "en-US", colorScheme: "light",
     viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-  const portal = await startPortal({ ...fixture, library: null, cwd: fixture.proseRoot });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const traffic = recordTraffic(page, "working-directory");
@@ -210,8 +206,6 @@ test("Atelier applies board defaults, remembered choices, and real shell state t
     await traffic.retain();
     await writeEvidence("working-directory-portal.json", { startup: portal.listening, stdout: portalStdout, stderr: portalStderr });
   });
-  t.after(() => browser.close());
-  t.after(() => portal.child.kill());
 
   const overview = await nextPending(page, () => page.goto(portal.url), null);
   assert.equal(overview.counts.workValidation, 2);
@@ -348,9 +342,7 @@ test("a new explicitly launched Atelier also reads the whole library on Overview
 }, async (t) => {
   const { fixture } = await seed(t, "explicit-library");
   const portal = await startPortal(fixture);
-  t.after(() => portal.child.kill());
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium, { headless: true });
   const page = await browser.newPage({ locale: "en-US" });
   page.setDefaultTimeout(15_000);
   const traffic = recordTraffic(page, "explicit-library");
@@ -368,11 +360,8 @@ test("STORY-063: selected registration actions explain their disabled reasons in
   const { fixture, beta } = await seed(t, "story-063-registration-reasons");
   const betaRoot = join(fixture.base, "beta");
   const portal = await startPortal({ ...fixture, library: null, cwd: fixture.proseRoot });
-  t.after(() => portal.child.kill());
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium, { headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   const traffic = recordTraffic(page, "story-063-registration-reasons");
@@ -499,12 +488,9 @@ test("the mobile navigation sheet keeps the group control and pin independently 
   skip: !chromium,
   timeout: 60_000,
 }, async (t) => {
-  const fixture = await scratch("atelier-narrow-navigation-", "ATELIER-VISUAL");
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "atelier-narrow-navigation-", "ATELIER-VISUAL");
   const portal = await startPortal(fixture);
-  t.after(() => portal.child.kill());
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium, { headless: true });
   const page = await browser.newPage({ viewport: { width: 390, height: 900 }, locale: "en-US" });
   page.setDefaultTimeout(10_000);
   await page.goto(portal.url + "#/work");
@@ -540,12 +526,9 @@ test("Repair-06 modal widths and unregister cancellation preserve the registrati
   skip: !chromium,
   timeout: 210_000,
 }, async (t) => {
-  const fixture = await scratch("atelier-repair06-modal-", "ATELIER-REPAIR06-MODAL");
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "atelier-repair06-modal-", "ATELIER-REPAIR06-MODAL");
   const portal = await startPortal(fixture);
-  t.after(() => portal.child.kill());
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium, { headless: true });
 
   const widthByDialog = {
     "08-03": 460,

@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { availableParallelism, hostname, totalmem } from "node:os";
 import { basename, isAbsolute, join, resolve, dirname } from "node:path";
@@ -309,16 +310,23 @@ function observe(state, table) {
   }
 }
 
-export async function acquireMemoryBudget({ deviceHome, directory, command, env = process.env, sample = sampleMemory, processes = processTable, timeoutMs = 0 } = {}) {
+export async function acquireMemoryBudget({ deviceHome, directory, command, env = process.env, sample = sampleMemory, processes = processTable, timeoutMs = 0, signal, stderr = process.stderr } = {}) {
   const inherited = leaseReference(env);
-  const localPolicy = inherited ? null : readMemoryPolicy(deviceHome);
-  if (!inherited && !localPolicy?.enabled) return null;
-  if (!inherited) directory = resolveMemoryDirectory(deviceHome, directory);
+  const requestedDirectory = directory;
   if (inherited && inherited.directory !== directory) fail("MEMORY_DOMAIN_MISMATCH");
   const token = randomBytes(16).toString("hex");
-  const started = Date.now();
-  let admitted;
+  if (!integer(timeoutMs)) fail("MEMORY_WAIT_OPTIONS_INVALID");
+  const started = performance.now();
+  let admitted, waitingFor;
   for (;;) {
+    if (signal?.aborted) fail("MEMORY_WAIT_CANCELLED");
+    // A queued root has no reservation. Each retry uses the current device policy.
+    // Descendants remain inside the domain and limits of their admitted parent.
+    const localPolicy = inherited ? null : readMemoryPolicy(deviceHome);
+    if (!inherited) {
+      if (!localPolicy?.enabled) return null;
+      directory = resolveMemoryDirectory(deviceHome, requestedDirectory);
+    }
     try {
       admitted = stateTransaction(directory, state => {
         const table = processes();
@@ -337,24 +345,46 @@ export async function acquireMemoryBudget({ deviceHome, directory, command, env 
           if (["node:test-controller", "portal:test", "gate:node-test"].includes(parent.command)) fail("MEMORY_NESTED_WORKER_UNSUPPORTED");
           // One executing child per parent envelope; grandchildren subdivide that child's envelope.
           if (state.leases.some(row => row.parentToken === parent.token)) fail("MEMORY_BUDGET_BUSY");
+          checkOutstanding(state, snapshot, policy);
           const available = parent.bytes - parent.policy.fixedMiB * MiB;
           const workers = Math.min(parent.workers, policy.maxWorkers, snapshot.cpuParallelism ?? policy.maxWorkers, Math.floor((available - policy.fixedMiB * MiB) / (policy.workerMiB * MiB)));
           if (workers < 1) fail("MEMORY_BUDGET_INSUFFICIENT");
           plan = { workers, bytes: (policy.fixedMiB + workers * policy.workerMiB) * MiB };
         } else {
-          if (state.leases.some(row => row.parentToken === null && row.residentBytes === null)) fail("MEMORY_LEASE_OWNER_UNKNOWN");
-          if (state.leases.some(row => row.parentToken === null && JSON.stringify(row.domainPolicy) !== JSON.stringify(domainPolicy))) fail("MEMORY_DOMAIN_POLICY_CONFLICT");
-          plan = planMemory(policy, snapshot, state.leases.filter(row => row.parentToken === null).map(row => ({ bytes: row.bytes, residentBytes: row.creditBytes })));
+          const roots = state.leases.filter(row => row.parentToken === null);
+          if (roots.some(row => row.residentBytes === null)) fail("MEMORY_LEASE_OWNER_UNKNOWN");
+          if (roots.some(row => JSON.stringify(row.domainPolicy) !== JSON.stringify(domainPolicy))) fail("MEMORY_DOMAIN_POLICY_CONFLICT");
+          // Child controllers spend their root's workers. Missing CPU telemetry
+          // preserves single-root behavior but cannot justify another root.
+          const committed = roots.reduce((total, row) => total + row.workers, 0);
+          const ceiling = Math.min(domainPolicy.maxWorkers, snapshot.cpuParallelism ?? (roots.length ? 0 : domainPolicy.maxWorkers));
+          const maxWorkers = Math.max(0, Math.min(policy.maxWorkers, ceiling - committed));
+          plan = planMemory({ ...policy, maxWorkers }, snapshot, roots.map(row => ({ bytes: row.bytes, residentBytes: row.creditBytes })));
           if (!plan.workers) fail(plan.reasonCode, plan);
-          if (state.leases.some(row => row.parentToken === null && treeRows(table, row.owner)?.some(p => p.pid === process.pid))) fail("MEMORY_PARENT_CONTEXT_REQUIRED");
+          if (roots.some(row => treeRows(table, row.owner)?.some(p => p.pid === process.pid))) fail("MEMORY_PARENT_CONTEXT_REQUIRED");
         }
         const lease = { token, parentToken: parent?.token ?? null, command, owner: { pid: owner.pid, started: owner.started }, bytes: plan.bytes, workers: plan.workers, policy, domainPolicy, startedAt: Date.now(), residentBytes: owner.rss, creditBytes: null, peakObservedBytes: owner.rss, observedProcesses: [{ pid: owner.pid, started: owner.started }] };
+        if (signal?.aborted) fail("MEMORY_WAIT_CANCELLED");
+        if (!parent && JSON.stringify(readMemoryPolicy(deviceHome)) !== JSON.stringify(domainPolicy)) {
+          fail("MEMORY_DOMAIN_POLICY_CONFLICT");
+        }
         state.leases.push(lease); return lease;
       });
       break;
     } catch (error) {
-      if (!["MEMORY_BUDGET_BUSY", "MEMORY_BUDGET_INSUFFICIENT", "MEMORY_PRESSURE_HIGH"].includes(error.reasonCode) || Date.now() - started >= timeoutMs) throw error;
-      await new Promise(resolve => setTimeout(resolve, 100));
+      const elapsedMs = Math.floor(performance.now() - started);
+      if (!(error instanceof MemoryBudgetError) || !["MEMORY_BUDGET_BUSY", "MEMORY_BUDGET_INSUFFICIENT", "MEMORY_PRESSURE_HIGH", "MEMORY_HEADROOM_DECREASED"].includes(error.reasonCode) || elapsedMs >= timeoutMs) throw error;
+      if (waitingFor !== error.reasonCode) {
+        waitingFor = error.reasonCode;
+        stderr.write(`${JSON.stringify({ reasonCode: "MEMORY_BUDGET_WAITING", cause: waitingFor, elapsedMs, timeoutMs })}\n`);
+      }
+      try {
+        await delay(Math.min(100, timeoutMs - elapsedMs), undefined, { signal });
+      } catch (cause) {
+        if (signal?.aborted) fail("MEMORY_WAIT_CANCELLED");
+        throw cause;
+      }
+      if (performance.now() - started >= timeoutMs) throw error;
     }
   }
   const previous = env[MEMORY_LEASE_VARIABLE];

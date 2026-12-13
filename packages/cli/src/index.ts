@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isProjectArtifactBinding, resolveProjectArtifactBinding } from "../../core/src/portable-path.js";
-import { MEMORY_LEASE_VARIABLE } from "../../../scripts/lib/memory-budget.mjs";
+import { MEMORY_LEASE_VARIABLE, readMemoryPolicy } from "../../../scripts/lib/memory-budget.mjs";
 import { readWorkContentImpact } from "../../core/src/work-requirements.js";
 import { WORK_ACCEPTANCE_STAGES, WORK_OPENING_BY_KIND, WORK_OPENING_REUSE, workContent, workContentDraft, workContentMissing } from "../../core/src/work-content.js";
 import type { ContentWorkKind } from "../../core/src/work-content.js";
@@ -45,7 +45,7 @@ import { normalizedWorkGates } from "../../core/src/work-gates.js";
 import { declarationsFromInput, minutesReader, standBesideWarnings } from "../../core/src/minutes.js";
 import type { MinutesDecisionMetadata } from "../../core/src/minutes.js";
 import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
-import { acquireHeavySlot, HEAVY_SLOT_VARIABLE } from "../../../scripts/lib/heavy-runs.mjs";
+import { acquireHeavySlot, deviceDirectory, HEAVY_SLOT_VARIABLE, maxConcurrentHeavyRuns } from "../../../scripts/lib/heavy-runs.mjs";
 
 import {
   applyMachineSettingRemove,
@@ -1162,11 +1162,19 @@ async function withLocalGateExecution<T>(
   try {
     return await operation((plan, options) => {
       const holdForBatch = plan.release || !plan.gates.some(gate => gate.reuse !== undefined);
+      // A memory lease can rewrite Node argv. Only a verified proof may avoid admission.
+      const admissionPreservesInputs = () => {
+        if (holdForBatch || process.env[MEMORY_LEASE_VARIABLE] !== undefined ||
+            options.env?.[MEMORY_LEASE_VARIABLE] !== undefined) return false;
+        maxConcurrentHeavyRuns(); // Invalid device settings must still refuse a warm run.
+        return !readMemoryPolicy(deviceDirectory())?.enabled;
+      };
       return runGates(plan, {
         ...options,
+        admissionPreservesInputs,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
         admit: async () => {
-          const active = slot ?? await acquireHeavySlot({ command: "gates-run" });
+          const active = slot ?? await acquireHeavySlot({ command: "gates-run", ...(options.projectId ? { projectId: options.projectId } : {}) });
           if (holdForBatch) slot = active;
           return {
             env: {

@@ -27,6 +27,8 @@ export interface HeavySlot {
 }
 
 export interface HeavySlotOptions {
+  readonly projectId?: string;
+  readonly signal?: AbortSignal;
   readonly command: string;
   readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;

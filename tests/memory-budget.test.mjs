@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -259,4 +260,115 @@ const diagnostic=await readFile(join(home,'derived-cache','workspace-'+ '1'.repe
 } finally {lease.release()}
 `);
   assert.ok(output.includes("engine:format"));
+});
+
+test("root CPU reservations are shared across processes without charging nested workers twice", async t => {
+  const options = await fixture(t, policy({ budgetMiB: 8192, maxWorkers: 5 }));
+  const sample = () => ({ ...snapshot(), cpuParallelism: 3 });
+  const source = `
+    import { acquireMemoryBudget } from ${JSON.stringify(moduleUrl)};
+    const options = JSON.parse(process.argv[1]);
+    const sample = () => ({ ...options.telemetry, sampledAt: Date.now() });
+    const root = await acquireMemoryBudget({ ...options, sample });
+    const child = await acquireMemoryBudget({ ...options, sample });
+    console.log(root.workers, child.workers);
+    process.stdin.resume();
+    process.stdin.once("end", () => { child.release(); root.release(); });
+  `;
+  const holder = spawn(process.execPath, ["--input-type=module", "-e", source, JSON.stringify({ ...options, telemetry: sample() })]);
+  const done = new Promise(resolve => holder.once("close", resolve));
+  t.after(() => holder.stdin.end());
+  const ready = new Promise(resolve => holder.stdout.once("data", data => resolve(String(data).trim())));
+  assert.equal(await Promise.race([ready, done]), "3 2");
+  const contender = `
+    import { acquireMemoryBudget } from ${JSON.stringify(moduleUrl)};
+    const options = JSON.parse(process.argv[1]);
+    const sample = () => ({ ...options.telemetry, sampledAt: Date.now() });
+    try {
+      const lease = await acquireMemoryBudget({ ...options, sample });
+      console.log(lease.workers);
+      lease.release();
+    } catch (error) {
+      if (error.reasonCode !== "MEMORY_BUDGET_INSUFFICIENT") throw error;
+      console.log(0);
+    }
+  `;
+  for (const [cpuParallelism, workers] of [[3, 0], [undefined, 0], [4, 1], [8, 2]]) {
+    const telemetry = { ...snapshot(), cpuParallelism };
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", contender, JSON.stringify({ ...options, telemetry })], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), String(workers));
+  }
+  holder.stdin.end();
+  assert.equal(await done, 0);
+  const lease = await acquireMemoryBudget({ ...options, sample });
+  assert.equal(lease.workers, 3);
+  lease.release();
+});
+
+test("memory wait resamples pressure, reports only changed causes and omits command text", async t => {
+  const options = await fixture(t, policy({ maxUsedPercent: 100 }));
+  const events = [];
+  const stderr = { write(line) { events.push(JSON.parse(line)); } };
+  let attempts = 0;
+  const sample = () => {
+    attempts++;
+    if (attempts < 3) return { ...snapshot(), stallPercent: 10 };
+    if (attempts === 3) return { ...snapshot(), availableBytes: 1200 * MiB, cpuParallelism: 1 };
+    return { ...snapshot(), cpuParallelism: 1 };
+  };
+  const lease = await acquireMemoryBudget({ ...options, command: "private", sample, stderr, timeoutMs: 5000 });
+  assert.equal(lease.workers, 1);
+  lease.release();
+  assert.deepEqual(events.map(event => event.cause), ["MEMORY_PRESSURE_HIGH", "MEMORY_BUDGET_INSUFFICIENT"]);
+  assert.equal(events[0].reasonCode, "MEMORY_BUDGET_WAITING");
+  assert.ok(!JSON.stringify(events).includes("private"));
+});
+
+test("memory wait cancels before or during retry without publishing a lease", async t => {
+  const options = await fixture(t);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const stderr = { write() { setImmediate(() => controller.abort()); } };
+  const sample = () => ({ ...snapshot(), stallPercent: 10 });
+  await assert.rejects(acquireMemoryBudget({ ...options, sample, stderr }), code("MEMORY_PRESSURE_HIGH"));
+  await assert.rejects(acquireMemoryBudget({ ...options, sample, signal, stderr, timeoutMs: 5000 }), code("MEMORY_WAIT_CANCELLED"));
+  await assert.rejects(acquireMemoryBudget({ ...options, signal }), code("MEMORY_WAIT_CANCELLED"));
+  assert.equal(options.env[MEMORY_LEASE_VARIABLE], undefined);
+  const lease = await acquireMemoryBudget(options);
+  lease.release();
+});
+
+test("child admission checks current root headroom before handing out workers", async t => {
+  const options = await fixture(t, policy({ budgetMiB: 4096 }));
+  const root = await acquireMemoryBudget(options);
+  const sample = () => ({ ...snapshot(), availableBytes: 1700 * MiB });
+  await assert.rejects(acquireMemoryBudget({ ...options, sample }), code("MEMORY_HEADROOM_DECREASED"));
+  root.release();
+});
+
+test("a waiting root rechecks the worker and memory ceilings before reserving", async t => {
+  for (const change of [{ maxWorkers: 1 }, { budgetMiB: 384 }, { enabled: false }]) {
+    const options = await fixture(t);
+    const settings = join(options.deviceHome, "machine-settings.json");
+    let waiting = false;
+    const stderr = { write(line) {
+      assert.equal(JSON.parse(line).cause, "MEMORY_PRESSURE_HIGH");
+      writeFileSync(settings, JSON.stringify({
+        schemaVersion: "tcrn.machine-settings.v1",
+        values: { [MEMORY_POLICY_SETTING]: JSON.stringify(policy(change)) },
+      }));
+      waiting = true;
+    } };
+    const sample = () => waiting ? snapshot() : { ...snapshot(), stallPercent: 10 };
+    const lease = await acquireMemoryBudget({ ...options, sample, stderr, timeoutMs: 5000 });
+    assert.ok(waiting);
+    if (change.enabled === false) assert.equal(lease, null);
+    else {
+      assert.equal(lease.workers, 1);
+      assert.equal(lease.bytes, 384 * MiB);
+      lease.release();
+    }
+    assert.equal(options.env[MEMORY_LEASE_VARIABLE], undefined);
+  }
 });
