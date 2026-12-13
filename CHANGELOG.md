@@ -5,10 +5,6 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
-## 5.10.0
-
-Einzbern and Mana Orchestrate ship in lockstep at 5.10.0.
-
 ### Dependency security
 
 - Upgrade the portal test dependency `linkedom` to 0.18.13 so `css-select` 7.0.0
