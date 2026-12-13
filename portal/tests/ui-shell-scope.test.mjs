@@ -186,6 +186,70 @@ async function chooseProject(page, label, current = false) {
   await page.waitForFunction(() => document.activeElement === document.querySelector(".atelier-scope-switch button"));
 }
 
+test("an old scope error defers directory refresh until the registration switch settles", {
+  skip: !chromium,
+  timeout: 100_000,
+}, async (t) => {
+  const browser = await launchBrowser(t, chromium, { headless: true });
+  for (const trusted of [true, false]) {
+    const fixture = await browserScratch(t, "atelier-switch-", "SWITCH");
+    const portal = await startPortal(fixture);
+    const page = await browser.newPage({ locale: "en-US" });
+    page.setDefaultTimeout(15_000);
+    const traffic = recordTraffic(page, "switch-" + trusted);
+    // Observe the shell's passive effect, not just receipt of the HTTP error.
+    // Both Projects and the shell read status, and only the latter triggers a refresh.
+    const response = await page.request.get(new URL("/atelier/app.mjs", portal.url).href);
+    assert.equal(response.status(), 200);
+    const source = await response.text();
+    const marker = "const open = (target, id) =>";
+    assert.equal(source.split(marker).length - 1, 1, "expected one observer location after the scope change effect");
+    const observer = "useEffect(() => { if (scopeChanged && busy) window.scopeErrorObserved = true; });";
+    await page.route("**/atelier/app.mjs", (route) => route.fulfill({ response,
+      body: source.replace(marker, observer + "\n  " + marker) }));
+    await page.addInitScript((trusted) => {
+      localStorage.setItem("tcrn.workflow.portal.locale", "en");
+      const send = window.fetch.bind(window);
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      window.releaseConfirmation = release.resolve;
+      let switching = false;
+      window.directoryReads = 0;
+      window.fetch = async (path, options) => {
+        if (path === "/api/status" && !switching) await started.promise;
+        if (path === "/api/library") switching = true;
+        if (switching && path === "/api/libraries" && ++window.directoryReads === 1) {
+          const response = await send(path, options);
+          started.resolve();
+          await release.promise;
+          if (!trusted) return Response.json({ ...await response.json(),
+            catalogStatus: { ok: false, reasonCode: "UNTRUSTED" } });
+          return response;
+        }
+        return send(path, options);
+      };
+    }, trusted);
+    await page.goto(portal.url + "#/projects");
+    const button = (path) => page.locator(`[data-atelier-unregister-trigger="${path}"]`)
+      .locator("xpath=ancestor::*[@role='row'][1]").locator(".atelier-actions button").first();
+    await button(fixture.second.project).click();
+    await page.waitForFunction(() => window.scopeErrorObserved);
+    assert.ok(traffic.entries.some((entry) => entry.path === "/api/status" && entry.status === 409));
+    assert.equal(await page.evaluate(() => window.directoryReads), 1);
+    await page.evaluate(() => window.releaseConfirmation());
+    if (!trusted) {
+      // Rejected confirmation must resume refresh and offer a manual follow.
+      await page.getByRole("button", { name: "Follow current selection" }).click();
+    }
+    await button(fixture.second.project).and(page.locator(":disabled")).waitFor();
+    assert.equal(await button(fixture.proseRoot).isEnabled(), true);
+    assert.equal(traffic.entries.filter((entry) => entry.path === "/api/library").length, 1);
+    assert.deepEqual(traffic.errors, []);
+    await traffic.retain();
+    await page.close();
+  }
+});
+
 test("Atelier applies board defaults, remembered choices, and real shell state through the registered Portal", {
   skip: chromium ? false : "Playwright is not installed. Run with TCRN_PLAYWRIGHT_MODULE.",
   timeout: 210_000,
