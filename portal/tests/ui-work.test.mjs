@@ -5,7 +5,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
-import { CLI, TEST_ACTOR, cli, execFileAsync, readBoot, readOptions, request, rm, scratch, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
+import { CLI, TEST_ACTOR, cli, execFileAsync, readBoot, readOptions, request, browserResources, browserScratch, launchBrowser, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
 
 test("STORY-763: accepted work stays unfinished until closure is read back", async () => {
   const { WorkDot } = await import("../atelier/ui.mjs");
@@ -46,20 +46,11 @@ const EVIDENCE_DIRECTORY = process.env.TCRN_GATE_CONSISTENCY_EVIDENCE_DIR ?? nul
 test("INIT068: the rebuilt Work page shows the engine's opening guidance without enabling the policy", {
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
 }, async (t) => {
-  const fixture = await scratch("tcrn-opening-rules-ui-", "OPENING-RULES-UI");
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "tcrn-opening-rules-ui-", "OPENING-RULES-UI");
   const draft = await cli(["work-draft", "--workspace", fixture.workspace, "--project-id", fixture.projectId, "--kind", "Initiative"], fixture.deviceEnv);
-  const { child, url } = await startPortal(fixture);
-  t.after(async () => {
-    if (child.exitCode === null) {
-      const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
-      child.kill();
-      await exited;
-    }
-  });
-  const browser = await chromium.launch({ headless: true,
+  const { url } = await startPortal(fixture);
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const page = await browser.newPage({ locale: "en-US" });
   await page.goto(`${url}#/work`);
   await page.getByRole("button", { name: "Draft work", exact: true }).click();
@@ -156,7 +147,7 @@ async function fillReleaseDialog(dialog, fields) {
 test("AC-028: Overview shows every pending action kind in one browser round", {
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
 }, async (t) => {
-  const fixture = await scratch("tcrn-ac028-pending-kinds-", "AC028-PENDING-KINDS");
+  const fixture = await browserScratch(t, "tcrn-ac028-pending-kinds-", "AC028-PENDING-KINDS");
   const common = ["--workspace", fixture.workspace, "--project-id", fixture.projectId, "--actor", TEST_ACTOR];
   const initiative = await cli(["work-create", ...common, "--at", "2026-12-03T10:00:00Z", "--external-key", "AC028-INIT",
     "--kind", "Initiative", "--title", "AC-028 pending action fixture"], fixture.deviceEnv);
@@ -168,11 +159,7 @@ test("AC-028: Overview shows every pending action kind in one browser round", {
   const validation = await cli(["work-transition", "--workspace", fixture.workspace, "--actor", TEST_ACTOR,
     "--at", "2026-12-03T10:00:03Z", "--id", story.record.id,
     "--status", "pending-validate", "--expected-revision", String(story.record.revision)], fixture.deviceEnv);
-  const { child, url } = await startPortal(fixture);
-  t.after(async () => {
-    if (child.exitCode === null) { const exited = new Promise((resolveExit) => child.once("exit", resolveExit)); child.kill(); await exited; }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
+  const { url } = await startPortal(fixture);
   const { boot } = await readBoot(url);
   const gateProposal = await cli(["gates-config-propose", "--workspace", fixture.workspace, "--project-id", fixture.projectId,
     "--at", "2026-12-03T10:00:04Z", "--name", "ac028-review-gate", "--command", JSON.stringify(["node", "--version"]),
@@ -218,11 +205,10 @@ test("AC-028: Overview shows every pending action kind in one browser round", {
   ]);
   for (const response of proposals) assert.equal(response.response.status, 200, JSON.stringify(response.body));
 
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureApiTraffic(page);
   await page.goto(`${url}#/overview`);
@@ -256,24 +242,19 @@ test("AC-028: Overview shows every pending action kind in one browser round", {
 test("STORY-049 AC1: Overview and Gates releases require matching fields, support cancel, and persist the same evidence", {
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
 }, async (t) => {
-  const fixture = await scratch("tcrn-story049-gate-ui-", "STORY-049-GATE-UI");
+  const fixture = await browserScratch(t, "tcrn-story049-gate-ui-", "STORY-049-GATE-UI");
   const common = ["--workspace", fixture.workspace, "--project-id", fixture.projectId, "--actor", TEST_ACTOR];
   const initiative = await cli(["work-create", ...common, "--at", "2026-08-11T15:01:00Z", "--external-key", "STORY049-UI-INIT", "--kind", "Initiative", "--title", "Gate UI initiative"], fixture.deviceEnv);
   const epic = await cli(["work-create", ...common, "--at", "2026-08-11T15:02:00Z", "--external-key", "STORY049-UI-EPIC", "--kind", "Epic", "--parent-id", initiative.record.id, "--title", "Gate UI epic"], fixture.deviceEnv);
   const story = await cli(["work-create", ...common, "--at", "2026-08-11T15:03:00Z", "--external-key", "STORY049-UI-AFFECTED", "--kind", "Story", "--parent-id", epic.record.id, "--title", "Affected UI work item", "--goal", "Trace gate releases through the engine.", "--acceptance", "Given a migration gate When released Then its ticket, affected work and reason are persisted."], fixture.deviceEnv);
   const overviewGate = await seedGate(fixture, story.record.id, "STORY049-UI-OVERVIEW-GATE", "Overview migration gate", "2026-08-11T15:04:00Z");
   const settingsGate = await seedGate(fixture, story.record.id, "STORY049-UI-SETTINGS-GATE", "Settings migration gate", "2026-08-11T15:05:00Z");
-  const { child, url } = await startPortal(fixture);
-  t.after(async () => {
-    if (child.exitCode === null) { const exited = new Promise((resolveExit) => child.once("exit", resolveExit)); child.kill(); await exited; }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
+  const { url } = await startPortal(fixture);
   const { boot } = await readBoot(url);
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureReleaseTraffic(page);
   const before = await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv);
@@ -384,23 +365,12 @@ test("STORY-046: reloading an open activity page shows another instance's settin
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
   timeout: 90_000,
 }, async t => {
-  const fixture = await scratch("init004-open-activity-", "INIT004-OPEN-ACTIVITY");
-  const portals = [];
-  t.after(async () => {
-    await Promise.all(portals.map(async ({ child }) => {
-      const exited = new Promise(resolve => child.once("exit", resolve));
-      if (child.kill()) await exited;
-    }));
-    await rm(fixture.base, { recursive: true, force: true });
-  });
+  const fixture = await browserScratch(t, "init004-open-activity-", "INIT004-OPEN-ACTIVITY");
   const viewer = await startPortal(fixture);
-  portals.push(viewer);
   const writer = await startPortal(fixture);
-  portals.push(writer);
   const { boot } = await readBoot(writer.url);
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
   const activity = page.locator('[data-page="activity"]');
   await page.goto(`${viewer.url}#/activity/mine`);
@@ -430,8 +400,7 @@ test("INIT-004 STORY-031: a removed superseded card shows removal provenance und
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",
   timeout: 90_000,
 }, async (t) => {
-  const fixture = await scratch("init004-knowledge-filter-link-", "INIT004-KNOWLEDGE-FILTER-LINK");
-  t.after(() => rm(fixture.base, { recursive: true, force: true }));
+  const fixture = await browserScratch(t, "init004-knowledge-filter-link-", "INIT004-KNOWLEDGE-FILTER-LINK");
   const evidenceDirectory = process.env.TCRN_MEMORY_INTEGRITY_EVIDENCE_DIR;
   const cliTraffic = [];
   const readKnowledge = async (verb, ...args) => {
@@ -471,15 +440,11 @@ test("INIT-004 STORY-031: a removed superseded card shows removal provenance und
   assert.equal(removedBody.exitCode, 1);
   assert.equal(JSON.parse(removedBody.stderr).reasonCode, "KNOWLEDGE_CARD_REMOVED");
 
-  const { child, url } = await startPortal(fixture);
-  t.after(async () => {
-    if (child.exitCode === null) { const exited = new Promise(resolveExit => child.once("exit", resolveExit)); child.kill(); await exited; }
-  });
-  const browser = await chromium.launch({ headless: true,
+  const { url } = await startPortal(fixture);
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = [];
   const pendingResponses = [];

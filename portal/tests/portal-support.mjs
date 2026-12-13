@@ -9,6 +9,7 @@ import { forgeOwnStream } from "../../tests/helpers/library-forge.mjs";
 // stood in for through the helper, outside the portal tree (TCRN-CROSS-INIT-053 R45 PP-1).
 import { ensureProjectCoordination, unregisterLibrary } from "../../tests/helpers/registry-control.mjs";
 import { appendHistoricalAttestationEnable } from "../../tests/helpers/workspace-fixture.mjs";
+import { portalProcess } from "./helpers/portal-fixture.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -83,30 +84,48 @@ async function scratch(prefix, externalKey, cliPath) {
   return { base, workspace, proseRoot, home, deviceEnv, second, projectId };
 }
 
+// Node stops running after hooks on the first rejection. One stack per test
+// closes even partially initialized resources in reverse acquisition order.
+const testResources = new WeakMap();
+export function browserResources(t) {
+  if (!testResources.has(t)) {
+    const resources = new AsyncDisposableStack();
+    t.after(() => resources.disposeAsync());
+    testResources.set(t, resources);
+  }
+  const resources = testResources.get(t);
+  if (resources.disposed) throw new Error("browser test already cleaned up");
+  return resources;
+}
+
+export async function browserScratch(t, ...args) {
+  const resources = browserResources(t);
+  const creating = scratch(...args);
+  resources.defer(async () => rm((await creating).base, { recursive: true, force: true }));
+  return { ...await creating, resources };
+}
+
+export function launchBrowser(t, chromium, options) {
+  const resources = browserResources(t);
+  const launching = chromium.launch(options);
+  resources.defer(async () => (await launching).close());
+  return launching;
+}
+
 // `library` names the library to open first; null starts the portal without --library, so it
 // chooses from the registry by its working directory (`cwd`).
-async function startPortal({ workspace, home, deviceEnv = {}, env = {}, library = workspace, cwd, configBackupRoot }) {
+async function startPortal({ resources, workspace, home, deviceEnv = {}, env = {}, library = workspace, cwd, configBackupRoot }) {
   assert.ok(home, "every portal child needs a scratch HOME inside its fixture (TCRN-CROSS-INC-386)");
   const args = [join(portalRoot, "portal.mjs")];
   if (library !== null) args.push("--library", library);
   if (configBackupRoot !== undefined) args.push("--config-backup-root", configBackupRoot);
   args.push("--port", "0");
-  const child = spawn(process.execPath, args, {
+  const server = portalProcess();
+  resources?.defer(server.cleanup);
+  return server.start(args, {
     env: { ...process.env, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: TEST_ACTOR, ...deviceEnv, ...env, HOME: home, USERPROFILE: home },
     ...(cwd === undefined ? {} : { cwd }),
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  const listening = await new Promise((resolve, reject) => {
-    let buffer = "";
-    const timer = setTimeout(() => reject(new Error(`portal did not start: ${buffer}`)), 15000);
-    child.stdout.on("data", (chunk) => {
-      buffer += chunk;
-      const line = buffer.split("\n").find((entry) => entry.includes("PORTAL_LISTENING"));
-      if (line) { clearTimeout(timer); resolve(JSON.parse(line)); }
-    });
-    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`portal exited ${code}: ${buffer}`)); });
-  });
-  return { child, url: listening.url, listening };
 }
 
 // A portal that refuses to start answers on stderr with one JSON line and exits 2.

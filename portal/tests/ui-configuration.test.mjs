@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createConfigBackupInventoryFixture } from "../../tests/helpers/config-backup-fixture.mjs";
 import { lockPath, withFileLock } from "../../scripts/lib/registry-lock.mjs";
-import { TEST_ACTOR, cli, readBoot, readOptions, request, rm, scratch, startPortal, test, writeOptions } from "./portal-support.mjs";
+import { TEST_ACTOR, cli, readBoot, readOptions, request, browserResources, browserScratch, launchBrowser, startPortal, test, writeOptions } from "./portal-support.mjs";
 
 async function loadChromium() {
   try {
@@ -160,20 +160,13 @@ async function seedFixture(fixture, hosts = ["dsh", "codex", "kiro", "audit-host
 async function openSeededPortal(t, browser, label, { legacyEngineCli = null, locale = "en-US", hosts, prepare } = {}) {
   // The previous engine must write its own fixture format floor before testing its Portal contract.
   const cliPath = legacyEngineCli ?? undefined;
-  const fixture = await scratch(`tcrn-atelier-config-${label}-`, `TCRN-ATELIER-CONFIG-${label.toUpperCase()}`, cliPath);
+  const fixture = await browserScratch(t, `tcrn-atelier-config-${label}-`, `TCRN-ATELIER-CONFIG-${label.toUpperCase()}`, cliPath);
   const decisionId = await seedFixture(fixture, hosts, cliPath);
   const portalOptions = await prepare?.(fixture);
   const portal = await startPortal({ ...fixture, ...portalOptions, env: legacyEngineCli ? { TCRN_WORKFLOW_CLI: legacyEngineCli } : {} });
-  t.after(async () => {
-    if (portal.child.exitCode === null) {
-      portal.child.kill();
-      await new Promise((resolveExit) => portal.child.once("exit", resolveExit));
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
   const { boot } = await readBoot(portal.url);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   return { fixture, decisionId, portal, boot, context };
 }
 
@@ -278,9 +271,8 @@ async function exerciseModelPage(t, browser, label, legacyEngineCli = null) {
 }
 
 test("STORY-045 AC1/AC2: model tabs read and write v1/v2 host keys, keep drafts, and reset the device port", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
 
   const v2 = await exerciseModelPage(t, browser, "v2");
   assert.equal(v2.pageEvidence.vocabulary.schemaVersion, "tcrn.vocabulary.v2");
@@ -367,8 +359,7 @@ async function saveModelPolicy(page, decisionId) {
 }
 
 test("STORY-036: model groups retain categories, host overrides and Codex conditions", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium);
   const { decisionId, portal, context, boot } = await openSeededPortal(t, browser, "model-groups", {
     hosts: ["codex", "claude-code", "general"],
     prepare: (fixture) => cli(["machine-settings-set", "--key", "execution.codexDualConversation", "--value", "true",
@@ -470,7 +461,7 @@ test("STORY-036: model groups retain categories, host overrides and Codex condit
   }
 
   const french = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fr-FR" });
-  t.after(() => french.close());
+  browserResources(t).defer(() => french.close());
   const frenchPage = await french.newPage();
   await frenchPage.goto(`${portal.url}#/models`);
   await frenchPage.getByRole("tab", { name: "Codex", exact: true }).waitFor();
@@ -494,16 +485,8 @@ async function chooseProject(page, label) {
 }
 
 test("STORY-034: Rules saves AGENTS.md in its managed output scope from All projects", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-rules-scope-", "TCRN-ATELIER-RULES-SCOPE");
+  const fixture = await browserScratch(t, "tcrn-atelier-rules-scope-", "TCRN-ATELIER-RULES-SCOPE");
   let portal;
-  t.after(async () => {
-    if (portal?.child.exitCode === null && portal.child.signalCode === null) {
-      const exited = new Promise((resolveExit) => portal.child.once("exit", resolveExit));
-      portal.child.kill();
-      await exited;
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
   const original = "# Current instructions\n";
   const updated = "# New instructions\n";
   const otherProjectText = "# Another project's instructions\n";
@@ -513,8 +496,7 @@ test("STORY-034: Rules saves AGENTS.md in its managed output scope from All proj
   await writeFile(agentsPath, original);
   await writeFile(otherAgentsPath, otherProjectText);
   portal = await startPortal(fixture);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium);
   const page = await browser.newPage({ locale: "en-US" });
   const agentsResponse = (method) => page.waitForResponse((response) =>
     response.request().method() === method && new URL(response.url()).pathname === "/api/agents-md");
@@ -546,22 +528,13 @@ test("STORY-034: Rules saves AGENTS.md in its managed output scope from All proj
 });
 
 test("AC-034: Rules stores both library switches through the browser, API, and CLI", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-rule-switches-", "TCRN-ATELIER-RULE-SWITCHES");
+  const fixture = await browserScratch(t, "tcrn-atelier-rule-switches-", "TCRN-ATELIER-RULE-SWITCHES");
   let portal;
-  t.after(async () => {
-    if (portal?.child.exitCode === null && portal.child.signalCode === null) {
-      const exited = new Promise((resolveExit) => portal.child.once("exit", resolveExit));
-      portal.child.kill();
-      await exited;
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
   portal = await startPortal(fixture);
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureApi(page);
   const { boot } = await readBoot(portal.url);
@@ -623,16 +596,8 @@ test("AC-034: Rules stores both library switches through the browser, API, and C
 });
 
 test("STORY-060: rule drops back into the same displayed position do not write or renumber sparse orders", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-rule-noop-", "TCRN-ATELIER-RULE-NOOP");
+  const fixture = await browserScratch(t, "tcrn-atelier-rule-noop-", "TCRN-ATELIER-RULE-NOOP");
   let portal;
-  t.after(async () => {
-    if (portal?.child.exitCode === null && portal.child.signalCode === null) {
-      const exited = new Promise((resolveExit) => portal.child.once("exit", resolveExit));
-      portal.child.kill();
-      await exited;
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
   portal = await startPortal(fixture);
   let { boot } = await readBoot(portal.url);
   const seedWrites = [];
@@ -641,11 +606,10 @@ test("STORY-060: rule drops back into the same displayed position do not write o
     { id: "custom-beta", title: "Beta", order: 51 },
     { id: "custom-gamma", title: "Gamma", order: 120 },
   ]) seedWrites.push(await createOrderRule(portal, boot, rule));
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureApi(page);
   const evidence = { story: "060", seedWrites, initial: null, noops: [], afterDelta: null, actualMove: null, lostResponseRetry: null, browserApiTraffic: null };
@@ -749,19 +713,9 @@ test("STORY-060: rule drops back into the same displayed position do not write o
 });
 
 test("STORY-061: stale reorder feedback follows the latest GET and disabled reasons describe the displayed neighbors", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-rule-feedback-", "TCRN-ATELIER-RULE-FEEDBACK");
+  const fixture = await browserScratch(t, "tcrn-atelier-rule-feedback-", "TCRN-ATELIER-RULE-FEEDBACK");
   let portal;
   let portalB;
-  t.after(async () => {
-    for (const instance of [portalB, portal]) {
-      if (instance?.child.exitCode === null && instance.child.signalCode === null) {
-        const exited = new Promise((resolveExit) => instance.child.once("exit", resolveExit));
-        instance.child.kill();
-        await exited;
-      }
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
   portal = await startPortal(fixture);
   const { boot } = await readBoot(portal.url);
   const seedWrites = [];
@@ -779,11 +733,10 @@ test("STORY-061: stale reorder feedback follows the latest GET and disabled reas
     { id: "custom-gamma", title: "Gamma", order: 50 },
     { id: "custom-delta", title: "Delta", order: 51 },
   ]) seedWrites.push(await createOrderRule(portal, boot, rule));
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureApi(page);
   const evidence = { story: "061", seedWrites, beforeConflict: null, competingWrite: null, staleResponse: null, conflictRead: null,
@@ -898,23 +851,12 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
   skip: PLAYWRIGHT_SKIP,
   timeout: 210_000,
 }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-rule-detail-settlement-", "TCRN-ATELIER-RULE-DETAIL");
+  const fixture = await browserScratch(t, "tcrn-atelier-rule-detail-settlement-", "TCRN-ATELIER-RULE-DETAIL");
   let portal;
   let portalB;
   let browser;
   let context;
   let activeGate;
-  t.after(async () => {
-    activeGate?.release();
-    for (const instance of [portalB, portal]) {
-      if (instance?.child.exitCode === null && instance.child.signalCode === null) {
-        const exited = new Promise((resolveExit) => instance.child.once("exit", resolveExit));
-        instance.child.kill();
-        await exited;
-      }
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
 
   const otherProjectName = "Story 062 other project";
   const otherProject = await cli(["project-create", "--workspace", fixture.workspace,
@@ -929,11 +871,11 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
     { id: "custom-gamma", title: "Gamma", order: 90 },
   ]) seedWrites.push(await createOrderRule(portal, boot, rule));
 
-  browser = await chromium.launch({ headless: true,
+  browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
+  browserResources(t).defer(() => activeGate?.release());
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   const traffic = captureApi(page);
@@ -1180,21 +1122,11 @@ test("STORY-064: supported legacy and current rule hashes settle 200, real 409, 
   skip: PLAYWRIGHT_SKIP,
   timeout: 240_000,
 }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-legacy-rule-order-", "TCRN-ATELIER-LEGACY-RULE-ORDER");
+  const fixture = await browserScratch(t, "tcrn-atelier-legacy-rule-order-", "TCRN-ATELIER-LEGACY-RULE-ORDER");
   let portal;
   let portalB;
   let browser;
   let context;
-  t.after(async () => {
-    for (const instance of [portalB, portal]) {
-      if (instance?.child.exitCode === null && instance.child.signalCode === null) {
-        const exited = new Promise((resolveExit) => instance.child.once("exit", resolveExit));
-        instance.child.kill();
-        await exited;
-      }
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
 
   portal = await startPortal(fixture);
   const { boot } = await readBoot(portal.url);
@@ -1206,11 +1138,10 @@ test("STORY-064: supported legacy and current rule hashes settle 200, real 409, 
   ]) seedWrites.push(await createOrderRule(portal, boot, rule));
   portalB = await startPortal(fixture);
 
-  browser = await chromium.launch({ headless: true,
+  browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
-  t.after(() => context.close());
+  browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   const traffic = captureApi(page);
@@ -1436,20 +1367,11 @@ test("STORY-065: all health details keep positive token spacing and localized ke
   skip: PLAYWRIGHT_SKIP,
   timeout: 180_000,
 }, async (t) => {
-  const fixture = await scratch("tcrn-atelier-health-details-", "TCRN-ATELIER-HEALTH-DETAILS");
+  const fixture = await browserScratch(t, "tcrn-atelier-health-details-", "TCRN-ATELIER-HEALTH-DETAILS");
   const portal = await startPortal(fixture);
   const { boot } = await readBoot(portal.url);
-  t.after(async () => {
-    if (portal.child.exitCode === null && portal.child.signalCode === null) {
-      const exited = new Promise((resolveExit) => portal.child.once("exit", resolveExit));
-      portal.child.kill();
-      await exited;
-    }
-    await rm(fixture.base, { recursive: true, force: true });
-  });
-  const browser = await chromium.launch({ headless: true,
+  const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
-  t.after(() => browser.close());
   const states = [
     { id: "zh-desktop-light", locale: "zh-CN", theme: "light", width: 1440, height: 900 },
     { id: "zh-narrow-dark", locale: "zh-CN", theme: "dark", width: 390, height: 844 },
@@ -1619,8 +1541,7 @@ test("STORY-065: all health details keep positive token spacing and localized ke
 });
 
 test("STORY-040: settings read back scoped edits, keyboard help, authority retrieval and retained backups", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium);
   const { fixture, portal, context, boot } = await openSeededPortal(t, browser, "settings", {
     hosts: [],
     prepare: async (fixture) => {
@@ -1753,8 +1674,7 @@ test("STORY-040: settings read back scoped edits, keyboard help, authority retri
 });
 
 test("Gates and Rules show proposal previews with stored rejection reasons", { skip: PLAYWRIGHT_SKIP }, async (t) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t, chromium);
   const { fixture, portal, context, boot } = await openSeededPortal(t, browser, "proposals", {
     hosts: [],
     prepare: async (fixture) => {
