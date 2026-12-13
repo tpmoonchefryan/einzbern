@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 /** Own the scratch directory and its one portal process, including failed setup. */
 export async function portalFixture(context, prefix) {
@@ -13,15 +14,29 @@ export async function portalFixture(context, prefix) {
   return { base: await realpath(directory), ...server };
 }
 
+// Once the browser closes, let in-flight CLI writes finish before removing
+// their workspace. Only observe our server's children, never signal their PIDs.
+async function drainPortalCommands(child) {
+  if (process.platform !== "linux") return;
+  const until = performance.now() + 1000;
+  while (child.exitCode === null && child.signalCode === null && performance.now() < until) {
+    const children = await readFile(`/proc/${child.pid}/task/${child.pid}/children`, "utf8").catch(() => "");
+    if (!children.trim()) return;
+    await delay(25);
+  }
+}
+
 // Also used by browser tests whose workspace has its own lifetime.
 export function portalProcess(removeDirectory) {
   let child;
+  let announced = false;
   let closed = Promise.resolve();
   let cleanupPromise;
   const cleanup = () => {
     cleanupPromise ??= (async () => {
       let timer;
       try {
+        if (announced) await drainPortalCommands(child);
         if (child?.pid && child.exitCode === null && child.signalCode === null) {
           child.kill();
           // A broken server must not keep the test runner alive indefinitely.
@@ -49,7 +64,6 @@ export function portalProcess(removeDirectory) {
       const listening = await new Promise((resolve, reject) => {
         let pendingLine = "";
         let settled = false;
-        let announced = false;
         const finish = (error, value) => {
           if (settled) return;
           settled = true;
