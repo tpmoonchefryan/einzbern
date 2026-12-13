@@ -2,18 +2,20 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { canonicalSha256 } from "../../protocol/src/index.js";
+import { canonicalSha256, parseStrictInstant } from "../../protocol/src/index.js";
 import { writeFileAtomic } from "./atomic-file.js";
 import { withFileLock } from "./file-lock.js";
-import { materializeWorkspaceFromGenesis } from "./workspace.js";
+import { closureReady, materializeWorkspaceFromGenesis, validateWorkspace } from "./workspace.js";
 import type { WorkspaceState } from "./workspace.js";
 import { validateHostExecutionRequest } from "./execution-fallback.js";
 import type { HostExecutionRequest } from "./execution-fallback.js";
 import { isCodexNativeSpawn } from "./codex-tool-identity.js";
 import { validatePackDispatchContext } from "./pack-dispatch.js";
-import { validateHostNativePreparation } from "./native-tool-evidence.js";
+import { nativeObservationValue, normalizeHostNativeRecord, validateHostNativePreparation } from "./native-tool-evidence.js";
 import { workContent } from "./work-content.js";
-import { isValidationLabel } from "./work-validation.js";
+import { isValidationLabel, workflowStatus } from "./work-validation.js";
+import { storedRelations } from "./work-relations.js";
+import { userDisabled } from "./device-home.js";
 
 type ObjectValue = Record<string, unknown>;
 type StartupEvidence = {
@@ -455,32 +457,168 @@ export async function registerCodexRootScope(input: {
   }, { command: "einzbern codex root scope registration" });
 }
 
+async function storedRoot(device: string, sessionId: string): Promise<ReturnType<typeof validateStoredRecord> | null> {
+  let bytes;
+  try { bytes = await readFile(rootScopeFile(device, sessionId), "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  return validateStoredRecord(JSON.parse(bytes), sessionId);
+}
+
+function registeredWork(state: WorkspaceState, record: CodexRootScopeRecord): WorkspaceState["work"][number] | null {
+  const { engine, pack } = record;
+  if (state.metadata.workspaceId !== engine.workspaceId) return null;
+  const work = state.work.find(row => row.id === engine.workId && !row.tombstone);
+  if (!work || work.projectId !== engine.projectId ||
+      !state.projects.some(row => row.id === engine.projectId && !row.tombstone) ||
+      authorizationScopeDigest(state, work) !== engine.workScopeDigest) return null;
+  if (pack) {
+    const bound = state.work.find(row => row.id === pack.id && !row.tombstone);
+    if (!bound || bound.kind !== "Pack" || bound.projectId !== pack.projectId ||
+        authorizationScopeDigest(state, bound) !== pack.scopeDigest) return null;
+  }
+  return work;
+}
+
 /** The registration stays live while the authorized project/work scope remains unchanged. */
 export async function readCodexRootScope(device: string, rootThreadId: string): Promise<CodexRootScopeRead> {
-  const file = rootScopeFile(device, rootThreadId);
-  let parsed: unknown;
-  try { parsed = JSON.parse(await readFile(file, "utf8")); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "unregistered" };
-    return { status: "error", reason: String(error) };
-  }
-  let validated: { readonly record: CodexRootScopeRecord; readonly digest: string };
-  try { validated = validateStoredRecord(parsed, rootThreadId); }
-  catch (error) { return { status: "error", reason: String(error) }; }
   try {
+    const validated = await storedRoot(device, rootThreadId);
+    if (!validated) return { status: "unregistered" };
     const { record, digest } = validated;
     const state = await materializeWorkspaceFromGenesis(record.engineLibraryRoot);
-    const engine = record.engine;
-    if (state.metadata.workspaceId !== engine.workspaceId) return { status: "stale" };
-    const work = state.work.find(row => row.id === engine.workId && !row.tombstone);
-    const project = state.projects.find(row => row.id === engine.projectId && !row.tombstone);
-    const pack = record.pack === undefined ? undefined : state.work.find(row => row.id === record.pack!.id && !row.tombstone);
-    if (!work || !project || work.projectId !== engine.projectId || authorizationScopeDigest(state, work) !== engine.workScopeDigest ||
-        ["blocked", "cancelled", "done"].includes(work.status) ||
-        (record.pack !== undefined && (!pack || pack.kind !== "Pack" || pack.projectId !== record.pack.projectId ||
-          authorizationScopeDigest(state, pack) !== record.pack.scopeDigest))) return { status: "stale" };
+    const work = registeredWork(state, record);
+    if (!work || ["blocked", "cancelled", "done"].includes(work.status)) return { status: "stale" };
     return { status: "active", record, digest };
   } catch (error) {
     return { status: "error", reason: String(error) };
+  }
+}
+
+/** Internal host adapter contract. Read on the owning device, in the current
+ * session. Never deserialize this from a prompt or client-supplied JSON.
+ * Native receipt validation checks integrity, not caller authentication. */
+export interface SessionWorkSource {
+  readonly host: string;
+  readonly sessionId: string;
+  readonly libraryId: string;
+  readonly projectId: string;
+  readonly device: string;
+  readonly engineLibraryRoot: string;
+  readonly binding:
+    | { readonly kind: "codex-root"; readonly nativeProjectId: string | null }
+    | { readonly kind: "execution"; readonly attemptId: string; readonly receipt: unknown };
+  /** As for queueReminder, only explicit Owner decisions from the controller. */
+  readonly ownerDecisions?: readonly string[];
+}
+
+type SessionItem = Pick<WorkspaceState["work"][number], "kind" | "revision"> & {
+  readonly key: string;
+  readonly title: string | null;
+  readonly status: import("./work-validation.js").WorkflowStatus;
+  readonly closureReady: boolean;
+  readonly blockedBy: readonly string[];
+  readonly pendingOwnerDecision: boolean;
+};
+
+export type SessionWorkRead =
+  | { readonly status: "hidden" | "unknown" }
+  | { readonly status: "ready"; readonly role: "root" | "execution"; readonly items: readonly SessionItem[] };
+
+const unknown = { status: "unknown" } as const;
+const hidden = { status: "hidden" } as const;
+
+function currentExecution(source: SessionWorkSource): HostExecutionRequest | null {
+  if (source.binding.kind !== "execution") return null;
+  const receipt = normalizeHostNativeRecord(source.binding.receipt);
+  const { attempt, context, decision } = receipt.preparation;
+  const request = validateHostExecutionRequest(decision.request);
+  const provider = object(receipt.providerId);
+  const scope = object(context.workContent);
+  if (!attempt || attempt.id !== source.binding.attemptId || context.dispatchAdmitted !== true ||
+      request.phase !== "dispatch" || request.capabilities.hostKind !== source.host ||
+      scope?.libraryId !== source.libraryId || scope.workId !== request.workId || scope.workRevision !== request.workRevision ||
+      (request.projectRef && (request.projectRef.projectId !== source.projectId || request.projectRef.libraryId !== source.libraryId)) ||
+      provider?.status !== "observed" || provider.value !== source.sessionId ||
+      receipt.conflicts.length || receipt.cancellation.requested || receipt.cancellation.accepted || receipt.executionFinality === "confirmed" ||
+      !["running", "accepted"].includes(receipt.execution)) return null;
+  // A later status report cannot establish or replace the launch identity.
+  const identities = receipt.events.filter(event => event.providerId);
+  if (!identities.some(event => event.kind === "host-response" && event.sourceTool === attempt.toolName) ||
+      identities.some(event => nativeObservationValue(event.raw, event.providerId!.pointer) !== source.sessionId)) return null;
+  const auth = request.authorization;
+  if (auth.status !== "covered" || !auth.actions.includes(request.action) || !auth.hosts.includes(request.capabilities.hostKind) ||
+      (auth.workIds !== "all" && !auth.workIds.includes(request.workId))) return null;
+  return request;
+}
+
+function sessionItems(state: WorkspaceState, source: SessionWorkSource, work: WorkspaceState["work"][number], packId?: string): SessionItem[] | null {
+  const rejected = new Set(state.library?.rejectedEvents.map(event => event.recordId));
+  if (rejected.has(null) || rejected.has(source.projectId) || (packId && rejected.has(packId))) return null;
+  const project = state.work.filter(row => !row.tombstone && row.projectId === source.projectId);
+  const byId = new Map(project.map(row => [row.id, row]));
+  const seen = new Set<string>();
+  const items = [];
+  let row = byId.get(work.id);
+  while (row && !seen.has(row.id)) {
+    seen.add(row.id);
+    const blockers = storedRelations(row).blockedBy ?? [];
+    if (rejected.has(row.id) || blockers.some(id => rejected.has(id))) return null;
+    const blockedBy = blockers.flatMap(id => {
+      const blocker = byId.get(id);
+      return blocker && workflowStatus(blocker) !== "done" ? [blocker.externalKey ?? blocker.id] : [];
+    });
+    const status = workflowStatus(row);
+    items.push({
+      key: row.externalKey ?? row.id, title: row.title ?? null, kind: row.kind, revision: row.revision,
+      status, closureReady: status === "validated" && closureReady(state, row), blockedBy,
+      pendingOwnerDecision: status === "pending-owner-acceptance" ||
+        (status === "blocked" && Array.isArray(source.ownerDecisions) && source.ownerDecisions.includes(row.id)),
+    });
+    if (row.kind === "Initiative" && row.parentId === null) return items.reverse();
+    row = row.parentId ? byId.get(row.parentId) : undefined;
+  }
+  return null;
+}
+
+/** null means the host has no binding. Failed/offline reads must throw. */
+export async function readSessionWork(enabled: boolean, load: () => Promise<SessionWorkSource | null>): Promise<SessionWorkRead> {
+  if (enabled !== true) return hidden;
+  try {
+    const source = await load();
+    if (source === null) return hidden;
+    const { host, sessionId, device, engineLibraryRoot, projectId, libraryId, binding } = source;
+    if (![host, sessionId, projectId, libraryId].every(text) || !isAbsolute(device) || !isAbsolute(engineLibraryRoot)) return unknown;
+    if (userDisabled(device)) return hidden;
+    await realpath(device);
+    let root: CodexRootScopeRecord | undefined;
+    let execution: HostExecutionRequest | null = null;
+    if (binding.kind === "codex-root") {
+      if (host !== "codex") return unknown;
+      const registration = await storedRoot(device, sessionId);
+      if (!registration) return hidden;
+      root = registration.record;
+      if (root.engine.workspaceId !== libraryId || root.engine.projectId !== projectId ||
+          root.engineLibraryRoot !== await realpath(engineLibraryRoot) ||
+          (nativeProjectId(root.startupEvidence.raw) ?? null) !== binding.nativeProjectId) return unknown;
+    } else {
+      execution = currentExecution(source);
+      if (!execution) return unknown;
+    }
+    const expires = (root ?? execution)?.authorization.expiresAt;
+    const deadline = expires ? parseStrictInstant(expires) : undefined;
+    const expired = (): boolean => deadline !== undefined && deadline <= BigInt(Date.now()) * 1_000_000n;
+    if (expired()) return unknown;
+    const state = await validateWorkspace(engineLibraryRoot);
+    if (state.metadata.workspaceId !== libraryId || !state.projects.some(row => row.id === projectId && !row.tombstone)) return unknown;
+    const work = root ? registeredWork(state, root) : state.work.find(row =>
+      row.id === execution?.workId && row.revision === execution.workRevision && row.projectId === projectId && !row.tombstone);
+    if (!work || (root && work.revision < root.engine.workRevision)) return unknown;
+    const items = sessionItems(state, source, work, root?.pack?.id);
+    return items && !expired() ? { status: "ready", role: root ? "root" : "execution", items } as const : unknown;
+  } catch {
+    return unknown;
   }
 }
