@@ -83,6 +83,12 @@ gates-run [--project <目录>] [--base <提交>] [--base-by-root <JSON 对象>] 
 - 门进程能读到同次运行里在它之前结束的门（TCRN-CROSS-STORY-537）：环境变量 `EINZBERN_GATE_RUN_PRIOR` 是 canonical JSON，`runId` 为这次运行的 id，`gates` 按运行顺序列出每道门的 `name`、声明的 `root`、实际运行的目录 `directory`、`command`、`ok`、输出是否截断的 `truncated` 与输出文件的绝对路径 `outputFile`，第一道门读到的 `gates` 是空列表；它覆盖调用方环境里的同名变量，不写进运行记录。
 - 每次运行都记在设备目录的 `derived-cache/<库 id>/gate-runs/<运行 id>.json`（`einzbern.gate-run.v1`），并记录目标 Story id、各门匹配的路径与它适用的 Story id，以及运行时那棵树的摘要（`einzbern.gate-tree.v3`）。不带 `--work-id` 的运行（含 `--release`）记每个启用门 `root` 的 `HEAD` 提交，加上每个改动文件与未跟踪文件的内容。带 `--work-id` 的运行只计 Story 提交涉及的文件，不含 `HEAD`（TCRN-CROSS-STORY-530、534）：引擎从工单记录取 Story 与它全部 Subtask 的键号（计划的 `subjectKeys`），在 `HEAD` 可达的提交里找说明写了其中一个键号、且键号后面不是数字的提交（`STORY-52` 不算 `STORY-525` 的提交），按这些提交涉及的路径逐条读当前内容，不论 Git 看它改没改；运行记录在 `trees[].paths` 列出这些路径，在 `trees[].files` 给出每条路径与它的内容摘要（文件为 `sha256:…`，符号链接为 `link:…`，目录为 `directory`，其他类型为 `other`，已删除为 `deleted`）。还没有提交的 `root` 照旧记 `HEAD` 与全部改动；这些键号在任何 `root` 下都还没有提交时，整次运行按不带 `--work-id` 的取法记，摘要不会是一个常量。
 
+## 本地整套检查与排队
+
+本地 Linux 的完整核心测试从控制器启动开始计时。运行 15 分钟时会报告进度，30 分钟时停止并回收进程组。默认的 `engine:test` 外层门为启动、构建和清理另留 2 分钟，显式设置的门时限优先。Portal 门仍限 30 分钟。查看失败时先读首个断言的位置和堆栈，再检查最后一次进展和回收结果。告警本身不会把测试判为失败。
+
+排队时间和执行时间分别记录。符合复用条件的检查会先核实已有证明，发布、未知命令以及没有有效证明的任务仍受资源准入约束。等待中的任务会复查设备限额，嵌套任务共享根任务的预算。取消等待只影响当前申请。遇到长时间等待，先核对持有者和可用资源，不能只根据锁文件年龄判断任务是否已退出。
+
 ## 工单字段 gates 与继承
 
 Initiative、Epic 与 Story 可以在 `gates` 字段里点名自己要过的门（TCRN-CROSS-STORY-525，MIN-256）：`work-create --gates <门名,...>`、`work-annotate --gates <门名,...>`，或 `work-batch` 成员的 `gates` 数组。门名按门声明的规则写：字母、数字、点、冒号、下划线与连字符，以字母或数字开头；不合规的门名拒写（`WORKSPACE_INPUT_INVALID`），其他种类的工单写非空列表也拒写。写入时去重并排序；注解给出的列表整体替换原来的列表，`--gates -`（空列表）清除该字段。字段存为 `required:false` 扩展 `advisory:gates`，不用这个字段的工单与事件字节不变。重放只检查存储形状，不问库里是否声明了这道门。
