@@ -228,7 +228,17 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
     assert.equal(at(accepted, id).closureReady, false);
     assert.equal(at(accepted, id).next, "review-closure");
   }
-  for (const id of [delivered, e1, one]) await run("work-transition", "--id", id, "--status", "done");
+  await run("work-transition", "--id", delivered, "--status", "done");
+  for (const finding of ["ready", "blocked"]) {
+    const update = found(conditional, current.revision, finding, { resumeWhen: "Approve the new release?" });
+    const reopened = await audit([update]);
+    assert.equal(at(reopened, e1).next, "review-closure");
+    const alerts = await remind({ ownerDecisions: [conditional] }, reopened.execution, [update]);
+    assert.deepEqual(alerts.map(row => [row.workId, row.audience, row.next]),
+      [[conditional, finding === "ready" ? "model" : "owner", finding === "ready" ? "apply" : "blocked"]]);
+  }
+  assert.equal(at(await audit([current]), e1).next, "ready-to-close");
+  for (const id of [e1, one]) await run("work-transition", "--id", id, "--status", "done");
   const stalled = await audit([mac]);
   assert.equal(at(stalled, one).next, "closed");
   assert.equal(at(stalled, conditional).next, "condition-not-triggered");
@@ -238,6 +248,10 @@ test("empty batches reconcile both authorized Initiative trees, legacy evidence,
   assert.equal((await audit([mac], { ...execution, observedAt: instant(0) })).canStop, false);
   assert.equal((await audit([mac], { ...execution, unreceived: ["prior-attempt"] })).canStop, false);
   assert.equal((await audit([found(blocked, 1, "ready")])).canStop, false);
+  await run("work-transition", "--id", blocked, "--status", "pending-owner-acceptance");
+  const awaiting = await audit([found(blocked, (await status(blocked)).revision, "ready")]);
+  assert.equal(at(awaiting, blocked).next, "review");
+  assert.deepEqual(awaiting.batch.members, []);
   await run("work-transition", "--id", two, "--status", "cancelled");
   const mixed = await audit([found(blocked, 1, "ready")]);
   assert.equal(mixed.outcome, "completed-with-cancellations");

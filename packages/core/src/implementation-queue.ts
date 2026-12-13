@@ -19,7 +19,7 @@ interface Row {
   id: string; initiativeId: string; key: string; title: string | null; parentId: string | null; revision: number; status: string; closureReady: boolean; next: Action;
   prerequisites: readonly string[]; assessment?: Assessment;
 }
-interface Visit { row: Row; implemented: boolean }
+interface Visit { row: Row; implemented: boolean; conditionChanged: boolean }
 type Member = { verb: string; id: string; expectedRevision: number; status?: string; summary?: string; implementationCondition?: { basis: string; evidence: string; resumeWhen: string } | null };
 
 interface ExecutionObservation { scopeDigest: string; observedAt: string; evidence: string; inFlight: string[]; unreceived: string[] }
@@ -141,6 +141,10 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       const content = workContent(work);
       const retainedRequirement = content?.requirements.some(requirement => requirement.disposition === "required" &&
         !content.allocations.some(a => a.workId === work.id && a.requirementId === requirement.id && a.version === requirement.version && a.responsibility === "implementation"));
+      // A new finding can supersede a stored condition before the revision-guarded
+      // annotation is applied. Never recommend closing an ancestor in that window.
+      const conditionChanged = delivery.some(d => d.result.conditionChanged) ||
+        (dormant && assessment !== undefined && (assessment.revision !== work.revision || assessment.finding !== "condition-not-triggered"));
       const terminalItem = ["done", "validated", "cancelled"].includes(status);
       const activeCondition = work.labels?.some(isConditionLabel);
       if (status === "done") row.next = "closed";
@@ -149,13 +153,13 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       else if (status === "validated") {
         if (assessment && assessment.revision !== work.revision) row.next = "refresh-assessment";
         else if (assessment?.finding === "blocked" || assessment?.finding === "in-flight") row.next = assessment.finding;
-        else row.next = row.closureReady ? "ready-to-close" : "review-closure";
-      }
-      else if (rootStatus === "validated" && dormant && !assessment) row.next = "condition-not-triggered";
+        else row.next = row.closureReady && !conditionChanged ? "ready-to-close" : "review-closure";
+      } else if (rootStatus === "validated" && dormant && !assessment) row.next = "condition-not-triggered";
       else if (skippedVerification) row.next = "condition-not-triggered";
       else if (verification && !formalOpen) row.next = "await-init-validation";
       else if (assessment && assessment.revision !== work.revision) row.next = "refresh-assessment";
       else if (assessment?.finding === "in-flight") row.next = "in-flight";
+      else if (status === "pending-owner-acceptance" || status === "blocked") row.next = assessment?.finding === "blocked" ? "blocked" : "review";
       else if (assessment?.finding === "condition-not-triggered") {
         if (dormant) row.next = "condition-not-triggered";
         else if (!["Story", "Subtask"].includes(work.kind) || !["planned", "ready", "active"].includes(status)) row.next = "review";
@@ -165,13 +169,13 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
             implementationCondition: { basis: assessment.basis, evidence: [assessment.reason, assessment.evidence].join(" "), resumeWhen: assessment.resumeWhen } });
           row.next = "apply";
         }
-      } else if (activeCondition) {
+      } else if (assessment?.finding === "blocked") row.next = "blocked";
+      else if (activeCondition) {
         if (assessment) {
           members.push({ verb: "work-annotate", id: work.id, expectedRevision: work.revision, implementationCondition: null });
           row.next = "apply";
         } else row.next = "review";
-      } else if (assessment?.finding === "blocked") row.next = "blocked";
-      else if (assessment?.finding === "ready" && status === "pending-validate" && !verification) {
+      } else if (assessment?.finding === "ready" && status === "pending-validate" && !verification) {
         members.push({ verb: "work-transition", id: work.id, expectedRevision: work.revision, status: "active", summary: [assessment.reason, assessment.evidence].join("\n") });
         row.next = "apply";
       } else if (assessment?.finding === "ready") row.next = verification ? "validate" : "dispatch";
@@ -183,7 +187,7 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
       else if (awaitsChildren) row.next = retainedRequirement && !assessment ? "review" : "wait-for-children";
       else if (delivery.length || work.kind === "Initiative" || work.kind === "Epic") row.next = "roll-up";
       rows.push(row);
-      return { row, implemented: terminalItem || row.next === "condition-not-triggered" ||
+      return { row, conditionChanged, implemented: terminalItem || row.next === "condition-not-triggered" ||
         (implementationReady(work) && row.next !== "dispatch" && row.next !== "blocked" && row.next !== "in-flight") };
     }
     visit(root, false);
