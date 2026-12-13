@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const RULE_REGISTRY_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "policy/story-rule-conservation.json");
+// These historical identifiers include retired files and external records.
 export const REQUIRED_SOURCES = Object.freeze([
   "docs/dispatch-readiness-convention.md",
   "chain:cross-project:TCRN-CROSS-INC-108",
@@ -66,7 +67,12 @@ export function verifyStoryRuleConservation(registry) {
   }
   for (const source of REQUIRED_SOURCES) if (!seenSources.has(source)) problems.push(`required source missing from inventory: ${source}`);
   for (const id of byId.keys()) if (!referenced.has(id)) problems.push(`rule ${id} has no source inventory mapping`);
-  return { ok: problems.length === 0, reasonCode: problems.length === 0 ? "STORY_RULE_CONSERVATION_VERIFIED" : "STORY_RULE_CONSERVATION_BROKEN", problems };
+  return {
+    ok: problems.length === 0,
+    reasonCode: problems.length === 0 ? "STORY_RULE_CONSERVATION_VERIFIED" : "STORY_RULE_CONSERVATION_BROKEN",
+    verificationScope: "historical-mapping-only",
+    problems,
+  };
 }
 
 if (process.argv[1]?.endsWith("story-rule-conservation.mjs")) {
