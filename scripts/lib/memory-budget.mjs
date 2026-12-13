@@ -312,9 +312,7 @@ function observe(state, table) {
 
 export async function acquireMemoryBudget({ deviceHome, directory, command, env = process.env, sample = sampleMemory, processes = processTable, timeoutMs = 0, signal, stderr = process.stderr } = {}) {
   const inherited = leaseReference(env);
-  const localPolicy = inherited ? null : readMemoryPolicy(deviceHome);
-  if (!inherited && !localPolicy?.enabled) return null;
-  if (!inherited) directory = resolveMemoryDirectory(deviceHome, directory);
+  const requestedDirectory = directory;
   if (inherited && inherited.directory !== directory) fail("MEMORY_DOMAIN_MISMATCH");
   const token = randomBytes(16).toString("hex");
   if (!integer(timeoutMs)) fail("MEMORY_WAIT_OPTIONS_INVALID");
@@ -322,6 +320,13 @@ export async function acquireMemoryBudget({ deviceHome, directory, command, env 
   let admitted, waitingFor;
   for (;;) {
     if (signal?.aborted) fail("MEMORY_WAIT_CANCELLED");
+    // A queued root has no reservation. Each retry uses the current device policy.
+    // Descendants remain inside the domain and limits of their admitted parent.
+    const localPolicy = inherited ? null : readMemoryPolicy(deviceHome);
+    if (!inherited) {
+      if (!localPolicy?.enabled) return null;
+      directory = resolveMemoryDirectory(deviceHome, requestedDirectory);
+    }
     try {
       admitted = stateTransaction(directory, state => {
         const table = processes();
@@ -360,6 +365,9 @@ export async function acquireMemoryBudget({ deviceHome, directory, command, env 
         }
         const lease = { token, parentToken: parent?.token ?? null, command, owner: { pid: owner.pid, started: owner.started }, bytes: plan.bytes, workers: plan.workers, policy, domainPolicy, startedAt: Date.now(), residentBytes: owner.rss, creditBytes: null, peakObservedBytes: owner.rss, observedProcesses: [{ pid: owner.pid, started: owner.started }] };
         if (signal?.aborted) fail("MEMORY_WAIT_CANCELLED");
+        if (!parent && JSON.stringify(readMemoryPolicy(deviceHome)) !== JSON.stringify(domainPolicy)) {
+          fail("MEMORY_DOMAIN_POLICY_CONFLICT");
+        }
         state.leases.push(lease); return lease;
       });
       break;

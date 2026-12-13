@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -344,4 +345,30 @@ test("child admission checks current root headroom before handing out workers", 
   const sample = () => ({ ...snapshot(), availableBytes: 1700 * MiB });
   await assert.rejects(acquireMemoryBudget({ ...options, sample }), code("MEMORY_HEADROOM_DECREASED"));
   root.release();
+});
+
+test("a waiting root rechecks the worker and memory ceilings before reserving", async t => {
+  for (const change of [{ maxWorkers: 1 }, { budgetMiB: 384 }, { enabled: false }]) {
+    const options = await fixture(t);
+    const settings = join(options.deviceHome, "machine-settings.json");
+    let waiting = false;
+    const stderr = { write(line) {
+      assert.equal(JSON.parse(line).cause, "MEMORY_PRESSURE_HIGH");
+      writeFileSync(settings, JSON.stringify({
+        schemaVersion: "tcrn.machine-settings.v1",
+        values: { [MEMORY_POLICY_SETTING]: JSON.stringify(policy(change)) },
+      }));
+      waiting = true;
+    } };
+    const sample = () => waiting ? snapshot() : { ...snapshot(), stallPercent: 10 };
+    const lease = await acquireMemoryBudget({ ...options, sample, stderr, timeoutMs: 5000 });
+    assert.ok(waiting);
+    if (change.enabled === false) assert.equal(lease, null);
+    else {
+      assert.equal(lease.workers, 1);
+      assert.equal(lease.bytes, 384 * MiB);
+      lease.release();
+    }
+    assert.equal(options.env[MEMORY_LEASE_VARIABLE], undefined);
+  }
 });
