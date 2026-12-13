@@ -93,6 +93,24 @@ The sections below describe retained full/selective tooling, not the routine
 hosted light workflow. Its original proof rules and source audit remain intact;
 light evidence is never eligible as its full/selective baseline.
 
+### Historical Story rules
+
+`node scripts/story-rule-conservation.mjs` checks the [STORY-209 inventory](../scripts/policy/story-rule-conservation.json).
+Both outcomes report `verificationScope` as `historical-mapping-only`.
+`STORY_RULE_CONSERVATION_VERIFIED` covers the mapping and required descriptions.
+The original `docs/dispatch-readiness-convention.md` identifier survives its
+file. The check neither opens source paths nor runs the described tests.
+Keep the [old scope contract](compatibility/story-209-scope-contract.md) for release history.
+
+For current [CLI options](wiki/CLI-Reference.md), a Story can supply `--goal`
+and `--acceptance` directly. Readers still map those fields from legacy scopes.
+For CLOSEOUT-005, an Owner decision named in either form requires a
+`--decided-by` backlink to reach done. After building, run
+`node --test tests/story-fields.test.mjs tests/story-fields-cli.test.mjs`
+to check accepted and refused writes, legacy reads and the Owner decision rule.
+Run `node --test tests/gates-done-story-paths.test.mjs tests/closeout-verify-dispositions.test.mjs`
+for [gate](wiki/Gates.md) coverage and independent closeout checks.
+
 ### Conservative impact planning
 
 PRs use the cumulative merge-base of event base and contributor head, not the last

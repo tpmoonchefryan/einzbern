@@ -6,9 +6,17 @@ import assert from "node:assert/strict";
 import { readStoryRuleRegistry, verifyStoryRuleConservation } from "../scripts/story-rule-conservation.mjs";
 
 describe("STORY-209 source to new-rule conservation", () => {
-  test("every named legacy source and rule has a live landing and both legs", () => {
+  test("historical source mappings have landing and test descriptions", () => {
     const result = verifyStoryRuleConservation(readStoryRuleRegistry());
-    assert.deepEqual(result, { ok: true, reasonCode: "STORY_RULE_CONSERVATION_VERIFIED", problems: [] });
+    assert.deepEqual(result, { ok: true, reasonCode: "STORY_RULE_CONSERVATION_VERIFIED", verificationScope: "historical-mapping-only", problems: [] });
+  });
+
+  test("a reversed rule with intact mappings gives no evidence of current behavior", () => {
+    const registry = readStoryRuleRegistry();
+    registry.rules.find((rule) => rule.id === "CLOSEOUT-005").semantics = "Allow self-close without minutes";
+    const result = verifyStoryRuleConservation(registry);
+    assert.equal(result.ok, true);
+    assert.equal(result.verificationScope, "historical-mapping-only");
   });
 
   // The ten-block Story rules (DISPATCH-LEGACY-001 to 004, PURPOSE-001 to 003, STORY-TEMPLATE-001,
@@ -73,6 +81,7 @@ describe("STORY-209 source to new-rule conservation", () => {
     const result = verifyStoryRuleConservation(registry);
     assert.equal(result.ok, false);
     assert.equal(result.reasonCode, "STORY_RULE_CONSERVATION_BROKEN");
+    assert.equal(result.verificationScope, "historical-mapping-only");
     assert.ok(result.problems.includes(
       "chain:cross-project:TCRN-CROSS-MIN-172 maps unknown rule STORY-COMPLETION-LINKS",
     ));
