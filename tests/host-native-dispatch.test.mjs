@@ -9,7 +9,8 @@ import { recordHostNativeEvents, normalizeHostNativeRecord } from "../dist/build
 import { workProjectContexts } from "../dist/build/packages/core/src/project-chain.js";
 import { applyMachineSettingSet } from "../dist/build/packages/core/src/machine-settings.js";
 import { setWorkspaceSetting } from "../dist/build/packages/core/src/workspace.js";
-import { annotateWork, createWork, readSessionWork } from "../dist/build/packages/core/src/index.js";
+import { readSessionWork } from "../dist/build/packages/core/src/codex-root-scope.js";
+import { annotateWork, createWork } from "../dist/build/packages/core/src/index.js";
 import { runNativeToolCommand } from "../dist/build/packages/cli/src/native-tool-commands.js";
 import { nativeFixture, selection, codexGuardFixture, requestFor } from "./helpers/host-native-fixture.mjs";
 
