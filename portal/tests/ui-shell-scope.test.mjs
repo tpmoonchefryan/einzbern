@@ -199,13 +199,14 @@ test("an old scope error defers directory refresh until the registration switch 
     const traffic = recordTraffic(page, "switch-" + trusted);
     // Observe the shell's passive effect, not just receipt of the HTTP error.
     // Both Projects and the shell read status, and only the latter triggers a refresh.
-    await page.route("**/atelier/app.mjs", async (route) => {
-      const response = await route.fetch();
-      const source = await response.text();
-      const marker = "const open = (target, id) =>";
-      await route.fulfill({ response, body: source.replace(marker,
-        "useEffect(() => { if (scopeChanged && busy) window.scopeErrorObserved = true; }); " + marker) });
-    });
+    const response = await page.request.get(new URL("/atelier/app.mjs", portal.url).href);
+    assert.equal(response.status(), 200);
+    const source = await response.text();
+    const marker = "const open = (target, id) =>";
+    assert.equal(source.split(marker).length - 1, 1, "expected one observer location after the scope change effect");
+    const observer = "useEffect(() => { if (scopeChanged && busy) window.scopeErrorObserved = true; });";
+    await page.route("**/atelier/app.mjs", (route) => route.fulfill({ response,
+      body: source.replace(marker, observer + "\n  " + marker) }));
     await page.addInitScript((trusted) => {
       localStorage.setItem("tcrn.workflow.portal.locale", "en");
       const send = window.fetch.bind(window);
