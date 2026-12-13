@@ -15,7 +15,7 @@ import {
   readCodexConversationSettings,
 } from "../dist/build/packages/core/src/machine-settings.js";
 import { applyEngineModelPolicySet, engineModelPolicyOnboarding } from "../dist/build/packages/core/src/engine-model-policy.js";
-import { readCodexRootScope } from "../dist/build/packages/core/src/codex-root-scope.js";
+import { readCodexRootScope, readSessionWork } from "../dist/build/packages/core/src/codex-root-scope.js";
 import { registerCodexRootScope } from "../dist/build/packages/core/src/codex-root-scope.js";
 import { prepareHostNativeDispatch } from "../dist/build/packages/core/src/dispatch-workflow.js";
 import { resolveCodexPollingPolicy } from "../dist/build/packages/core/src/codex-peer-hooks.js";
@@ -254,6 +254,28 @@ test("registered Economy root can start with a Main action and resumes only its 
     assert.equal(nativeStartThread.cwd, codexCwd, "thread/start response may itself carry the actual cwd");
   }
   assert.equal((await readCodexRootScope(f.home, rootThreadId)).status, "active");
+  const source = {
+    host: "codex", sessionId: rootThreadId, libraryId: state.metadata.workspaceId,
+    projectId: work.projectId, device: f.home, engineLibraryRoot: f.workspace,
+    binding: { kind: "codex-root", nativeProjectId: nativeStartThread.projectId ?? null },
+  };
+  const inspect = (changes = {}) => readSessionWork(true, async () => ({ ...source, ...changes }));
+  const projection = await inspect();
+  assert.deepEqual(projection, { status: "ready", role: "root", items: [{
+    key: work.externalKey, title: work.title, kind: "Initiative", revision: work.revision, status: "active",
+    closureReady: false, blockedBy: [], pendingOwnerDecision: false,
+  }] });
+  assert.deepEqual(await inspect({ sessionId: "another-session", workId: work.id }), { status: "hidden" });
+  for (const change of [
+    { host: "opencode" }, { projectId: "wrong" }, { libraryId: "other-library" },
+    { device: join(f.root, "offline-device") }, { engineLibraryRoot: join(f.root, "offline-library") },
+    { binding: { ...source.binding, nativeProjectId: "different-native-project" } },
+  ]) assert.deepEqual(await inspect(change), { status: "unknown" });
+  let reads = 0;
+  assert.deepEqual(await readSessionWork(false, async () => { reads++; return source; }), { status: "hidden" });
+  assert.equal(reads, 0);
+  assert.deepEqual(await readSessionWork(true, async () => null), { status: "hidden" });
+  assert.deepEqual(await readSessionWork(true, async () => { throw new Error("private"); }), { status: "unknown" });
   const workPhaseRequest = { ...request, phase: "work" };
   const workPhasePreparation = await prepareHostNativeDispatch(state, workPhaseRequest, { selection: request.selection, argumentsValue: { prompt: "Not a new dispatch" }, nativeSessionId: rootThreadId }, f.home);
   assert.ok(workPhasePreparation.attempt);
@@ -357,6 +379,11 @@ test("registered Economy root can start with a Main action and resumes only its 
   assert.equal((await hook("PreToolUse", childQuery)).reasonCode, "HOOK_QUERY_STARTED");
   assert.equal((await hook("PostToolUse", { ...childQuery, tool_response: readResponse(childId) })).reasonCode, "HOOK_QUERY_CHILD_IN_PROGRESS");
 
+  await transitionWork(f.workspace, { id: work.id, status: "blocked", occurredAt: occurredAt() });
+  assert.equal((await inspect()).items[0].pendingOwnerDecision, false);
+  assert.equal((await inspect({ ownerDecisions: [work.id] })).items[0].pendingOwnerDecision, true);
+  await transitionWork(f.workspace, { id: work.id, status: "active", occurredAt: occurredAt() });
+
   // Advance both workflow status and evidence while the native child remains active.
   state = await transitionWork(f.workspace, { id: work.id, status: "pending-validate", occurredAt: occurredAt() });
   state = await annotateWork(f.workspace, {
@@ -376,6 +403,7 @@ test("registered Economy root can start with a Main action and resumes only its 
     occurredAt: occurredAt(),
   });
   assert.ok(state.work.find(row => row.id === work.id).revision > work.revision);
+  assert.equal((await inspect()).items[0].status, "pending-validate");
   assert.equal((await readCodexRootScope(f.home, rootThreadId)).status, "active");
   assert.equal((await hook("PreToolUse", { ...childQuery, tool_use_id: "child-read-2" })).reasonCode, "HOOK_QUERY_STARTED", "same-root child remains queryable while inProgress after pending-validation/evidence revisions");
   const secondRead = { ...childQuery, tool_use_id: "child-read-2" };
@@ -388,6 +416,9 @@ test("registered Economy root can start with a Main action and resumes only its 
 
   state = await transitionWork(f.workspace, { id: work.id, status: "validated", summary: "Independent INIT validator accepted the fixture", occurredAt: occurredAt() });
   assert.equal(state.work.find(row => row.id === work.id).status, "done");
+  const accepted = (await inspect()).items[0];
+  assert.equal(accepted.status, "validated");
+  assert.equal(accepted.closureReady, true);
   assert.equal((await readCodexRootScope(f.home, rootThreadId)).status, "stale", "a terminal Engine work item ends the root scope");
 
   await hook("UserPromptSubmit", { session_id: rootThreadId, turn_id: "prompt-unknown", prompt: "One-time unknown-target status check" });
@@ -410,6 +441,8 @@ test("registered Economy root can start with a Main action and resumes only its 
 
   assert.deepEqual(await readCodexConversationSettings(f.home), { dualConversation: true, allowNonCoordinatorPolling: false });
   assert.deepEqual(await readFile(settingsFile), settingsBytes, "root registration and polling leave explicit legacy device values byte-for-byte unchanged");
+  await transitionWork(f.workspace, { id: work.id, status: "done", occurredAt: occurredAt() });
+  assert.equal((await inspect()).items[0].status, "done");
 });
 
 test("754: a larger host override cannot lift the generic child cap in either tier mode", async t => {

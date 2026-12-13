@@ -9,8 +9,9 @@ import { recordHostNativeEvents, normalizeHostNativeRecord } from "../dist/build
 import { workProjectContexts } from "../dist/build/packages/core/src/project-chain.js";
 import { applyMachineSettingSet } from "../dist/build/packages/core/src/machine-settings.js";
 import { setWorkspaceSetting } from "../dist/build/packages/core/src/workspace.js";
+import { annotateWork, createWork, readSessionWork } from "../dist/build/packages/core/src/index.js";
 import { runNativeToolCommand } from "../dist/build/packages/cli/src/native-tool-commands.js";
-import { nativeFixture, selection, codexGuardFixture } from "./helpers/host-native-fixture.mjs";
+import { nativeFixture, selection, codexGuardFixture, requestFor } from "./helpers/host-native-fixture.mjs";
 
 test("native preparation enforces persisted device and shared child concurrency caps", async t => {
   for (const scope of ["device", "children"]) {
@@ -262,4 +263,52 @@ test("INIT068 native implementation blocks missing typed content while research 
   assert.ok(implementation.context.contentAdmissionProblems.length > 0);
   assert.deepEqual(implementation.context.workContent, research.context.workContent);
   assert.deepEqual(implementation.context.involvedProjects.targets, []);
+});
+
+test("session work follows the current native attempt and verified project hierarchy only", async t => {
+  const f = await nativeFixture(t);
+  await mkdir(f.home, { recursive: true });
+  const projectId = f.work.projectId;
+  const libraryId = f.state.metadata.workspaceId;
+  const source = { host: "codex", sessionId: "provider-session", libraryId, projectId, device: f.home, engineLibraryRoot: f.workspace };
+  const query = binding => readSessionWork(true, async () => ({ ...source, binding }));
+  const bind = async (state, work) => {
+    const request = requestFor(work);
+    const p = await prepareHostNativeDispatch(state, request, { selection, argumentsValue: { prompt: "private" } }, f.home);
+    assert.ok(p.attempt, JSON.stringify(p.decision.reasons));
+    const receipt = recordHostNativeEvents(p, [{
+      id: "start", at: new Date().toISOString(), kind: "host-response", sourceTool: "fixture.spawn",
+      raw: { state: "running", session: source.sessionId }, providerId: { pointer: "/session" },
+      status: { pointer: "/state", mapping: { running: "running" } },
+    }]);
+    return { kind: "execution", attemptId: p.attempt.id, receipt };
+  };
+  const previous = await bind(f.state, f.work);
+  assert.equal((await query(previous)).role, "execution");
+  const state = await createWork(f.workspace, {
+    projectId, parentId: f.work.id, externalKey: "EPIC-CHILD", kind: "Epic", title: "Child",
+    relations: { blockedBy: [f.work.id] },
+    involvedProjects: { state: "coordination-only", targets: [] }, occurredAt: new Date().toISOString(),
+  });
+  const work = state.work.find(row => row.externalKey === "EPIC-CHILD");
+  const binding = await bind(state, work);
+  const result = await query(binding);
+  assert.deepEqual(result.items.map(item => item.key), [f.work.externalKey, work.externalKey]);
+  assert.deepEqual(result.items[1].blockedBy, [f.work.externalKey]);
+  assert.equal(JSON.stringify(result).includes("private"), false);
+  const drift = recordHostNativeEvents(binding.receipt.preparation, [{
+    ...binding.receipt.events[0], id: "other", raw: { session: "other", state: "running" },
+  }, binding.receipt.events[0]]);
+  for (const invalid of [
+    { ...binding, receipt: drift },
+    { ...binding, receipt: previous.receipt }, { ...binding, receipt: { ...binding.receipt, execution: "accepted" } },
+    { kind: "execution", workId: work.id }, { ...binding, receipt: recordHostNativeEvents(binding.receipt.preparation, [response(new Date().toISOString())], binding.receipt) },
+  ]) assert.deepEqual(await query(invalid), { status: "unknown" });
+  for (const change of [{ sessionId: "other" }, { libraryId: "other" }, { projectId: "other" }, { host: "other" }]) {
+    assert.deepEqual(await readSessionWork(true, async () => ({ ...source, binding, ...change })), { status: "unknown" });
+  }
+  await annotateWork(f.workspace, { id: work.id, summary: "Changed", occurredAt: new Date().toISOString() });
+  assert.deepEqual(await query(binding), { status: "unknown" }, "a stale child revision must be rebound");
+  await writeFile(join(f.home, "user-disabled"), "");
+  assert.deepEqual(await query(binding), { status: "hidden" });
 });

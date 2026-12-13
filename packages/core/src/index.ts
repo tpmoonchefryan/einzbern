@@ -936,3 +936,4 @@ export { readDotExtensionSource } from "./dot-agents.js";
 export { readWorkContentRolloutReadiness } from "./workspace.js";
 
 export type { CodexHookAdmission } from "./host-hooks.js";
+export { readSessionWork, type SessionWorkRead, type SessionWorkSource } from "./codex-root-scope.js";
