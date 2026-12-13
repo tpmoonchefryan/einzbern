@@ -550,7 +550,7 @@ test("782: only verified evidence bypasses admission, preserving order, prior ou
     return { env: {} };
   };
   const run = async (candidate, extra = {}) => (await runGates(candidate, {
-    ...scope, at: at(), admit, admissionPreservesInputs: true, ...extra,
+    ...scope, at: at(), admit, admissionPreservesInputs: () => true, ...extra,
   })).run;
   const first = await run(single);
   assert.equal(calls, 1);
@@ -565,7 +565,7 @@ test("782: only verified evidence bypasses admission, preserving order, prior ou
   assert.equal((await run({ ...single, release: true })).gates[0].verification.mode, "executed");
   assert.equal(calls, 4);
   const changed = await run(single, {
-    admissionPreservesInputs: false,
+    admissionPreservesInputs: () => false,
     admit: async () => ({ env: { TZ: "Etc/GMT+4" } }),
   });
   assert.equal(changed.gates[0].verification.mode, "executed");

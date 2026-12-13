@@ -496,7 +496,7 @@ interface RunGatesOptions {
   readonly outputBytes?: number;
   readonly env?: NodeJS.ProcessEnv;
   /** Admission adds only slot metadata and keeps the current memory lease and all fingerprint inputs. */
-  readonly admissionPreservesInputs?: boolean;
+  readonly admissionPreservesInputs?: () => boolean;
   readonly admit?: () => Promise<RunGatesAdmission>;
 }
 
@@ -620,11 +620,13 @@ async function resolveGateCheck(
   const leaseInput = gate.reuse?.environment?.some(name => name === HEAVY_SLOT_VARIABLE || name === MEMORY_LEASE_VARIABLE);
   // A child budget can pick fewer workers than its parent. Its command is unknown until admission.
   const needsChild = gate.command.includes("--test") && context.environment[MEMORY_LEASE_VARIABLE] !== undefined;
-  const stable = !options.admit || (options.admissionPreservesInputs && !leaseInput);
-  if (gate.reuse && !context.release && stable && !needsChild) {
+  const stable = () => !options.admit || (!leaseInput && options.admissionPreservesInputs?.() === true);
+  if (gate.reuse && !context.release && !needsChild && stable()) {
     const reused = await withProofLock(async () => {
       const command = memoryGateCommand(gate.command, cwd, context.environment);
-      return fromProof(await inspectGateReuse({ ...context, command }), command);
+      const decision = await inspectGateReuse({ ...context, command });
+      // Earlier checks, lock contention and asynchronous hashing can outlive a device policy.
+      return decision.proof && stable() ? fromProof(decision, command) : null;
     });
     if (reused) return reused;
   }

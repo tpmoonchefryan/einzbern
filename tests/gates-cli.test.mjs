@@ -185,6 +185,19 @@ test("the CLI plans reusable package checks and preserves the original gate outp
   }
   assert.equal(reused.run.gates[0].verification.mode, "reused");
   assert.equal(reused.run.gates[0].outputFile, first.run.gates[0].outputFile);
+  // A preceding gate changes the isolated device while the plan is in flight.
+  const settings = join(process.env.EINZBERN_HOME, "machine-settings.json");
+  const opening = {
+    name: "opening",
+    command: [node, "-e", "require('node:fs').writeFileSync(process.argv[1], 'invalid')", settings],
+  };
+  await writeFile(checksPath, JSON.stringify([opening, check]));
+  try {
+    await assert.rejects(run(), { reasonCode: "MACHINE_SETTINGS_FILE_INVALID" });
+  } finally {
+    await rm(settings, { force: true });
+    await writeFile(checksPath, JSON.stringify([check]));
+  }
   await put(project, "src/a.ts", "second candidate\n");
   assert.equal((await plan()).verification[0].action, "run");
   assert.equal((await run()).run.gates[0].verification.mode, "executed");

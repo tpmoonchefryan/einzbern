@@ -1163,11 +1163,12 @@ async function withLocalGateExecution<T>(
     return await operation((plan, options) => {
       const holdForBatch = plan.release || !plan.gates.some(gate => gate.reuse !== undefined);
       // A memory lease can rewrite Node argv. Only a verified proof may avoid admission.
-      let admissionPreservesInputs = false;
-      if (!holdForBatch && !process.env[MEMORY_LEASE_VARIABLE] && !(options.env?.[MEMORY_LEASE_VARIABLE])) {
+      const admissionPreservesInputs = () => {
+        if (holdForBatch || process.env[MEMORY_LEASE_VARIABLE] !== undefined ||
+            options.env?.[MEMORY_LEASE_VARIABLE] !== undefined) return false;
         maxConcurrentHeavyRuns(); // Invalid device settings must still refuse a warm run.
-        admissionPreservesInputs = !readMemoryPolicy(deviceDirectory())?.enabled;
-      }
+        return !readMemoryPolicy(deviceDirectory())?.enabled;
+      };
       return runGates(plan, {
         ...options,
         admissionPreservesInputs,
