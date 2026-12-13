@@ -68,6 +68,7 @@ export interface NativeToolResponseInput {
   readonly verification: NativeToolEvidence["verification"];
 }
 function fail(message: string): never { throw new NativeToolEvidenceError(message); }
+export { pointer as nativeObservationValue };
 function pointer(value: unknown, path: string): unknown {
   if (!path.startsWith("/")) return fail("provider pointer must be a nonempty JSON pointer");
   let item = value;

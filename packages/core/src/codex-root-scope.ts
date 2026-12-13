@@ -11,7 +11,7 @@ import { validateHostExecutionRequest } from "./execution-fallback.js";
 import type { HostExecutionRequest } from "./execution-fallback.js";
 import { isCodexNativeSpawn } from "./codex-tool-identity.js";
 import { validatePackDispatchContext } from "./pack-dispatch.js";
-import { normalizeHostNativeRecord, validateHostNativePreparation } from "./native-tool-evidence.js";
+import { nativeObservationValue, normalizeHostNativeRecord, validateHostNativePreparation } from "./native-tool-evidence.js";
 import { workContent } from "./work-content.js";
 import { isValidationLabel, workflowStatus } from "./work-validation.js";
 import { storedRelations } from "./work-relations.js";
@@ -547,7 +547,7 @@ function currentExecution(source: SessionWorkSource): HostExecutionRequest | nul
   // A later status report cannot establish or replace the launch identity.
   const identities = receipt.events.filter(event => event.providerId);
   if (!identities.some(event => event.kind === "host-response" && event.sourceTool === attempt.toolName) ||
-      identities.some(event => optionalPointer(event.raw, event.providerId!.pointer) !== source.sessionId)) return null;
+      identities.some(event => nativeObservationValue(event.raw, event.providerId!.pointer) !== source.sessionId)) return null;
   const auth = request.authorization;
   if (auth.status !== "covered" || !auth.actions.includes(request.action) || !auth.hosts.includes(request.capabilities.hostKind) ||
       (auth.workIds !== "all" && !auth.workIds.includes(request.workId))) return null;
@@ -608,14 +608,16 @@ export async function readSessionWork(enabled: boolean, load: () => Promise<Sess
       if (!execution) return unknown;
     }
     const expires = (root ?? execution)?.authorization.expiresAt;
-    if (expires && parseStrictInstant(expires) <= parseStrictInstant(new Date().toISOString())) return unknown;
+    const deadline = expires ? parseStrictInstant(expires) : undefined;
+    const expired = (): boolean => deadline !== undefined && deadline <= BigInt(Date.now()) * 1_000_000n;
+    if (expired()) return unknown;
     const state = await validateWorkspace(engineLibraryRoot);
     if (state.metadata.workspaceId !== libraryId || !state.projects.some(row => row.id === projectId && !row.tombstone)) return unknown;
     const work = root ? registeredWork(state, root) : state.work.find(row =>
       row.id === execution?.workId && row.revision === execution.workRevision && row.projectId === projectId && !row.tombstone);
     if (!work || (root && work.revision < root.engine.workRevision)) return unknown;
     const items = sessionItems(state, source, work, root?.pack?.id);
-    return items ? { status: "ready", role: root ? "root" : "execution", items } as const : unknown;
+    return items && !expired() ? { status: "ready", role: root ? "root" : "execution", items } as const : unknown;
   } catch {
     return unknown;
   }

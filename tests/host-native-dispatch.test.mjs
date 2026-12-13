@@ -272,8 +272,9 @@ test("session work follows the current native attempt and verified project hiera
   const libraryId = f.state.metadata.workspaceId;
   const source = { host: "codex", sessionId: "provider-session", libraryId, projectId, device: f.home, engineLibraryRoot: f.workspace };
   const query = binding => readSessionWork(true, async () => ({ ...source, binding }));
-  const bind = async (state, work) => {
+  const bind = async (state, work, expiresAt) => {
     const request = requestFor(work);
+    if (expiresAt) request.authorization.expiresAt = expiresAt;
     const p = await prepareHostNativeDispatch(state, request, { selection, argumentsValue: { prompt: "private" } }, f.home);
     assert.ok(p.attempt, JSON.stringify(p.decision.reasons));
     const receipt = recordHostNativeEvents(p, [{
@@ -296,6 +297,26 @@ test("session work follows the current native attempt and verified project hiera
   assert.deepEqual(result.items.map(item => item.key), [f.work.externalKey, work.externalKey]);
   assert.deepEqual(result.items[1].blockedBy, [f.work.externalKey]);
   assert.equal(JSON.stringify(result).includes("private"), false);
+  const now = Date.now();
+  const expiring = await bind(state, work, new Date(now + 60_000).toISOString());
+  assert.deepEqual(await query(expiring), result);
+  const clock = t.mock.method(Date, "now", () => now + 60_000);
+  clock.mock.mockImplementationOnce(() => now);
+  try {
+    assert.deepEqual(await query(expiring), { status: "unknown" }, "authority must still cover the result after the read");
+  } finally {
+    clock.mock.restore();
+  }
+  const launch = binding.receipt.events[0];
+  const escaped = {
+    ...launch, raw: { "chat/id~": source.sessionId, state: "running" }, providerId: { pointer: "/chat~1id~0" },
+  };
+  const followup = { ...launch, id: "status", sourceTool: "fixture.status", association: { localAttemptId: binding.attemptId, basis: "fixture observation of the same attempt" } };
+  const replay = first => query({ ...binding, receipt: recordHostNativeEvents(binding.receipt.preparation, [first, followup]) });
+  assert.deepEqual(await replay({ ...escaped, raw: {
+    "chat/id~": "unrelated", "chat~1id~0": source.sessionId, state: "running",
+  } }), { status: "unknown" }, "a literal escaped key cannot mask a conflicting launch identity");
+  assert.deepEqual(await replay(escaped), result, "use the same JSON Pointer semantics as native receipt validation");
   const drift = recordHostNativeEvents(binding.receipt.preparation, [{
     ...binding.receipt.events[0], id: "other", raw: { session: "other", state: "running" },
   }, binding.receipt.events[0]]);
