@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import type { PackPlan, PackWorkReference, WorkRecord } from "../../protocol/src/index.js";
+import type { WorkContent } from "./work-content.js";
+import type { WorkspaceState, resolveWorkRecord } from "./workspace.js";
 
 const WORK_ID_PATTERN = /^work:[a-z0-9][a-z0-9._-]{0,127}$/u;
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
@@ -90,4 +93,105 @@ export function normalizeDispatchAdmissionEvidence(value: unknown, { workId = nu
 export function dispatchEvidenceKind(value: unknown): "native-tool" | "process" {
   if (!recordObject(value)) return "process";
   return value.evidenceType === "native-tool" || recordObject(value.record) && recordObject(value.record.attempt) && value.record.attempt.schemaVersion === "tcrn.native-tool-attempt.v1" || recordObject(value.attempt) && value.attempt.schemaVersion === "tcrn.native-tool-attempt.v1" ? "native-tool" : "process";
+}
+
+// Only progress can be discarded. Keep approvals, relations, results and unknown
+// extensions in the comparison so a changed contract still needs a new plan.
+function dispatchScope(work: WorkRecord): string {
+  const { revision, updatedAt, summary, status, scopeDigest, extensions, ...identity } = work;
+  const { "advisory:evidence": evidence, "advisory:evidence-snapshot": snapshot,
+    "advisory:work-content-impact": impact, "advisory:work-content": content, ...scope } = extensions;
+  if (!content || !recordObject(content.value)) return dispatchAdmissionDigest({ identity, scope, content: content ?? null });
+  const { evidence: reports, ...contract } = content.value;
+  return dispatchAdmissionDigest({ identity, scope, content: { ...content, value: contract } });
+}
+
+/** Project current source revisions without rewriting the stored Pack or prior attempts. */
+export function rebindPackProgress(state: WorkspaceState, pack: WorkRecord, plan: PackPlan, fail: (reason: string) => never, resolveRecord: typeof resolveWorkRecord): PackPlan {
+  const live = new Map(state.work.map(work => [work.id, work]));
+  const checked = new Map<string, number>();
+  const history = new Map<string, WorkRecord[]>();
+  const positions = new WeakMap<WorkRecord, number>();
+  const open = ["planned", "ready", "active"];
+  let indexed = false;
+  function progressOnly(work: WorkRecord, from: number): boolean {
+    if (checked.get(work.id) === from) return true;
+    const scope = dispatchScope(work);
+    let expected = from;
+    for (const row of history.get(work.id) ?? []) {
+      if (row.revision < from) continue;
+      if (row.revision !== expected || !open.includes(row.status) || dispatchScope(row) !== scope) return false;
+      expected++;
+    }
+    if (expected !== work.revision + 1) return false;
+    checked.set(work.id, from);
+    return true;
+  }
+  // A parent can change independently of every explicitly pinned source.
+  // Retain one baseline per work and subsequent revisions in event order.
+  for (const [index, { payload }] of state.events.entries()) {
+    if (!recordObject(payload) || !recordObject(payload.record) || payload.record.schemaVersion !== "tcrn.work.v1") continue;
+    const raw = payload.record as unknown as WorkRecord;
+    const row = recordObject(raw.extensions["advisory:scope"]?.value)
+      ? resolveRecord(raw, history.get(raw.id)?.at(-1), "WORKSPACE_EVENT_CORRUPT") : raw;
+    positions.set(row, index);
+    if (row.id === pack.id && row.revision === 1) indexed = true;
+    if (!indexed) {
+      history.set(row.id, [row]);
+      continue;
+    }
+    const revisions = history.get(row.id);
+    if (revisions) revisions.push(row);
+    else history.set(row.id, [row]);
+  }
+  const versions = history.get(pack.id);
+  if (!indexed || !versions || versions.length !== pack.revision || versions.some((row, i) => row.revision !== i + 1)) fail("Pack source reference history is unavailable; prepare a fresh plan");
+  const original = positions.get(versions[0]!)!;
+  // Rewriting paths or moving work between rows cannot renew write authority.
+  // Only a recorded replacement that removes all writes from a row can use the
+  // newer read-only baseline. A changed ancestor otherwise needs a fresh Pack.
+  function effectiveSince(assignment: PackPlan["assignments"][number]): number {
+    const writes = (row: typeof assignment) => row.files.some(file => file.access !== "read");
+    if (writes(assignment)) return original;
+    for (const version of versions!) {
+      const content = version.extensions["advisory:work-content"]?.value as WorkContent | undefined;
+      const prior = content?.packPlan?.assignments.find(row => row.id === assignment.id);
+      if (!prior) return original;
+      if (!writes(prior)) return positions.get(version)!;
+    }
+    return original;
+  }
+  function current(ref: PackWorkReference, since: number): PackWorkReference {
+    const work = live.get(ref.id);
+    if (!work || work.projectId !== pack.projectId || work.tombstone) return ref;
+    const seen = new Set([work.id]);
+    let parent = work.parentId;
+    while (parent !== null) {
+      const ancestor = live.get(parent);
+      const revision = history.get(parent)?.findLast(row => positions.get(row)! < since)?.revision;
+      if (seen.has(parent) || !ancestor || !revision || ancestor.tombstone ||
+          (ancestor.revision !== revision && !progressOnly(ancestor, revision))) {
+        fail("Pack source reference " + ref.id + " has a changed or unverified ancestor " + parent + "; prepare a new Pack against the current scope");
+      }
+      seen.add(parent);
+      parent = ancestor.parentId;
+    }
+    if (work.revision <= ref.revision || !open.includes(work.status) || !progressOnly(work, ref.revision)) return ref;
+    return { ...ref, revision: work.revision };
+  }
+  return {
+    ...plan,
+    initiative: current(plan.initiative, original),
+    assignments: plan.assignments.map(row => {
+      const since = effectiveSince(row);
+      const bind = (ref: PackWorkReference) => current(ref, since);
+      return {
+        ...row,
+        sourceWorks: row.sourceWorks.map(bind),
+        criteria: row.criteria.map(c => ({ ...c, acceptanceOwner: bind(c.acceptanceOwner), requirementOwner: bind(c.requirementOwner) })),
+        prerequisites: row.prerequisites.map(p => p.kind === "blocked-by" ? { ...p, work: bind(p.work), blocker: bind(p.blocker) } : p),
+        verification: row.verification && { ...row.verification, verifiers: row.verification.verifiers.map(bind) },
+      };
+    }),
+  };
 }

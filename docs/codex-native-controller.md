@@ -41,6 +41,40 @@ native project ID (or null), raw startup evidence, separate Engine binding, and
 normal-creation Economy policy plus actual host model readback. The Engine library
 path can differ from the Codex project cwd.
 
+### Filling slots for an explicit Economy root
+
+On handoff, a worker return or failure, failed preparation, batch end and
+stage close, reconcile the authorized implementation queue against live Pack
+rows and native attempts. Do this before waiting or reporting. Include ready
+work from other authorized batches only when their release conditions hold.
+Preserve every earlier receipt. An empty local list calls for reviewing the
+authorized initiatives, dependencies and conditions, including old work.
+
+1. Run `execution-batch-plan --from-file queue.json` with `economyRoot: true`,
+   availableCandidates, occupiedWrites, freeSlots and packages. Count only
+   genuinely free slots within project, device, host and Pack limits, including
+   reservations for unknown starts. Use stable package IDs, repository-qualified
+   writes, explicit authorization and required inputs. Include a package's
+   `prior: null` only for a first start. Otherwise supply its latest
+   `prior: {attemptId, outcome, evidence}` from the retained observations.
+   For preparation failures use the application attempt ID. Use running,
+   unknown, returned, failed or preparation-failed as observed. Use retry-ready
+   only after confirming non-execution or terminal failure and resolving the
+   cause under current authority. Keep the failed attempt and assign a fresh
+   attempt ID. Reconcile unknown calls by identity before retrying.
+2. For prepare-and-dispatch, recheck each selected row against current sources,
+   prerequisites, writable roots, category and hard limits. Freeze compatible
+   rows in Pack order. Use execution-host-prepare for each worker. A prepared
+   attempt grants no extra permission and occupies no native slot. Invoke the
+   actual native tool for each admitted attempt and retain its arguments,
+   attempt ID, native identity, time and raw result. Record a gap and replan
+   immediately when preparation fails or a slot becomes free.
+3. Record waiting reasons. For reconcile-attempts consume native notifications
+   and reconcile unresolved identities. Stop polling between events. Do not
+   infer success from a returned worker. Check results, have the merger test
+   affected interfaces and dispatch independent INIT validation once every
+   Epic is ready. Preserve original identities on rollback.
+
 ### Safe root creation and first turn
 
 Reuse a prior root choice only for the same Engine project and authorized work

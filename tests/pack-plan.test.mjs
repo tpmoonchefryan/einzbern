@@ -6,6 +6,9 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import {
   admitTemplateInWorkspace,
+  materializeWorkspace,
+  recordMinutes,
+  resolvePackDispatchContext,
   defaultWorkContentTemplate,
   validatePackPlan,
   workContentDraft,
@@ -323,6 +326,120 @@ test("PACK ordinary work APIs preserve ordered source assignments and reverse St
   await assert.rejects(() => cli(["work-create", ...common, "--at", at(), "--external-key", "TCRN-CROSS-PACK-STALE-REF", "--kind", "Pack", "--title", "Stale reference", "--content", JSON.stringify(invalidContent), "--template-receipt", JSON.stringify(receipt)]), error => error.reasonCode === "WORKSPACE_INPUT_INVALID");
   const afterRefusal = await cli(["work-list", ...common, "--kind", "Pack"]);
   assert.equal(afterRefusal.total, 1, "stale source snapshots are rejected before an event is appended");
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--scope", "Original Epic scope"]);
+  await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--status", "ready", "--project", fixture.projectId]);
+  const sourceKey = "TCRN-CROSS-STORY-PROGRESS";
+  const story = await create("Story", sourceKey, epic223.id, {
+    status: "ready", content: fixtureContent("Story", deriveStableId("work", sourceKey)),
+  });
+  const row = { ...plan.assignments[0], id: "progress", status: "ready", sourceWorks: [workRef(story)],
+    criteria: [criterion(story)], resultSources: [] };
+  const nextContent = { ...content, packPlan: { ...plan, assignments: [row] } };
+  const next = await cli(["work-create", ...common, "--at", at(), "--external-key", "TCRN-CROSS-PACK-PROGRESS", "--kind", "Pack",
+    "--title", "Progress recovery", "--content", JSON.stringify(nextContent), "--template-receipt", JSON.stringify(receipt)]);
+  const binding = { packId: next.record.id, packRevision: 1, assignmentId: row.id, assignmentIds: [row.id],
+    batchId: "wave", batchAttemptId: "attempt", capacity: { limit: 1, active: 0 } };
+  const before = await materializeWorkspace(fixture.workspace);
+  const original = resolvePackDispatchContext(before, binding, story.id, story.revision);
+  await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--status", "active", "--project", fixture.projectId]);
+  const compressed = await materializeWorkspace(fixture.workspace);
+  assert.equal(compressed.events.at(-1).payload.record.extensions["advisory:scope"].value.schemaVersion, "tcrn.work-scope-reference.v1");
+  assert.equal(resolvePackDispatchContext(compressed, binding, story.id, story.revision).assignment.id, row.id);
+  const active = await cli(["work-transition", ...workspaceArgs, "--at", at(), "--id", story.id, "--status", "active", "--project", fixture.projectId]);
+  const noted = await advanceToSourceRevision(active.record, active.record.revision + 1, "progress");
+  const evidenceOnly = fixtureContent("Story", story.id);
+  evidenceOnly.evidence = fixtureContent("Story", story.id, { complete: true }).evidence;
+  const { record: progressed } = await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", noted.id, "--content", JSON.stringify(evidenceOnly)]);
+  const current = await materializeWorkspace(fixture.workspace);
+  const resolve = (state, revision = progressed.revision) => resolvePackDispatchContext(state, binding, story.id, revision);
+  const rebound = resolve(current);
+  assert.equal(rebound.assignment.criteria[0].requirementOwner.revision, progressed.revision);
+  assert.equal(rebound.sourceContexts[0].context.workRevision, progressed.revision);
+  assert.equal(original.assignment.sourceWorks[0].revision, story.revision);
+  assert.equal(resolve(current).digest, rebound.digest);
+  assert.throws(() => resolve(current, story.revision));
+  assert.throws(() => resolve({ ...current, events: [] }));
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--scope", "Restricted parent scope"]);
+  const restricted = await materializeWorkspace(fixture.workspace);
+  assert.throws(() => resolve(restricted), /source reference/);
+  const tightened = structuredClone(current);
+  const parent = structuredClone(tightened.work.find(item => item.id === epic223.id));
+  tightened.work = tightened.work.map(item => item.id === parent.id ? parent : item);
+  parent.revision++;
+  parent.extensions["advisory:work-content"] = { required: false, value: {
+    ...fixtureContent("Epic", parent.id), constraints: ["Read only"], details: { interfaces: "Read", deliverables: "Report" },
+  } };
+  tightened.events.push({ payload: { record: parent } });
+  assert.throws(() => resolve(tightened), /source reference/);
+  // No Story revision change: an implicit Epic can still narrow the worker permissions.
+  const inherited = structuredClone(compressed);
+  inherited.work = inherited.work.map(item => item.id === parent.id ? parent : item);
+  inherited.events.push({ payload: { record: parent } });
+  assert.throws(() => resolve(inherited, story.revision), /source reference/);
+  const changedRoot = structuredClone(inherited.work.find(item => item.id === initiative.id));
+  changedRoot.revision++;
+  changedRoot.summary = "progress";
+  inherited.work = inherited.work.map(item => item.id === changedRoot.id ? changedRoot : item);
+  inherited.events.push({ payload: { record: changedRoot } });
+  assert.throws(() => resolve(inherited, story.revision), /source reference/);
+  assert.throws(() => resolve({ ...current, events: current.events.filter(e => e.payload.record?.id !== epic223.id) }));
+  // A formal replacement of the assignment has its own authorization baseline.
+  // A later summary preserves that baseline, including any subsequent restrictions.
+  const newRow = { ...row, sourceWorks: [workRef(progressed)], criteria: [criterion({ ...progressed, content: evidenceOnly })],
+    files: row.files.map(({ condition, ...file }) => ({ ...file, access: "read" })) };
+  // Reordering scopes or adding unrelated reads must not renew a retained write.
+  for (const files of [[...row.files].reverse(), row.files.slice(1), [...row.files, row.files[0]],
+    row.files.map(file => ({ ...file, path: "./" + file.path })),
+    row.files.map(file => ({ ...file, path: file.path.replace("/", "//") })),
+    row.files.map(file => ({ ...file, path: "alias/../" + file.path })),
+    row.files.map(file => file.access === "modify" ? { ...file, access: "conditional", condition: "If approved" } : file), [...row.files, { repository: "Einzbern", path: "README.md", access: "read" }],
+    row.files.map(file => ({ ...file, resolution: "Same permission" }))]) {
+    const copy = structuredClone(inherited);
+    const previous = copy.work.find(item => item.id === next.record.id);
+    const revision = structuredClone(previous);
+    revision.revision++;
+    revision.extensions["advisory:work-content"].value.packPlan.assignments[0].files = files;
+    copy.work = copy.work.map(item => item.id === previous.id ? revision : item);
+    copy.events.push({ payload: { record: revision } });
+    assert.throws(() => resolvePackDispatchContext(copy, { ...binding, packRevision: 2 }, story.id, story.revision), /source reference/);
+  }
+  const decision = await recordMinutes(fixture.workspace, {
+    projectId: fixture.projectId, externalKey: "PACK-READ-ONLY", title: "Fixture plan replacement",
+    summary: "Synthetic change in an isolated fixture", decidedBy: ["owner:fixture"], linkedWorkIds: [],
+    decisions: ["Replace the assignment with read-only access."], occurredAt: at(),
+  });
+  const replacement = await annotateContent(next.record, { ...nextContent, changeDecision: decision.minutes[0].id + "#D1",
+    packPlan: { ...nextContent.packPlan, assignments: [newRow] } });
+  const updated = revision => ({ ...binding, packRevision: revision });
+  const fresh = state => resolvePackDispatchContext(state, updated(state.work.find(item => item.id === next.record.id).revision), story.id, progressed.revision);
+  assert.equal(replacement.revision, 2);
+  assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
+  const restored = await materializeWorkspace(fixture.workspace);
+  function replaceFiles(state, files, id = row.id) {
+    const revised = structuredClone(state.work.find(item => item.id === next.record.id));
+    revised.revision++;
+    Object.assign(revised.extensions["advisory:work-content"].value.packPlan.assignments[0], { files, id });
+    return { ...state, work: state.work.map(item => item.id === revised.id ? revised : item),
+      events: [...state.events, { payload: { record: revised } }] };
+  }
+  assert.throws(() => fresh(replaceFiles(restored, row.files)), /new Pack/);
+  const renamed = replaceFiles(restored, row.files, "different");
+  assert.throws(() => resolvePackDispatchContext(renamed, { ...updated(3), assignmentId: "different",
+    assignmentIds: ["different"] }, story.id, progressed.revision), /new Pack/);
+  const summaryOnly = await advanceToSourceRevision(replacement, 3, "same read-only plan");
+  assert.ok(fresh(await materializeWorkspace(fixture.workspace)).assignment.files.every(file => file.access === "read"));
+  await cli(["work-annotate", ...workspaceArgs, "--at", at(), "--id", epic223.id, "--title", "Changed again"]);
+  await advanceToSourceRevision(summaryOnly, 4, "no new authorization");
+  const oldScope = await materializeWorkspace(fixture.workspace);
+  assert.throws(() => fresh(oldScope), /source reference/);
+  assert.throws(() => fresh(replaceFiles(oldScope, newRow.files.slice(1))), /new Pack/);
+  assert.throws(() => fresh(replaceFiles(replaceFiles(oldScope, row.files), newRow.files)), /new Pack/);
+  const extensions = structuredClone(current.work.find(item => item.id === story.id).extensions);
+  extensions["advisory:work-content"].value.requirements[0].text = "Changed requirement";
+  for (const change of [{ extensions }, { status: "blocked" }, { title: "Changed task" }, { involvedProjects: [] }]) {
+    const work = current.work.map(item => item.id === story.id ? { ...item, ...change } : item);
+    assert.throws(() => resolve({ ...current, work }));
+  }
 });
 
 test("Pack plan schema and ordered references reject malformed plans", async () => {
