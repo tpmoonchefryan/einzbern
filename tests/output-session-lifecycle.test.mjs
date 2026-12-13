@@ -301,6 +301,10 @@ async function slotGroups() {
   return states.filter((state) => state?.state === "bound").map((state) => state.processGroup);
 }
 
+if (mode === "controller-timeout") {
+  test("early assertion before a hanging gate", () => assert.equal(1, 2, "early gate failure"));
+}
+
 test("the controller registers, bounds, captures, and reaps gate groups", async () => {
   if (mode === "registration-race") {
     const command = [process.execPath, "-e", "require('node:fs').writeFileSync(process.env.TCRN_GATE_STARTED_PATH, 'started\\n'); setInterval(() => {}, 1000);"];
@@ -2669,7 +2673,9 @@ test("an unbound detached test controller exits before discovery after its task 
     TMPDIR: await runTemporaryDirectory(context),
   });
   await waitForPath(lockPath(root), interrupted.result);
-  await waitForPath(readyPath, interrupted.result);
+  // This marker follows the build. Race startup against child exit instead
+  // of spending the binding probe window while the compiler is still running.
+  await waitForFixtureReadiness(readyPath, interrupted.result);
   const ready = await readJsonWhenReady(readyPath, interrupted.result);
   assert.ok(Number.isSafeInteger(ready.processGroup) && ready.processGroup > 0);
   assert.deepEqual(JSON.parse(await readFile(resolve(lockPath(root), "owner.json"), "utf8")).processGroup, null);
@@ -3009,7 +3015,9 @@ test("a bound bootstrap blocks recovery before it starts the test controller", a
     TMPDIR: await runTemporaryDirectory(context),
   });
   await waitForPath(lockPath(root), interrupted.result);
-  await waitForPath(boundPath, interrupted.result);
+  // The bootstrap cannot pass its run gate until this test observes binding.
+  // Waiting for child exit on a slow build would force the run gate to time out.
+  await waitForFixtureReadiness(boundPath, interrupted.result);
   const bound = await readJsonWhenReady(boundPath, interrupted.result);
   assert.ok(Number.isSafeInteger(bound.processGroup) && bound.processGroup > 0);
   assert.ok(Number.isSafeInteger(bound.ownerProcessGroup) && bound.ownerProcessGroup > 0);
@@ -3558,7 +3566,14 @@ test("the real gates-run child policy privately manages groups, registration rac
   assert.equal(timeout.code, 1, timeout.stderr);
   assert.equal(timeout.signal, null);
   assert.equal(timeout.stdout, "");
-  assert.equal(JSON.parse(timeout.stderr).reasonCode, "TEST_CONTROLLER_TIMEOUT");
+  const receipt = JSON.parse(timeout.stderr);
+  assert.equal(receipt.reasonCode, "TEST_CONTROLLER_TIMEOUT");
+  if (process.platform === "linux" && process.env.GITHUB_ACTIONS !== "true") {
+    const { firstFailure } = JSON.parse(receipt.error);
+    assert.equal(firstFailure.name, "early assertion before a hanging gate");
+    assert.match(firstFailure.stack, /early gate failure/u);
+    assert.match(firstFailure.stack, /entrypoint\.test\.mjs:\d+:\d+/u);
+  }
   const timeoutProbe = await readJsonWhenReady(common.TCRN_TEST_CONTROLLER_CHILD_RACE_PROBE_PATH);
   assert.equal(timeoutProbe.stage, "spawned-before-bind");
   assert.ok(Number.isSafeInteger(timeoutProbe.processGroup) && timeoutProbe.processGroup > 0);

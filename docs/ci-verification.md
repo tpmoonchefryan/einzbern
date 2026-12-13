@@ -33,8 +33,14 @@ are `notRunHere`; full local acceptance remains separately required. Fixed light
 coverage does not expand on unknown changed paths and does not claim those paths
 are safe. There is no baseline lookup or impact selection on this hosted path.
 The local `verify:p1` and explicit wrapper `--mode pf2-h1` remain unchanged full
-contracts; hosted manual dispatch no longer selects P1/H1. Core's full controller
-cap remains 900000ms and P8's remains 600000ms; incomplete tests remain red.
+contracts; hosted manual dispatch no longer selects P1/H1. The local Linux full Core controller emits a
+`TEST_CONTROLLER_SLOW` JSON line on stderr at 900 seconds and stops at 1800
+seconds. The warning reports observed file counts, the time of the last file
+return and any captured first failure. Silence alone does not stop a test. Set `TCRN_TEST_CONTROLLER_TIMEOUT_MS`
+to a shorter positive integer for a bounded run. The default local Linux
+`engine:test` gate allows an additional 120 seconds for startup, build and
+cleanup. Explicit gate deadlines take precedence. P8 retains its 600-second
+limit, and incomplete tests remain red.
 
 ## Portal evidence and fixtures (local full validation)
 
