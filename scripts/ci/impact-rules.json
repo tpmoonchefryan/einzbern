@@ -2497,7 +2497,7 @@
     "tests/act3-persona-render.test.mjs": "36f58541f5dfe8150bdc4375d9ee356212ef4bb7dd6d1ee95b5e37cd207af562",
     "tests/act7-execution-collection.test.mjs": "8fd6da340edfb2a0cde751f1f4a28479eec78c293dfb5fc891a51425f6c3c510",
     "tests/actor-attestation.test.mjs": "4e8e061627498e21d63418d8f02963759d5d4d5dc2cec0bdcecaeafd125e5150",
-    "tests/agents-principles.test.mjs": "6e38cc0a1560286d3debd47cc989c3858639f847394e3416b0be096f77d5b846",
+    "tests/agents-principles.test.mjs": "0d40f8fa30f4cbe04cb5e273ff28c37f2eb439366f19f43084da23ecfb748341",
     "tests/agents-render-cli.test.mjs": "fe7815d2fb3b240ab955f103d69326cadde0a83017b8238d0f3147467c184eff",
     "tests/agents-sections.test.mjs": "42e3165370c7778c3bf3c976bdb71cbfe7328e031f4aac636abed6c685b4edc7",
     "tests/akasha-merge.test.mjs": "58502820f6e1537a965848aae2f4f676c9e6f46b3cfd6db6291026bf8aa2d6ed",
