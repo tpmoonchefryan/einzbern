@@ -294,6 +294,46 @@ test("the shipped entry loads the approved runtime and serves no predecessor ass
   }
 });
 
+test("a library switch requires the latest trusted directory for the exact registration", async () => {
+  const library = { ...boot.library, projectPath: "/other" };
+  const directory = { ok: true, epoch: 3, selected: library, libraries: [boot.library, library], catalogStatus: { ok: true } };
+  const stale = { reasonCode: "ATELIER_STALE_SELECTION" };
+  for (const change of [
+    { epoch: 2 }, { selected: null, libraries: [] }, { catalogStatus: null },
+    { selected: boot.library }, { selected: { ...library, libraryId: "other" } },
+    { selected: { ...library, configurationProjectId: "other" } },
+    { catalogStatus: { ok: false, reasonCode: "UNTRUSTED" } },
+  ]) {
+    const client = openAtelier(boot, async (path) => Response.json(path === "/api/library"
+      ? { ok: true, epoch: 3, library } : { ...directory, ...change }));
+    await assert.rejects(client.select("/api/library", { library: library.projectPath }),
+      change.catalogStatus?.ok === false ? { reasonCode: "UNTRUSTED" } : stale);
+    assert.deepEqual(client.selection.library, boot.library);
+  }
+
+  const started = Promise.withResolvers();
+  const confirmation = Promise.withResolvers();
+  let reads = 0;
+  const client = openAtelier(boot, async (path) => {
+    if (path === "/api/library") return Response.json({ ok: true, epoch: 3, library });
+    if (++reads === 1) {
+      started.resolve();
+      await confirmation.promise;
+    }
+    return Response.json(directory);
+  });
+  const switching = client.select("/api/library", { library: library.projectPath });
+  await started.promise;
+  await assert.rejects(client.select("/api/library", { library: library.projectPath }), stale);
+  await assert.rejects(client.write("/api/settings", {}), stale);
+  const latest = await client.read("/api/libraries");
+  confirmation.resolve();
+  await assert.rejects(switching, stale);
+  assert.deepEqual(client.selection.library, boot.library);
+  assert.equal(client.adoptDirectory({ ...latest }), false);
+  assert.equal(client.adoptDirectory(latest), true);
+});
+
 test("a response started before a project switch cannot repaint the new selection", async () => {
   const pending = Promise.withResolvers();
   const requests = [];

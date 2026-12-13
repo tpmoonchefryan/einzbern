@@ -480,8 +480,9 @@ function App({ api }) {
   }, [busy, otherTarget, displaced, directory]);
   const scopeChanged = [catalog.error, viewRead.error, sharedStatus.error].some((error) => error?.reasonCode === "PORTAL_CONFIGURATION_TARGET_CHANGED");
   useEffect(() => {
-    if (scopeChanged) registry.reload();
-  }, [scopeChanged]);
+    // A competing directory read would invalidate the pending library confirmation.
+    if (scopeChanged && !busy) registry.reload();
+  }, [scopeChanged, busy]);
   const open = (target, id) => {
     if (page !== "overview" || target !== "work" || !id || selectedProject !== null) {
       location.hash = routeHref(target, id, routes[target]?.group === "memory" ? recordProjectId : null);
