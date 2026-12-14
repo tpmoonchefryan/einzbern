@@ -10,7 +10,7 @@
 
 </div>
 
-Mana Orchestrate 是编程助手使用 [Einzbern](https://github.com/tpmoonchefryan/einzbern) 的技能。它告诉助手什么时候查项目记录、到哪里找决定原文、测试结果该写回哪张工单。记录由本机的 Einzbern 引擎保存。换一个接入同一项目库的助手，也能接着查。
+Mana Orchestrate 是编程助手使用 [Einzbern](https://github.com/tpmoonchefryan/einzbern) 的技能。它告诉助手什么时候查项目记录、到哪里找决定原文、测试结果该写回哪张工单。换一个接入同一本地项目库的助手，也能接着查。你可以[自己定规则、设变量或暂停使用](#哪些由你决定)。
 
 ## 怎么开口
 
@@ -29,6 +29,20 @@ Mana Orchestrate 是编程助手使用 [Einzbern](https://github.com/tpmoonchefr
 | **复盘** | 把刚才确认的漏测原因和复现步骤记成知识卡，已有同类卡片就先给我看。 |
 | **变量** | 查 `orders.legacy_sheet` 的值和来源。没有设置就告诉我，别猜文件路径。 |
 
+## 哪些由你决定
+
+**哪些事让助手每次都做？** 除了自动记录决定和进度，你还可以直接在自己的 `AGENTS.md` 里写下验收规则。
+
+> 每次改订单导出后，读取项目变量 `orders.legacy_sheet`，用它指向的旧表核对金额合计，把结果记回工单。
+
+Einzbern 只维护 `einzbern:section` 和 `einzbern:section-end` 标记之间的部分。标记外可以自由编辑。如果你手动改了标记内的正文，引擎下次更新文件时会保留改动，把这段标为待处理。
+
+如果团队在同一记忆库里已经有一条共用规则，也可以让助手通过引擎修改。
+
+> 请查一下“旧表验收”这条自定义规则，给我看加上“把验算结果记回工单”后的全文，以及会影响哪些项目。等我确认后，把决定记入纪要。用 Einzbern 修改规则时引用这条决定，再给我看 `AGENTS.md` 的变化。
+
+**哪些值不用每次都告诉助手？** 比如样本路径、测试命令、文档目录。把它们存成项目的自定义变量，换个会话也能按名字查。以后旧表挪了位置，只需更新 `orders.legacy_sheet`，验收规则照旧。
+
 <details>
 <summary>把常用的测试样本路径设成自定义变量</summary>
 
@@ -39,6 +53,12 @@ Mana Orchestrate 是编程助手使用 [Einzbern](https://github.com/tpmoonchefr
 助手写入配置需要引用项目负责人对该变量的有效决定。你也可以在 Atelier 的变量页直接设置。新会话里让助手用 `variable-list` 核对值和来源，再检查文件。写入路径不会复制样本，也不会创建同名的环境变量。
 
 </details>
+
+**想暂时停用？** 本机当前用户的所有项目共用一个开关。无需卸载，记录照常保留。
+
+> 请用 `user-switch` 在本机全局暂停 Einzbern 和 Mana Orchestrate，保留 `AGENTS.md`，然后读回状态。
+
+暂停后，Einzbern 停止自动提示和项目记录的读写。助手仍能工作，客户端也可能照常读取保留的 `AGENTS.md`。恢复时说“请重新启用本机的 Einzbern 和 Mana Orchestrate，核对状态，先别改文件”，或用[终端命令](#接入检查)。
 
 ## 试一次交接
 
@@ -108,9 +128,11 @@ npx skills add ./mana-orchestrate
 Claude Code 与 Codex 分别配置钩子，DeepSeek Harness 通过插件接入。Kiro 的 CLI 和 IDE 要分开检查。Antigravity、Devin、OpenCode 和 Dot 的能力各异，请按对应客户端的指引验证。
 
 <details>
-<summary>用命令核对版本、项目和宿主 · POSIX / PowerShell</summary>
+<summary>用命令检查接入、暂停或恢复 · POSIX / PowerShell</summary>
 
 在已登记的项目根目录选择一组命令。若使用自定义设备目录，先设置 `EINZBERN_HOME`。
+
+`user-switch --action status` 只查状态。要暂停，把这一行的 `status` 换成 `disable`，恢复时换成 `enable`。再查 `status`，`enabled` 为 `false` 表示已暂停，为 `true` 表示已启用。
 
 **POSIX**
 
@@ -118,6 +140,7 @@ Claude Code 与 Codex 分别配置钩子，DeepSeek Harness 通过插件接入�
 EINZBERN_LAUNCHER="${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs"
 node "$EINZBERN_LAUNCHER" engine-list
 node "$EINZBERN_LAUNCHER" commands
+node "$EINZBERN_LAUNCHER" user-switch --action status
 node "$EINZBERN_LAUNCHER" doctor --project .
 ```
 
@@ -128,6 +151,7 @@ $einzbernHome = if ($env:EINZBERN_HOME) { $env:EINZBERN_HOME } else { Join-Path 
 $launcher = Join-Path $einzbernHome "engine\einzbern.mjs"
 node $launcher engine-list
 node $launcher commands
+node $launcher user-switch --action status
 node $launcher doctor --project .
 ```
 

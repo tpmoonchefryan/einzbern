@@ -10,7 +10,7 @@
 
 </div>
 
-Einzbern 是给编程助手用的本地项目记忆引擎。它把决定、工单和经验保存在项目库里。即使换了助手，只要接入同一个库，就能查到**当初为什么这样做、后来改过什么、还有什么没验**。
+Einzbern 是给编程助手用的本地项目记忆引擎。它把决定、工单和经验保存在项目库里。换个助手，接入同一个库，就能查到**当初为什么这样做、后来改过什么、还有什么没验**。你可以[沿用自己的规则，随时暂停使用](#哪些由你决定)。
 
 > **偶尔修几个 Bug？** 一份维护良好的 Markdown 文件可能就够了。写下约定和原因，提醒助手先查笔记。[看看实测结果](#96-次实测)
 
@@ -80,16 +80,44 @@ Einzbern 是给编程助手用的本地项目记忆引擎。它把决定、工�
 | **留经验** | 把这次漏测的原因记成知识卡。相邻两列的合计要设成不同的值，才能发现公式读错了列。 |
 | **查变量** | 读取本项目的自定义变量 `orders.legacy_sheet`，告诉我旧表样本放在哪，检查文件是否存在。 |
 
+## 哪些由你决定
+
+**旧表换了目录，要把验收规则重写一遍吗？** 把路径和做法分开记，改一个值就够了。
+
+- **纪要记原因**　财务还在用按列号求和的旧表，所以金额必须留在 B 列。
+- **`AGENTS.md` 写做法**　改订单导出后，查 `orders.legacy_sheet`，用这份样本核对金额合计，把结果记回工单。
+- **自定义变量存常用值**　`orders.legacy_sheet` 保存旧表路径。更新后，助手按原名就能查到新路径。
+
+同一条规则也能用于不同项目。每个项目可以分别设置自己的样本路径、测试命令或文档目录，助手用到时再查。
+
 <details>
 <summary>第一次设置自定义变量，怎么说？</summary>
 
-假设你每次验收都要告诉助手旧表放在哪。可以把这条路径存成项目变量，换会话时按名字取。先把示例路径换成项目里的实际路径。
+先把示例路径换成项目里的实际路径。
 
 > 我确认在本项目设置字符串变量 `orders.legacy_sheet`，值为 `tests/fixtures/orders-v1.xlsx`。请把这个决定记入纪要，引用它写入变量，再读回变量名、值和来源。若已有不同的值，先告诉我，暂不覆盖。
 
 你也可以在 [Atelier 的变量页](/docs/wiki/Atelier.md) 直接设置。助手代写时需引用项目负责人明确授权这个变量的有效决定。变量里只存路径，样本文件仍由项目保管。密钥、令牌和客户数据请留在库外。
 
 </details>
+
+### 已经有自己的 AGENTS.md 怎么办？
+
+继续用。即使让助手自动记录决定和进度，项目里的做事方式仍由你定。
+
+Einzbern 只维护 `einzbern:section` 和 `einzbern:section-end` 之间的内容。**标记外的约定由你自由编辑**。如果你手动改了标记内的正文，引擎下次更新文件时会保留改动，把这段标为待处理。
+
+单个仓库的约定可以写在标记外。同一记忆库里的共用规则，可以在 [Atelier 规则页](/docs/wiki/Atelier.md) 管理，也可以让助手通过引擎修改。
+
+> 请把“改订单导出后，用 `orders.legacy_sheet` 指向的旧表核对金额合计”拟成一条自定义规则。先给我看规则编号、改动和影响范围。等我确认后，把决定记入纪要。用 Einzbern 写入规则时引用这条决定，再给我看 `AGENTS.md` 的变化。
+
+### 随时暂停，无需卸载
+
+一个开关对**本机当前用户的所有项目**生效。暂停后，助手可以继续工作，Einzbern 停止自动提示和项目记录的读写。已有记录都在，默认保留 `AGENTS.md` 原文，客户端仍可能读到里面的规则。
+
+> 请在本机全局暂停 Einzbern 和 Mana Orchestrate，保留现有文件和记录。操作后读回开关状态。
+
+要恢复就说“请恢复本机的 Einzbern 和 Mana Orchestrate，读回开关状态，先别改文件”。也可以自己用[终端命令](#开始使用)操作。
 
 ## 96 次实测
 
@@ -148,15 +176,16 @@ npx skills add tpmoonchefryan/mana-orchestrate
 装好后，用[上面的开单示例](#怎么开口)记下一条真实决定。新开会话，先不给编号，问“订单 CSV 为什么不能随便加列？还有哪些检查没做？”对照刚才的编号，看看助手找回的是不是同一条决定、同一张工单。
 
 <details>
-<summary>检查启动器、项目和客户端接入 · POSIX / PowerShell</summary>
+<summary>检查接入、暂停或恢复 · POSIX / PowerShell</summary>
 
-在项目根目录按终端选择一组命令。第一条 Node 命令检查启动器，第二条只读检查项目。
+在项目根目录按终端选择一组命令。下列命令只做检查。要暂停或恢复，单独重跑 `user-switch` 那一行，把 `status` 换成 `disable` 或 `enable`。再查 `status`，`enabled` 为 `false` 表示已暂停，为 `true` 表示已启用。
 
 **POSIX**
 
 ```sh
 EINZBERN_LAUNCHER="${EINZBERN_HOME:-$HOME/.einzbern}/engine/einzbern.mjs"
 node "$EINZBERN_LAUNCHER" engine-list
+node "$EINZBERN_LAUNCHER" user-switch --action status
 node "$EINZBERN_LAUNCHER" doctor --project .
 ```
 
@@ -166,6 +195,7 @@ node "$EINZBERN_LAUNCHER" doctor --project .
 $einzbernHome = if ($env:EINZBERN_HOME) { $env:EINZBERN_HOME } else { Join-Path $HOME ".einzbern" }
 $launcher = Join-Path $einzbernHome "engine/einzbern.mjs"
 node $launcher engine-list
+node $launcher user-switch --action status
 node $launcher doctor --project .
 ```
 
@@ -182,7 +212,6 @@ Claude Code 和 Codex 各有钩子配置。DeepSeek Harness 通过插件运行�
 - **位置**　新库默认叫 `Ether`，父目录由你选择。多个项目可以共用一个库，按项目区分记录。旧版 `.ether/` 库仍可使用。[目录说明](/docs/wiki/Ether-Layout.md)
 - **隐私**　引擎没有遥测客户端。助手读取的内容可能进入模型上下文。密钥和客户原始数据请留在库外。共享前确认谁能读取整个库。[隐私说明](/PRIVACY.md)
 - **多设备**　本机写入队列只协调本机操作。换设备前等同步完成，多台设备轮流写入。[同步指南](/docs/wiki/Multi-Device-and-Cloud.md)
-- **控制权**　Einzbern 只管理 `AGENTS.md` 中带标记的段落，手动改过的内容会保留。要暂停使用，先检查 `user-switch --action status`，确认后用 `disable` 暂停本机当前用户的所有项目，用 `enable` 恢复。记录会保留。[受管段与项目原则](/docs/wiki/Managed-Sections-and-Command-Spell.md)
 
 ## 名字的来历
 
