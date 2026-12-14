@@ -6,69 +6,78 @@
 
 [简体中文](../README.md) · **English** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md)
 
-[Prompts](#what-to-ask) · [Handoff](#try-a-handoff) · [Setup](#install) · [Checks](#check-the-connection) · [Our name](#where-the-names-come-from)
+[Features](#what-your-assistant-can-do) · [Prompts](#what-to-ask) · [Handoff](#try-a-handoff) · [Teamwork](#one-assistant-or-several-agents) · [Clients](#client-compatibility) · [Setup](#install)
 
 </div>
 
-Mana Orchestrate is the skill that helps coding assistants use [Einzbern](https://github.com/tpmoonchefryan/einzbern). It guides them on when to check project records, where to find the original decision and which ticket to update with test results. Another assistant can pick up the work from the same local library. You can [set your own rules and variables or pause at any time](#what-you-control).
+Mana Orchestrate is the skill that lets a coding assistant use [Einzbern](https://github.com/tpmoonchefryan/einzbern). Ask in everyday language. The assistant reads original records in the local project library and writes back decisions, progress and test results.
+
+## What your assistant can do
+
+| Mana | Try asking |
+| --- | --- |
+| **Verify** | Why must the amount stay in column B in the orders export? Check the original decision and any revisions. |
+| **Record** | Add the decision we just confirmed to the minutes. Give me the ID. Leave ticket creation for later. |
+| **Resume** | Check yesterday’s ticket. What was tested, what still needs testing and what’s blocked? |
+| **Plan** | List dependencies first and flag tasks that can run in parallel. |
+| **Review** | Group open tickets into three lists. Which can close, which need checks and which need my decision? |
+| **Learn** | Save a knowledge card with the reason we missed this in testing and the steps to reproduce it. |
+| **Variable** | Look up the value and source of `orders.legacy_sheet`. Don’t guess the path. |
+
+[Split work](#how-to-split-the-work) · [Rules and variables](#what-you-control) · [Troubleshooting](#check-the-connection) · [Privacy](#data-and-privacy) · [Names](#where-the-names-come-from)
 
 ## What to ask
 
-After [installation](#install) and project setup, say what you want to look up and where to save it. To specify the tools, start with **“Load Mana Orchestrate and use Einzbern for this.”**
+After [installation](#install) and project setup, say what to look up and where to save the result. To name the tools explicitly, add “Load Mana Orchestrate and use Einzbern for this.”
 
-**Turn the discussion you just finished into a ticket**
+> Use our discussion to file a ticket for this project. Record the confirmed decisions in the minutes. Update a relevant ticket if one exists. Read back the IDs, status and acceptance criteria. Don’t start work yet.
 
-> Record our decisions in the project minutes. Update an existing ticket for this work or open one if needed. Read back the ticket ID, status and acceptance criteria from the library. Don’t start work yet.
+**Ticket filed, work not started.** We read these details back from an isolated 5.10.0 library.
 
-We checked these operations in an isolated 5.10.0 library. The new example ticket `ORDER-INIT-01` came back as `planned`, linked to `ORDER-MIN-01`. That means **“Ticket opened. Work hasn’t started.”**
+- Ticket `ORDER-INIT-01` links to minutes `ORDER-MIN-01`.
+- Its status is `planned` and its acceptance criteria are on file.
 
-| Einzbern | Try asking |
+## How to split the work
+
+**Add a single check**
+
+> Find the ticket for compatibility with the old sheet. Add “Amounts stay in column B” to the acceptance criteria. If it’s missing, tell me without filing a new ticket.
+
+**Deliver the full reconciliation feature**
+
+> Finance needs to reconcile orders by customer and keep the old sheet working. Look for existing tickets first. Draft a breakdown into INIT, EPIC and STORY. Flag reusable tickets and tasks that can run in parallel. Don’t save anything or start work yet.
+
+| Level | Sample proposal |
 | --- | --- |
-| **Verify** | Find the latest decision about order exports. Quote the source and its ID. Leave files and tickets unchanged. |
-| **Resume** | List open tickets for this project. Separate those ready to close, those missing checks and those awaiting my decision. |
-| **Learn** | Capture the cause of the missed test and the reproduction steps in a knowledge card. Show me any similar card first. |
-| **Variable** | Check the value and source of `orders.legacy_sheet`. If unset, say so and leave the path unknown. |
-
-## What you control
-
-**What should happen every time?** Alongside automatic updates to decisions and progress, you can specify your own acceptance checks in `AGENTS.md`.
-
-> After every change to the orders export, read the project variable `orders.legacy_sheet`. Verify the total in the spreadsheet it points to and record the result on the ticket.
-
-Einzbern maintains only the text between `einzbern:section` and `einzbern:section-end`. **Edit everything outside those markers freely.** If you edit the text inside them, the next update preserves your changes and flags that section for review.
-
-If your team already shares a rule through the library, ask the assistant to edit it through the engine.
-
-> Find the custom rule for legacy spreadsheet checks. Show the full text with “record the total on the ticket” added, along with the projects affected. Wait for my approval. Record and cite my decision when updating the rule through Einzbern, then show the changes to `AGENTS.md`.
-
-**Which values do you keep repeating?** Store sample paths, test commands and documentation folders as project variables. Look them up by name in a new session. When the old sheet moves, update `orders.legacy_sheet` and the rule still works.
+| **INIT** | **Overall goal** Finance can reconcile orders by customer and keep using the old sheet. |
+| **EPIC** | **Responsibilities** The export supplies customer IDs and amounts. The reconciliation report totals them by customer. |
+| **STORY** | **Testable change** After adding customer IDs, the old sheet still reads amounts from column B. |
 
 <details>
-<summary>Save a test file path as a custom variable</summary>
+<summary>How to delegate, hand off and validate an approved plan</summary>
 
-Replace the sample path with a real path in your project before asking.
+**Delegate**
 
-> I approve setting the project string variable `orders.legacy_sheet` to `tests/fixtures/orders-v1.xlsx`. Check first and stop if a different value exists. Record this decision in the minutes, cite it when setting the variable, then read back its name, value and source.
+> Update the tickets according to the approved plan. Agree on the export columns and sample data first. Then delegate independent tasks to subagents. Record the actual assignments, results and outstanding checks on the corresponding tickets.
 
-The assistant must cite a valid decision by the project owner for this variable. You can also set it directly in Atelier. In a new session ask for `variable-list` to check the value and source, then check the file. Saving the path neither copies the file nor creates an environment variable.
+**Resume in a new chat**
+
+> Start with the INIT for reconciliation by customer. For each EPIC, list the STORY tickets already done and those awaiting verification. Include ticket IDs and test results. Read only.
+
+**Validate the full outcome**
+
+> Once both EPICs are ready, arrange an independent check of the whole INIT. Use two sample orders. Verify subtotals of 120 yuan for customer 1301 and 80 for customer 1302. Both the order total and the old sheet should show 200 yuan. Report actual values and remaining work. Leave the ticket open.
 
 </details>
 
-**Need a break?** One switch pauses all projects for your account on this device. Your installation and records stay in place.
-
-> Use `user-switch` to pause Einzbern and Mana Orchestrate for my account on this device. Keep `AGENTS.md` and all records. Read back the switch status.
-
-While paused, Einzbern stops automatic hints and project record reads and writes. The assistant can keep working and the client may still read `AGENTS.md`. Say “Enable Einzbern and Mana Orchestrate again on this device, check their status and leave my files alone” or use [the terminal](#check-the-connection).
-
 ## Try a handoff
 
-**Yesterday the assistant said “Fixed.” Today, in a new chat, you want to know whether anyone actually closed the ticket.**
-
-The orders export now includes customer IDs and the export test passes. Finance still reads the amount by column position. Someone needs to check that the new column didn’t change the total.
+**Yesterday the assistant said “fixed.” Is the order export ticket closed?** The export test passed. Finance’s old sheet sums by column position, so we still need to check the total after adding customer IDs.
 
 ![One ticket at three stages. Export tested, spreadsheet check pending. Correct total and closure criteria met. After authorized closure, the ticket reads done.](handoff.en.svg)
 
-In a connected project, try these three prompts with one of your tickets.
+<details>
+<summary>Try with your own ticket. Check the decision, run the missing test and change sessions.</summary>
 
 **① Look up the agreement**
 
@@ -82,7 +91,98 @@ In a connected project, try these three prompts with one of your tickets.
 
 > What’s the status of the orders export ticket? Read back its ID, the last test result and any remaining work. Leave the status unchanged.
 
-Compare ticket IDs across sessions. `closureReady` tells you whether the ticket meets the criteria for closure. Once authorized, close it and read it back. Say “closed” only when the stored status is `done`.
+Compare IDs across sessions to make sure it’s the same ticket. If you switch clients, connect to the same project library.
+
+</details>
+
+After acceptance passes, `closureReady` set to `true` means the ticket is **ready to close**. Close it within the scope of your authorization and read the same ticket again. Only a status of `done` confirms it **is closed**.
+
+## One assistant or several agents
+
+The current assistant can look up records, take minutes and track tickets on its own. You decide separately whether to delegate and whether to choose models by tier.
+
+- **Work alone** Make and test the change in this chat. Record the result without delegating to subagents.
+- **Work in parallel** Have one subagent check the export logic and another check the old sheet’s formulas. Collect both results and summarize them on the original ticket.
+- **Economy coordination (optional)** Open a separate Codex chat for economy coordination. Delegate using the configured model tiers. When finished, send the ticket ID, acceptance result and actual status back to this chat.
+
+<details>
+<summary>When can tasks run in parallel?</summary>
+
+1. **Check dependencies.** Independent tasks can run together if they don’t edit the same place. Sequence tasks that need earlier results.
+2. **Check the client.** Delegation requires a working tool, permission and an available slot. If it fails, ask what prevented it and what remains open.
+3. **Check the reports.** A plan only describes intended assignments. Verify who received each task, what came back and which checks remain.
+
+In Codex the current chat coordinates by default. A separate economy coordinator requires an explicit choice and primary and economy model tiers configured on the device. For ordinary delegation, you can let the client choose the models.
+
+</details>
+
+## What you control
+
+The assistant can record confirmed decisions automatically according to project rules. Keep using your own notes and your client’s native memory.
+
+**Keep your own `AGENTS.md`** Edit freely outside the markers. Updates preserve hand edits inside them and flag the section for review.
+
+<details>
+<summary>Write your own acceptance rule or ask the assistant to edit a shared one</summary>
+
+Einzbern maintains only the section between `einzbern:section` and `einzbern:section-end`.
+
+**For this repository only** Write the following outside the markers in `AGENTS.md`.
+
+> After every change to the orders export, read the project variable `orders.legacy_sheet`. Verify the total in the spreadsheet it points to and record the result on the ticket.
+
+**For projects sharing a library** Manage the rule on Atelier’s Rules page or ask the assistant.
+
+> Find the custom rule for legacy spreadsheet checks. Show the full text with “record the total on the ticket” added, along with the projects affected. Wait for my approval. Record and cite my decision when updating the rule through Einzbern, then show the changes to `AGENTS.md`.
+
+</details>
+
+**Custom variables** Save file paths, test commands or documentation directories as project variables. If the old sheet moves, just update `orders.legacy_sheet`.
+
+<details>
+<summary>Save a test file path as a custom variable</summary>
+
+Replace the sample path with a real path in your project before asking.
+
+> I approve setting the project string variable `orders.legacy_sheet` to `tests/fixtures/orders-v1.xlsx`. Check first and stop if a different value exists. Record this decision in the minutes, cite it when setting the variable, then read back its name, value and source.
+
+- **Set it yourself** Enter the actual path on Atelier’s Variables page.
+- **Ask the assistant** It must cite the project owner’s current decision authorizing that variable. In a fresh chat, use `variable-list` to confirm the value and source, then check the file.
+- **What’s stored** Only the path. The sample stays where it is. No environment variable is created.
+
+</details>
+
+**Pause without uninstalling** One switch covers all projects for your account on this device. Existing records and files stay in place by default. The assistant can keep working.
+
+<details>
+<summary>How do I pause and resume? What changes while paused?</summary>
+
+While paused, Einzbern stops sending automatic hints and reading or writing project records. The client may still read an existing `AGENTS.md`.
+
+> Use `user-switch` to pause Einzbern and Mana Orchestrate for my account across this device. Keep existing files and records. Read back the switch status.
+
+> Enable Einzbern and Mana Orchestrate again on this device. Leave the files alone and read back the switch status.
+
+</details>
+
+## Client compatibility
+
+Switch clients by connecting to the same project library. The table shows when automatic recall runs and how you can delegate in 5.10.0.
+
+| Client | Recall | Agents |
+| --- | --- | --- |
+| Codex | On send | Subagents with an optional separate chat led by an economy model |
+| Claude Code | On send | Native subagents |
+| DeepSeek Harness | Plugin before each step | Auto-dispatch unverified |
+| OpenCode | V2 plugin on input | Async subagents |
+| Kiro | On send in CLI V3 | CLI takes tasks. Check the IDE on its own. |
+| Antigravity | Before the first model call per turn | Subagents or Swarm in live chat |
+| Devin | On send | Async subagents |
+
+Enable the hook or plugin for automatic recall. Delegation also depends on the tools and permissions in the current session.
+
+- **Open ticket reminders** The client has to check for open work when you enter the project or hand it off. A reminder won’t start old tasks.
+- **Ticket sidebar** This requires a separate client integration. Installing the skill alone won’t add it.
 
 ## Install
 
@@ -118,6 +218,11 @@ For an existing project, check which library is registered locally. On a new mac
 
 ## Check the connection
 
+Start a new chat and look up an old ticket by ID. Check its original text, then try asking without the ID.
+
+<details>
+<summary>Where to look if the skill, a ticket or automatic hints are missing</summary>
+
 | Symptom | What to check |
 | --- | --- |
 | The assistant can’t find the skill. | Check the installation scope and the directory your client actually reads. |
@@ -125,7 +230,7 @@ For an existing project, check which library is registered locally. On a new mac
 | The engine runs but yesterday’s ticket is missing. | Look it up by ID and verify which library the project uses. |
 | Manual lookup works but a new chat has no hints. | Check the client’s hooks or plugin. Automatic hints and sidebar display require client support. |
 
-Claude Code and Codex use separate hooks. DeepSeek Harness connects through a plugin. Check Kiro CLI and IDE separately. Antigravity, Devin, OpenCode and Dot have different capabilities. Follow each client’s guide.
+</details>
 
 <details>
 <summary>Check the connection, pause or resume · POSIX / PowerShell</summary>
@@ -161,7 +266,10 @@ To verify native Codex delegation, pass `--codex-admission` to `doctor` only wit
 
 </details>
 
-Anything the assistant reads may enter the model’s context. Remove secrets and raw customer data before saving records. Redact private paths when sharing diagnostics.
+## Data and privacy
+
+- **Before saving** Remove secrets, tokens and raw customer data. Anything the assistant reads may enter the model’s context.
+- **Before sharing** Check who can read the entire library. Mask private paths in diagnostic output.
 
 ## Where the names come from
 
@@ -171,6 +279,10 @@ We call the magic of project memory **Mana**. Before the work begins, it brings 
 
 ---
 
-**For an occasional bug fix, a well-kept Markdown file may be enough.** We ran 96 trials on 12 tasks from one repository. The Markdown reminder and Einzbern + Mana Orchestrate 5.10.0 each passed 24/24 on the first patch. The latter averaged 2,434 more tokens and 1.4 more seconds per run. [See all four groups and the limits of the test](https://github.com/tpmoonchefryan/einzbern)
+**If you only fix the occasional bug, a well-kept Markdown file may be enough.**
+
+- **First patch** Four setups ran 12 tasks from one repository, for 96 runs. The Markdown reminder and Einzbern + Mana Orchestrate 5.10.0 each passed on the first patch in all 24 runs.
+- **Time and tokens** Einzbern + Mana Orchestrate averaged 2,434 more tokens and 1.4 more seconds per run.
+- **Scope** This test didn’t cover handoffs between clients, delegation or ticket closure. [Results and charts](https://github.com/tpmoonchefryan/einzbern)
 
 [Install](/skill/mana-orchestrate/references/install.md) · [Update](/skill/mana-orchestrate/references/update.md) · [Diagnostics](/skill/mana-orchestrate/references/doctor.md) · [Uninstall](/skill/mana-orchestrate/references/uninstall.md) · [Apache-2.0](/LICENSE)

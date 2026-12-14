@@ -2,17 +2,47 @@
 
 <div align="center">
 
-**Start a new chat without losing what you agreed on.**
+**Help your coding assistant remember the project and what’s left to do.**
 
 [简体中文](../README.md) · **English** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md)
 
-[Handoff](#a-handoff-between-sessions) · [Prompts](#what-to-ask) · [Results](#results-from-96-runs) · [Setup](#get-started) · [Our name](#where-the-names-come-from)
+[Features](#what-you-can-do) · [Handoff](#a-handoff-between-sessions) · [Tickets](#from-request-to-acceptance) · [Results](#results-from-96-runs) · [Clients](#client-compatibility) · [Setup](#get-started)
 
 </div>
 
-Einzbern is a local memory engine for coding assistants. It keeps decisions, tickets and lessons in a project library. Connect another assistant to the same library to see **why a change was made, what changed later and which checks are still open**. You can [keep your own rules and pause at any time](#what-you-control).
+Einzbern is a **local project memory engine** for coding assistants. It stores decisions, tickets and lessons learned. [Mana Orchestrate](https://github.com/tpmoonchefryan/mana-orchestrate) helps the assistant check agreements before it starts and record results when it finishes.
 
-> **Only fixing the occasional bug?** A well-kept Markdown file may be enough. Write down the decision and why it matters, then remind the assistant to check your notes. [See the results](#results-from-96-runs)
+> **Only fixing the occasional bug?** A well-kept Markdown file may be enough. [See the results](#results-from-96-runs)
+
+## Why a solo project still needs handoffs
+
+I wanted to build **TCRN TMS**, a SaaS CRM for a specific industry. I’d be maintaining it for years, yet every new AI chat felt like welcoming a colleague on their first day.
+
+At work, we tracked tasks in **Jira** and documented options and trade-offs in **Confluence**. Even when the person who made a decision was away, a new teammate could find out **why we chose that approach and what was left to do**.
+
+> If a new teammate can pick up the work that way, why couldn’t an AI?
+
+I turned those practices into a harness, a set of tools for coding assistants. It started as **TCRN Workflow** and grew into **Einzbern + Mana Orchestrate**.
+
+## What you can do
+
+**Use the parts you need.** Just ask to look up an agreement. Bring in tickets when you need to divide up work, track progress or check delivery.
+
+| Team practice | How the assistant uses the local project library |
+| --- | --- |
+| Read up on the project | **[Automatic recall](#client-compatibility)** finds relevant records as you ask, once enabled. |
+| Take meeting notes | **Decision records** preserve the agreed approach and the reasoning in the minutes. |
+| Check what still applies | **Revision history** shows which decisions were superseded or withdrawn. Read the originals. |
+| Hand off unfinished work | **Continuity** lets the next assistant find the same ticket and open tasks. |
+| Break down a request | **[Task planning](#from-request-to-acceptance)** identifies dependencies, blockers and acceptance criteria. |
+| Share independent tasks | **Parallel work** lets the assistant delegate and check each agent’s results. |
+| Check before closing | **Acceptance** checks pending tests and open subtasks. A ticket can be ready to close and still open. |
+| Review an incident | **Knowledge cards** capture the cause and troubleshooting steps. |
+| Review the project log | **Local review** in [Atelier](/docs/wiki/Atelier.md) lets you inspect records, preview recall and accept or return work. |
+
+To read or edit documents or tickets in **external systems**, configure and authorize a separate tool, such as an MCP server, in your client.
+
+[Examples](#what-to-ask) · [Use cases](#choose-what-fits-your-project) · [Rules and variables](#what-you-control) · [Privacy](#memory-maintenance-and-privacy) · [Names](#where-the-names-come-from)
 
 ## A handoff between sessions
 
@@ -35,21 +65,19 @@ The export succeeds and every row is there. But `=SUM(B2:B3)` now adds two custo
 
 </details>
 
-### What the engine actually found
+<details>
+<summary>What the engine returned and why the top result didn’t help</summary>
 
-We put four fictional records in an isolated library and added a wrinkle. Finance now has a new spreadsheet that uses column names, while the old one is still in use.
-
-We sent the CSV request above to Einzbern 5.10.0 verbatim in the original Chinese. It returned two candidates. The examples below are translated.
+We put four fictional records in an isolated library. Finance had added a template that reads column names and still used the old one. We ran the request above in its original Chinese. Einzbern 5.10.0 returned two candidates.
 
 | Rank | Record | What the full text tells us |
 | --- | --- | --- |
 | 1 | `ORDER-02` Displaying customer IDs | Use a monospace font on the detail page. Unrelated to the export. |
 | 2 | `ORDER-04` Old and new CSV templates | Keep B for the old sheet. The new one allows reordering. |
 
-**The first result can miss the point.** Even if the assistant only knows the ID of the original decision, `ORDER-01`, looking it up reveals that `ORDER-04` superseded it. That works when you record the link as part of the revision.
+**The first hit had nothing to do with exports.** Even if you only know the old ID, `ORDER-01`, reading that decision leads to its replacement, `ORDER-04`, provided the revision recorded the link.
 
-<details>
-<summary>Read both decisions in translation</summary>
+**Both decisions in translation**
 
 We retrieved candidates with `recall` and read the decisions with `recall-read`. We kept the public IDs and statuses and omitted internal identifiers.
 
@@ -61,34 +89,78 @@ We retrieved candidates with `recall` and read the decisions with `recall-read`.
 
 > The old template still sums by position. Keep the amount in B and append new fields. The new template reads column names, so you can reorder columns.
 
-We tested retrieval and revision lookup. The dialogue, proposed fix and spreadsheet illustrate how to use the results. Automatic lookup depends on your client’s setup. Preview matches for your own question in [Atelier](/docs/wiki/Atelier.md).
+We tested retrieval and reading back revisions. The conversation, proposed change and spreadsheet illustrate the scenario. Preview results for your own questions in [Atelier](/docs/wiki/Atelier.md).
 
 </details>
+
+## From request to acceptance
+
+Finance needs to **reconcile orders by customer while keeping the old spreadsheet**. Adding a customer ID to the export is one step.
+
+```text
+INIT  Reconcile by customer
+├─ EPIC  Order export
+│  ├─ STORY  Append customer ID
+│  └─ STORY  Amount in B
+└─ EPIC  Reconciliation
+   ├─ STORY  Customer totals
+   └─ STORY  Check total
+```
+
+| Level | Question to answer |
+| --- | --- |
+| **INIT** · Initiative | What should we deliver? How will we verify the whole outcome? |
+| **EPIC** · Epic | What needs to ship together? How does it fit with the other parts? |
+| **STORY** · Story | What specific behavior should change? How can we test it on its own? |
+
+**Does a total of 200 yuan mean the accounts balance?** Customer 1301 owes 120 yuan and customer 1302 owes 80. Swap the amounts and the old sheet still reports 200.
+
+Once the EPICs are ready, independently verify the INIT against its goal. Use the same orders to check both the grand total and each customer’s subtotal.
+
+A decision alone can go in the minutes. If an existing ticket covers the change, update it.
 
 ## What to ask
 
 After discussing a requirement in a [connected project](#get-started), try this.
 
-> Record what we just agreed on in the project minutes. Look for a related ticket and update it or open one if needed. Include the goal and acceptance criteria. Read back the decision and ticket IDs and the ticket status from the library. Hold off on implementation.
+> Record what we just agreed on in the project minutes. Look for a related ticket and update it or open one if needed. Include the goal and acceptance criteria. Read back the IDs of the minutes and the ticket and the ticket status from the library. Hold off on implementation.
 
-A simple “Save this decision and open a ticket” works too. If the assistant only describes a plan in chat, follow up with **“Use Mana Orchestrate to read the ticket from Einzbern. Show me its ID, status and acceptance criteria.”**
+Recording the agreement saves it in the project library. You can simply say “Save this decision and open a ticket for me.”
+
+<details>
+<summary>More prompts for revisions, progress, lessons and variables</summary>
 
 | Einzbern | Try asking |
 | --- | --- |
 | **Revise** | Record this change and link it to the original decision. The new sheet reads headers, but the old one still needs amounts in B. |
 | **Progress** | The export test passed. The old sheet is still untested. Add both facts to the original ticket and leave it open. |
 | **Lesson** | Save a knowledge card about the missed bug. Adjacent columns need different totals to catch a formula reading the wrong one. |
-| **Variable** | Look up `orders.legacy_sheet` for this project. Show me the sample path and check whether the file exists. |
+| **Variable** | Look up the project variable for the old sample sheet. Tell me the path and check that the file exists. |
+
+If the assistant only outlined a plan in chat, follow up with “Use Mana Orchestrate to read the ticket ID, status and acceptance criteria back from Einzbern.”
+
+</details>
+
+## Choose what fits your project
+
+- **Occasional fixes** Keep Markdown notes. Use minutes and recall when you need to trace a decision.
+- **Long-term maintenance** Have the assistant record decisions automatically as agreed and add test results to tickets.
+- **Multiple projects** Share a library and look up records or set variables by project.
+- **Parallel work** Split tasks by dependency and validate the combined result. Choose model tiers per task or let the client select models.
 
 ## What you control
 
-**The spreadsheet moved. Do you have to rewrite the rule?** Keep the path separate from the procedure and one value is all you need to change.
+**If the old sheet moves, do the acceptance checks change?** Keep the procedure and the path separate. Then only one value changes.
 
-- **Minutes explain why.** Finance still sums by position, so the amount stays in B.
-- **`AGENTS.md` describes the steps.** After an export change, look up `orders.legacy_sheet`, check the total in that file and record the result on the ticket.
-- **Custom variables hold reusable values.** Update the path in `orders.legacy_sheet`. The next lookup uses the same name to find the new location.
+| Where to keep it | Order export example |
+| --- | --- |
+| `AGENTS.md` | Check every export change with the old sheet. |
+| Minutes | Why does finance need the amount in column B? |
+| Custom variable | Path to the old sample sheet. |
+| Knowledge card | How do you spot a formula reading the wrong column? |
+| Ticket | Results of this check and remaining work. |
 
-Several projects can share a rule while keeping their own sample paths, test commands or documentation folders. The assistant looks up each value when needed.
+Keep your Markdown files and the client’s native memory. Put decisions and progress another assistant will need in the shared project library.
 
 <details>
 <summary>How do I set a custom variable for the first time?</summary>
@@ -97,57 +169,72 @@ Replace the sample path with a real path in your project before asking.
 
 > I approve setting the project string variable `orders.legacy_sheet` to `tests/fixtures/orders-v1.xlsx`. Check first and stop if a different value exists. Record this decision in the minutes, cite it when setting the variable, then read back its name, value and source.
 
-You can also set it in [Atelier’s Variables page](/docs/wiki/Atelier.md). To write it on your behalf, the assistant needs a valid decision from the project owner explicitly authorizing that variable. The variable stores the path. Keep the file in your project and secrets, tokens and customer data outside the library.
+You can also set it on [Atelier’s Variables page](/docs/wiki/Atelier.md). To write it for you, the assistant must cite a current decision by the project owner explicitly authorizing that variable. The variable stores only the path. The file stays in the project.
 
 </details>
 
-### Already have an AGENTS.md file?
+**Keep your own `AGENTS.md`** Edit freely outside the markers. Updates preserve hand edits inside them and flag the section for review.
 
-Keep it. You decide how your team works, even when the assistant records decisions and progress automatically.
+<details>
+<summary>Ask the assistant to edit rules shared by projects in the same library</summary>
 
-Einzbern maintains only the text between `einzbern:section` and `einzbern:section-end`. **Edit everything outside those markers freely.** If you edit the text inside them, the next update preserves your changes and flags that section for review.
-
-Put repository-specific instructions outside the markers. Manage shared library rules in [Atelier’s Rules page](/docs/wiki/Atelier.md) or ask the assistant to update them through the engine.
+Einzbern maintains only the section between `einzbern:section` and `einzbern:section-end`.
 
 > Draft a custom rule to check the total with the spreadsheet at `orders.legacy_sheet` after each export change. Show me the rule ID, proposed diff and affected projects. Wait for my approval, record it and cite that decision when writing the rule through Einzbern. Show me the changes to `AGENTS.md`.
 
-### Pause without uninstalling
+On [Atelier’s Rules page](/docs/wiki/Atelier.md) you can also edit, enable or disable rules and review sections changed by hand.
 
-One switch covers **all projects for your account on this device**. While paused, Einzbern stops sending automatic hints and reading or writing project records. Your assistant can keep working. Records stay in place. By default, `AGENTS.md` remains intact and your client may still read its rules.
+</details>
 
-> Use `user-switch` to pause Einzbern and Mana Orchestrate for my account on this device. Keep `AGENTS.md` and all records. Read back the switch status.
+**Pause without uninstalling** One switch covers all projects for your account on this device. Existing records and files stay in place by default. The assistant can keep working.
 
-To resume, say “Enable Einzbern and Mana Orchestrate again on this device. Check the status and leave my files alone.” You can also use [the terminal](#get-started).
+<details>
+<summary>How do I pause and resume? What changes while paused?</summary>
+
+While paused, Einzbern stops sending automatic hints and reading or writing project records. The client may still read an existing `AGENTS.md`.
+
+> Use `user-switch` to pause Einzbern and Mana Orchestrate for my account across this device. Keep existing files and records. Read back the switch status.
+
+> Enable Einzbern and Mana Orchestrate again on this device. Leave the files alone and read back the switch status.
+
+</details>
 
 ## Results from 96 runs
 
-**How much does a reminder to read the notes help?** We adapted SDE-Bench locally and chose 12 tasks from `boltons`. Each setup ran each task twice in fresh sessions using Codex CLI 0.177.4 and GPT-6.3 Astra Low.
+**How much does a reminder to check the notes help?** We compared four setups on 12 tasks from the `boltons` repository. Each setup ran each task twice.
 
-All four groups had access to the same Git history and Markdown files. One used the original prompt. Another added a reminder to read the notes. The last two received results retrieved in advance by Hindsight 1.3.2 or Einzbern + Mana Orchestrate 5.10.0 (E+M).
+All four groups could read the same historical material. We compared the original prompt, a reminder to check Markdown, Hindsight and Einzbern + Mana Orchestrate (E+M).
+
+- **Tested** Solving coding tasks with historical material. We measured first-patch success, elapsed time and token use.
+- **Partly tested** Finding past decisions and subsequent revisions. Follow-up searches were allowed before submission.
+- **Outside this test** Automatic recording, explicit links for replacements and withdrawals, handoffs between clients, multiple agents, reminders, ticket closure and long-term maintenance costs.
 
 ### Which tasks needed a second patch?
 
 ![First patches that passed across Git history, past conversations and revisions. Codex 18/24, Markdown 24/24, Hindsight 23/24, E+M 24/24.](/docs/benchmarks/sde-bench-5.10.0-outcomes.en.svg)
 
-The original prompt passed **all eight Git history runs** on the first try. All six retries involved past conversations or later revisions. With a reminder to check the notes, the first patch passed in all 24 runs. E+M also passed 24 out of 24 on the first try.
-
-**A first patch can take several searches.** Tasks 03 and 08 involved revised decisions. E+M initially found only the old discussions. In all four runs, the assistant searched again using names from the code and found the newer records before submitting.
+- **First patch** The Markdown reminder and E+M both scored 24/24. The original prompt needed six corrections, all on tasks involving conversations or revisions.
+- **First search** On two of four revision tasks, E+M initially found only the older conversation. Across all four runs of tasks 03 and 08, a follow-up search found the newer record before submission.
 
 ### Tokens and time per run
 
 ![Mean tokens and seconds per run. Codex 69,811 and 35.4 s, Markdown 44,705 and 26.1 s, Hindsight 46,982 and 25.9 s, E+M 47,139 and 27.5 s.](/docs/benchmarks/sde-bench-5.10.0-usage.en.svg)
 
-E+M averaged **2,434 more tokens and 1.4 more seconds** per run than the Markdown reminder. Cached input accounted for 1,248 of those extra tokens. Total tokens alone cannot tell you the bill.
+Compared with the Markdown reminder, E+M averaged **2,434 more tokens and 1.4 more seconds** per run. Cached input accounted for 1,248 of those additional tokens. Total token counts alone don’t tell you the cost.
 
 <details>
 <summary>Exact numbers, scoring and timing</summary>
 
-| Setup | First patch | Final | Mean tokens | Mean time |
-| --- | ---: | ---: | ---: | ---: |
-| Original Codex prompt | 18/24 | 24/24 | 69,811 | 35.4 s |
-| Markdown reminder | 24/24 | 24/24 | 44,705 | 26.1 s |
-| Hindsight 1.3.2 | 23/24 | 24/24 | 46,982 | 25.9 s |
-| E+M 5.10.0 | 24/24 | 24/24 | 47,139 | 27.5 s |
+We used a local adaptation of SDE-Bench with Codex CLI 0.177.4 and GPT-6.3 Astra Low throughout. Everyone could read Git history and the Markdown files. Hindsight and E+M also received their tools’ initial search results in advance.
+
+| Setup | First patch | Mean tokens and time |
+| --- | ---: | ---: |
+| Original Codex prompt | 18/24 | 69,811 tokens · 35.4 s |
+| Markdown reminder | 24/24 | 44,705 tokens · 26.1 s |
+| Hindsight 1.3.2 | 23/24 | 46,982 tokens · 25.9 s |
+| E+M 5.10.0 | 24/24 | 47,139 tokens · 27.5 s |
+
+All four groups finished at 24/24.
 
 A first pass requires the first patch to pass regression, visible and hidden tests. All seven initial failures came from hidden assertions. Each passed after one round of automated feedback without human correction. Timing includes working copy setup, waiting, tool calls, corrections and grading. Indexing and retrieval before the session are reported separately.
 
@@ -155,9 +242,24 @@ A first pass requires the first patch to pass regression, visible and hidden tes
 
 [Method and setup costs (Chinese)](/docs/benchmarks/sde-bench-5.10.0.md) · [All 96 runs (CSV)](/docs/benchmarks/sde-bench-5.10.0.csv)
 
-This covered 12 tasks from one repository. We did not test handoffs between assistants, ticket closure or long-term maintenance.
+## Client compatibility
 
-**If your notes do the job, keep using them.** If you often dig through weeks of chat to find out who a decision still applies to, try Einzbern on one of those tickets.
+Switch clients by connecting to the same project library. The table shows when automatic recall runs and how you can delegate in 5.10.0.
+
+| Client | Recall | Agents |
+| --- | --- | --- |
+| Codex | On send | Subagents with an optional separate chat led by an economy model |
+| Claude Code | On send | Native subagents |
+| DeepSeek Harness | Plugin before each step | Auto-dispatch unverified |
+| OpenCode | V2 plugin on input | Async subagents |
+| Kiro | On send in CLI V3 | CLI takes tasks. Check the IDE on its own. |
+| Antigravity | Before the first model call per turn | Subagents or Swarm in live chat |
+| Devin | On send | Async subagents |
+
+Enable the hook or plugin for automatic recall. Delegation also depends on the tools and permissions in the current session.
+
+- **Open ticket reminders** The client has to check for open work when you enter the project or hand it off. A reminder won’t start old tasks.
+- **Ticket sidebar** This requires a separate client integration. Installing the skill alone won’t add it.
 
 ## Get started
 
@@ -171,9 +273,11 @@ Open a new chat at the project root and ask the assistant to prepare the install
 
 > Load Mana Orchestrate and install the matching version of Einzbern. First list the version, download source, library location, files and client settings you would change. Wait for my approval.
 
-You can register new projects in a shared `Ether` library. On a new machine, restore the existing library. For an existing project, check the version and diagnostics before creating a library. You may simply be connected to the wrong one. [Pinned or offline installation](https://github.com/tpmoonchefryan/mana-orchestrate)
+1. **Choose a library.** Register a new project in the shared `Ether` library. When moving to a new computer, choose restore. For an existing project, confirm you’re connected to its original library.
+2. **Save a decision.** Use the [ticket prompt](#what-to-ask) for a real decision and keep the IDs you get back.
+3. **Check the handoff.** In a new chat, omit the IDs and ask “Why did we decide that? What still needs testing?” Compare the IDs and original text.
 
-Try [the ticket prompt](#what-to-ask) with a real decision. In another session, leave out the ID and ask “Why can’t we insert a column anywhere in the orders CSV? Which checks are left?” Compare the IDs to verify that the assistant found the same decision and ticket.
+[Install a pinned version or install offline](https://github.com/tpmoonchefryan/mana-orchestrate)
 
 <details>
 <summary>Check the connection, pause or resume · POSIX / PowerShell</summary>
@@ -201,17 +305,16 @@ node $launcher doctor --project .
 
 Check `current.version`, `engine-version` and the `ok` result from `doctor`. If the launcher is missing, check Node.js and `EINZBERN_HOME` first. Then open a fresh session and verify that you can read the original record from the intended library.
 
-Claude Code and Codex have separate hook configurations. DeepSeek Harness runs hooks through a plugin. Dot installs no native hooks. Follow the client guides for Kiro, Antigravity, Devin and OpenCode.
-
 For native Codex delegation, pass `--codex-admission codex-admission.json` to `doctor` with an observation from the corresponding App Server generated in the last five minutes. Check `hooks-present.detail.codexGuard.ready=true`. Without a valid observation, delegation remains unverified.
 
 </details>
 
-### Where records live and who can read them
+## Memory maintenance and privacy
 
-- **Storage** — Choose a parent folder for the new library, named `Ether` by default. One library can hold records for multiple projects. Older `.ether/` libraries still work. [Directory layout](/docs/wiki/Ether-Layout.md)
-- **Privacy** — The engine has no telemetry client. Anything the assistant reads may reach the model. Keep secrets and raw customer data outside the library. Check who can read the entire library before sharing it. [Privacy](/PRIVACY.md)
-- **Multiple devices** — The write queue coordinates only the current device. Let sync finish before switching devices and write from one at a time. [Sync guide](/docs/wiki/Multi-Device-and-Cloud.md)
+- **Find or correct a record.** Preview recall in Atelier and read the source. When a decision changes, record which one it replaces or withdraws. Remove obsolete knowledge cards as needed.
+- **Storage** New libraries default to `Ether`. You choose the parent directory. Older `.ether/` libraries still work. [Directory layout](/docs/wiki/Ether-Layout.md)
+- **Access** The engine has no telemetry client. What an assistant reads may enter the model’s context. Check who can access the entire library before sharing. Keep secrets and raw customer data outside it. [Privacy](/PRIVACY.md)
+- **Switching devices** The local queue coordinates writes on one device only. Wait for sync to finish before switching. Write from one device at a time. [Sync guide](/docs/wiki/Multi-Device-and-Cloud.md)
 
 ## Where the names come from
 
@@ -222,7 +325,7 @@ The Holy Grail grants wishes. You ask for a customer ID column in the orders exp
 We wanted the Grail to remember that part too. We named the engine that holds your wishes **Einzbern**, after the vessel of the Grail. We call the magic that carries memories **Mana**. Bringing the right memory back to the assistant before work begins is the job of **Mana Orchestrate**.
 
 <details>
-<summary>From TCRN Workflow to Einzbern</summary>
+<summary>Why did project memory come first? What are Ether and Atelier?</summary>
 
 We started with TCRN Workflow to manage our own development. It had more than a hundred commands and sixteen gates. After two months we realized that adding another check could still leave the next session unaware of that one sentence. Project memory became the heart of Einzbern.
 
