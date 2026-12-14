@@ -5,6 +5,40 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+### Getting started and documentation
+
+- The Einzbern home page walks through a project decision across two sessions.
+  The Mana Orchestrate home page covers installing the skill and checking that
+  the engine and host are ready. Both include POSIX and PowerShell examples.
+- Each repository keeps its Simplified Chinese README at the root. English,
+  Japanese, Korean and French editions now live under `docs/`. Update bookmarks
+  such as `README.en.md` to `docs/README.en.md`. The language switcher on each
+  page links to all four other editions.
+- The contribution, support, privacy and security guides explain how to report
+  a problem using sample data and how to send a sensitive report privately.
+
+### User controls and host guidance
+
+- Use `user-switch --action status` to check your account on this device.
+  The `disable` and `enable` actions pause and resume Einzbern for all your
+  projects on the device. Your project records stay in place.
+- Use `guide --host codex --action work` for instructions specific to an action.
+  The skill can reuse relevant context instead of repeatedly loading the same
+  project records.
+- Confirming a task in Codex keeps the current conversation in charge. A
+  separate Economy coordinator requires an explicit choice. The optional
+  device setting `execution.ignoreTiers` lets the host choose models while
+  preserving saved tiers, permissions and resource limits.
+
+### Work status and handoff
+
+- Check `closureReady` separately from the recorded work status. A validated
+  item can still have open children. After closing an item, read back `done`
+  to confirm the change.
+- Host integrations can read work associated with the current session and
+  surface unfinished items. Automatic reminders and a visible sidebar depend
+  on support in the client. Installing the skill alone does not add a sidebar.
+
 ### Dependency security
 
 - Upgrade the portal test dependency `linkedom` to 0.18.13 so `css-select` 7.0.0
@@ -33,6 +67,10 @@ Versioning after the first accepted release.
 
 ### Upgrade and recovery
 
+- Before rolling back to an engine without the user switch, re-enable Einzbern.
+  If you set `execution.ignoreTiers`, remove that key with the current engine
+  before downgrading using `machine-settings-remove --key execution.ignoreTiers
+  --at <UTC>`.
 - Keep Einzbern and Mana Orchestrate on the same version. Back up local
   customizations before upgrading. If setup reports a conflict, review the
   managed section before retrying. To restore the prior engine, use

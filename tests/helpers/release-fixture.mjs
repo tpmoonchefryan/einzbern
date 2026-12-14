@@ -27,7 +27,7 @@ const OLD_PARTS = parseEngineVersion(OLD_VERSION);
 export const NEXT_VERSION = `${OLD_PARTS.major}.${OLD_PARTS.minor}.${BigInt(OLD_PARTS.patch) + 1n}`;
 assert.ok(OLD_PARTS.prerelease.length === 0 && compareSemver(OLD_VERSION, NEXT_VERSION) < 0, "the prepared version is a stable version after the built one");
 export const FIXTURE_SCHEMA_VERSION = "tcrn.fixture-contract.v1";
-export const HELPER_READMES = ["README.md", "README.en.md", "README.ja.md", "README.ko.md", "README.fr.md"];
+export const HELPER_READMES = README_NAMES;
 export const RELEASE_NOTES = "Improve configuration consistency and installation diagnostics.";
 export const RELEASE_CLI = fileURLToPath(new URL("../../scripts/release.mjs", import.meta.url));
 export const REPOSITORY_ROOT = dirname(dirname(RELEASE_CLI));

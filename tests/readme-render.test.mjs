@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// TCRN-CROSS-STORY-486 (TCRN-CROSS-SUB-347). The five root READMEs are the finalized Einzbern
-// READMEs, kept verbatim under docs/readme/einzbern/ and rendered by scripts/render-readme.mjs
-// with the release version filled in; package.json's description is the finalized English
-// About text. A root README edited by hand, a template that lost its version slot, a language
-// switch pointing at a file that is not there, or a machine path in what a reader sees, is red.
+// Both published trees mirror the layout of their versioned templates.
+// The original translations in the historical fixture keep their original paths.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -20,7 +17,7 @@ import { scanPrivacyEntries } from "../scripts/lib/privacy.mjs";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "render-readme.mjs");
 const TEMPLATES = join(REPO_ROOT, "docs", "readme", "einzbern");
-const NAMES = ["README.md", "README.en.md", "README.ja.md", "README.ko.md", "README.fr.md"];
+const NAMES = ["README.md", "docs/README.en.md", "docs/README.ja.md", "docs/README.ko.md", "docs/README.fr.md"];
 const PLACEHOLDER = "{{version}}";
 const LOCAL_PATH_REASONS = new Set(["LOCAL_ABSOLUTE_PATH", "LINUX_HOME_PATH", "WINDOWS_USER_PATH"]);
 // Digests pin docs/dispatch/2026-09-25-einzbern/readme/einzbern/, the independent final text, with
@@ -49,7 +46,7 @@ function render(root, arguments_) {
 }
 
 test("495-T4: preserve the finalized five-language README templates as historical evidence", async () => {
-  for (const name of NAMES) {
+  for (const name of Object.keys(FINAL_README_TEMPLATE_SHA256)) {
     const template = await readFile(join(REPO_ROOT, "tests/fixtures/readme/story-495", name), "utf8");
     const digest = createHash("sha256").update(template).digest("hex");
     assert.equal(digest, FINAL_README_TEMPLATE_SHA256[name], `${name} matches the finalized external README`);
@@ -57,7 +54,7 @@ test("495-T4: preserve the finalized five-language README templates as historica
   }
 });
 
-test("486-R1, R4: each root README is its template with package.json's version filled in", async () => {
+test("486-R1, R4: each published README is its template with package.json's version filled in", async () => {
   const version = await packageVersion();
   for (const name of NAMES) {
     const template = await readFile(join(TEMPLATES, name), "utf8");
@@ -70,16 +67,18 @@ test("486-R1, R4: each root README is its template with package.json's version f
   assert.deepEqual(check.output, { ok: true, reasonCode: "README_RENDER_MATCHES", version, drifted: [] });
 });
 
-test("486-R1: each root README's language switch links the other four, and each of them exists", async () => {
+test("486-R1: each published README's language switch links the other four, and each of them exists", async () => {
   for (const name of NAMES) {
     const body = await readFile(join(REPO_ROOT, name), "utf8");
-    const targets = [...body.matchAll(/\]\((README(?:\.[a-z]{2})?\.md)\)/gu)].map((match) => match[1]);
-    assert.deepEqual([...targets].sort(), NAMES.filter((other) => other !== name).sort(), `${name} links the other four`);
+    const targets = [...body.matchAll(/\]\(((?:docs\/|\.\.\/)?README(?:\.[a-z]{2})?\.md)\)/gu)]
+      .map((match) => posix.join(posix.dirname(name), match[1]));
+    assert.deepEqual(targets.sort(), NAMES.filter((other) => other !== name).sort(), `${name} links the other four`);
     for (const target of targets) await access(join(REPO_ROOT, target));
+    if (name.startsWith("docs/")) await assert.rejects(access(join(REPO_ROOT, posix.basename(name))), { code: "ENOENT" });
   }
 });
 
-test("486-R1: no root README carries a local absolute path", async () => {
+test("486-R1: no published README carries a local absolute path", async () => {
   for (const name of NAMES) {
     const content = await readFile(join(REPO_ROOT, name), "utf8");
     assert.ok(!content.includes(REPO_ROOT), `${name} does not name this checkout`);
@@ -96,11 +95,11 @@ test("486-R3: package.json's description is the finalized English About text", a
   assert.equal(manifest.description, about.slice(0, -1));
 });
 
-test("486-R4: render-readme writes the five root READMEs, and --check compares without writing", async (t) => {
+test("486-R4: render-readme writes the five READMEs, and --check compares without writing", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "einzbern-readme-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "scripts"), { recursive: true });
-  await mkdir(join(root, "docs", "readme", "einzbern"), { recursive: true });
+  await mkdir(join(root, "docs", "readme", "einzbern", "docs"), { recursive: true });
   await copyFile(SCRIPT, join(root, "scripts", "render-readme.mjs"));
   await writeFile(join(root, "package.json"), `${JSON.stringify({ version: "3.4.5" }, null, 2)}\n`);
   const templates = new Map();
@@ -122,12 +121,12 @@ test("486-R4: render-readme writes the five root READMEs, and --check compares w
   }
   assert.equal(render(root, ["--check"]).status, 0);
 
-  const handEdited = `${templates.get("README.en.md").replaceAll(PLACEHOLDER, "3.4.5")}hand edit\n`;
-  await writeFile(join(root, "README.en.md"), handEdited);
+  const handEdited = `${templates.get("docs/README.en.md").replaceAll(PLACEHOLDER, "3.4.5")}hand edit\n`;
+  await writeFile(join(root, "docs/README.en.md"), handEdited);
   const drifted = render(root, ["--check"]);
   assert.equal(drifted.status, 1);
-  assert.deepEqual(drifted.output.drifted, ["README.en.md"]);
-  assert.equal(await readFile(join(root, "README.en.md"), "utf8"), handEdited, "--check leaves the file as it was");
+  assert.deepEqual(drifted.output.drifted, ["docs/README.en.md"]);
+  assert.equal(await readFile(join(root, "docs/README.en.md"), "utf8"), handEdited, "--check leaves the file as it was");
 
   const bumped = render(root, ["--version", "3.5.0"]);
   assert.equal(bumped.status, 0);
@@ -142,18 +141,13 @@ test("486-R4: render-readme writes the five root READMEs, and --check compares w
   assert.equal(render(root, ["--write"]).output.reasonCode, "README_RENDER_ARGUMENT_UNKNOWN");
 });
 
-// MIN-337: current Ether naming is checked separately from the frozen STORY-495 evidence.
-// 2026-10-31: refresh current snapshots for the Owner-reviewed usage section and translations;
-// the independent historical STORY-495 fixtures and their digests remain unchanged.
-// STORY-667 updates the current hook descriptions in the five templates. The STORY-495 archive above stays pinned.
-// INIT-112 documents the new single-root entry and preserves legacy peer recovery for in-flight work.
-// INIT-114 separates model tiers from root selection in all five current templates.
+// Keep the published copy pinned separately from the STORY-495 archive above.
 const ETHER_TEMPLATE_SHA256 = {
-  "README.md": "27d05b8801f6374cb4b8583f637848d5b56fc47037780cc570874ffbf65aa92f",
-  "README.en.md": "51bb1efdea7c87dc8706c5495e06480f9e4718774920cc2aef6b4b1d784386e0",
-  "README.ja.md": "1ca357887f65a4081b2ba5cbeeba69c4eb9772e15dce5b3e143835488bbc2c84",
-  "README.ko.md": "50024413a5ec740fa9b79fa98c5d5f5e7621a76fb4b840e47b2d0de91cd721a8",
-  "README.fr.md": "87c3a90bdef88e832f0f64a7b214d88282e60c50e142ee08b8491fda4c4c2c75"
+  "README.md": "c4a7ab246794c6272a2e01dc38bffbc1c538d1abb7569053ba6fc5f8d3eaf16a",
+  "docs/README.en.md": "ee96a59b1c44beb89e1a9c78a38c20606d746dac90faebaa81742afb1e6fda9d",
+  "docs/README.ja.md": "dbe5d69fe5eed8ccd45e3875b934b826cbb1c892b08efa37fa8d593e88d9c612",
+  "docs/README.ko.md": "040e0b0ac94abe057b99a83923de1f526d713d4e167aa39f2d3116b534b925b4",
+  "docs/README.fr.md": "ebbcace2422c949b7be69cf3f1842e19865fb774e2715ee314f351b73733c291"
 };
 test("MIN-337: current README templates retain the Ether naming baseline", async () => {
   for (const name of NAMES) {

@@ -24,7 +24,7 @@
 //   skill/mana-orchestrate/     the skill as skill-render writes it for this version
 //   specs/                      explicit public CLI payload/evidence contracts
 //   docs/codex-native-controller.md  the installed Skill's Codex-only peer-conversation contract
-//   README*.md, CHANGELOG.md, LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt
+//   README.md, docs/README.*.md, CHANGELOG.md, LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt
 //   manifest.json               einzbern.release-manifest.v1: version, nodeFloor, installTreeDigest, files
 //
 // installTreeDigest is the install-tree digest (specs/release-trust-v1.md) of that directory
@@ -37,6 +37,7 @@
 // Prints {"ok":true,"reasonCode":"RELEASE_PACKED",...} on stdout, or a reason code and its details
 // on stderr with exit code 1.
 
+import { README_NAMES } from "./render-readme.mjs";
 import { createMemoryExecutorContract } from "./lib/memory-executor-contract.mjs";
 import { CONTRACT_DOCUMENTS, SPECIFICATIONS, verifySkillSpecifications } from "./lib/release-package-inputs.mjs";
 
@@ -84,8 +85,7 @@ const REGISTRY_LOCK_MODULES = Object.freeze(["file-lock.js", "device-home.js"]);
 const registryLockBuildSpecifier = (module) => `"../../dist/build/packages/core/src/${module}"`;
 const registryLockStagedSpecifier = (module) => `"../../packages/core/src/${module}"`;
 const BUNDLED_CLI_DECLARATION = /^const BUNDLED_CLI = .*;$/gmu;
-const README = /^README(?:\.[A-Za-z-]+)?\.md$/u;
-const DOCUMENTS = Object.freeze(["CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"]);
+const DOCUMENTS = Object.freeze([...README_NAMES, "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"]);
 
 class PackError extends Error {
   constructor(reasonCode, message, details = {}) {
@@ -272,8 +272,7 @@ async function packRelease({ version: requested, out }) {
     await copyStaged(tree, "docs/design/continuous-source-attestor.md", join(repositoryRoot, "docs/design/continuous-source-attestor.md"));
     for (const document of CONTRACT_DOCUMENTS) await copyStaged(tree, document, join(repositoryRoot, document));
     await verifySkillSpecifications(tree, `skill/${BRAND.helper.id}`);
-    const documents = [...(await readdir(repositoryRoot)).filter((file) => README.test(file)).sort(), ...DOCUMENTS];
-    for (const file of documents) await copyStaged(tree, file, join(repositoryRoot, file));
+    for (const file of DOCUMENTS) await copyStaged(tree, file, join(repositoryRoot, file));
     const digest = await core.computeInstallTreeDigest(tree);
     const manifest = {
       schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION,

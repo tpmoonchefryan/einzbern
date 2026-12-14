@@ -28,7 +28,6 @@ const CLI_REFERENCE_FILE = "docs/wiki/CLI-Reference.md";
 const FRAMEWORK_VERSION_DECLARATION = /^export const FRAMEWORK_VERSION = "(\d+\.\d+\.\d+)" as const;$/gmu;
 const COMMIT_ID_SHAPE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
-const HELPER_README_NAMES = Object.freeze(["README.md", "README.en.md", "README.ja.md", "README.ko.md", "README.fr.md"]);
 const RELEASE_ASSET = (version) => `${ENGINE_PACKAGE_NAME}-${version}.tar.gz`;
 const RELEASE_SUMMARY = (version) => `Einzbern and Mana Orchestrate ship in lockstep at ${version}.`;
 
@@ -260,7 +259,7 @@ export async function checkRelease({ engineRoot, helperRoot, version, env = proc
   if (actualSkillVersion !== version) {
     mismatches.push({ path: `skill/${HELPER_PACKAGE_NAME}/SKILL.md`, expected: version, actual: actualSkillVersion });
   }
-  for (const name of HELPER_README_NAMES) {
+  for (const name of README_NAMES) {
     const content = await readFile(join(helper.root, name), "utf8").catch((error) => {
       refuse("RELEASE_FILE_MISSING", `helper ${name} does not exist`, { path: name, code: error?.code ?? "UNKNOWN" });
     });

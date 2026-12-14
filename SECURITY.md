@@ -1,25 +1,30 @@
-# Security Policy
+# Security policy
 
-## Supported versions
+## Report a vulnerability privately
 
-Security fixes target the current default branch and the latest tagged release,
-whichever version that is; the number is not restated here, because a version
-written into a policy document is dragged by hand on every release and gated by
-nothing -- this sentence named `0.6.0` for the length of a major-version train. In
-the `0.x` range there is no back-port lane: upgrade to the latest
-minor to receive fixes. Earlier minor releases and any pre-release candidate are
-not separately maintained. A release is supported only once its unpacked tree
-matches the install-tree digest stated for it and it is separately accepted.
+In this repository on GitHub, open **Security → Report a vulnerability**.
+Use the private security advisory form. Keep exploit details, personal data
+and secrets out of public issues, discussions and pull requests.
 
-## Reporting a vulnerability
+Include the affected release or commit, the impact, and the smallest example
+that shows the problem. Replace real credentials and project data with invented
+values. See [Privacy](PRIVACY.md) for what to leave out of attachments.
 
-Use the repository's private security-advisory form. Do not include secrets,
-personal data, or exploit details in a public issue. Maintainers will
-acknowledge a complete report as capacity permits; this policy is not a service
-level agreement.
+Maintainers acknowledge complete reports as capacity permits. There is no
+guaranteed response time. For ordinary defects, see [Support](SUPPORT.md).
 
-## Supply-chain boundary
+## Which versions receive fixes?
 
-Dependency lifecycle scripts are disabled. CI actions are pinned to immutable
-commit identifiers. Release verification rejects trust policy stored inside the
-candidate checkout.
+Fixes target the current default branch and the latest tagged release.
+Earlier minor releases and prerelease candidates have no separate maintenance
+line. For the 0.x series, upgrade to the latest minor to receive fixes.
+
+A release qualifies for support only after separate acceptance and verification
+that its unpacked tree matches the declared install-tree digest. If the digest
+differs, stop installation and report the discrepancy privately.
+
+## Supply chain
+
+Dependency lifecycle scripts stay disabled. CI actions use immutable commit
+identifiers. Release verification rejects trust policy supplied inside the
+candidate checkout. See the [release trust contract](specs/release-trust-v1.md).

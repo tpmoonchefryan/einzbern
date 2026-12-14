@@ -1,35 +1,55 @@
 name: Bug report
-description: Report a reproducible framework defect.
+description: Report an Einzbern defect you can reproduce offline.
 title: "bug: "
 labels:
   - bug
 body:
   - type: markdown
     attributes:
-      value: Do not include secrets, personal data, or private evidence.
-  - type: textarea
-    id: behavior
+      value: |
+        This report will be public. For suspected vulnerabilities, use Security → Report a vulnerability.
+        Use sample data. Remove secrets, personal details, local paths, private records and conversation IDs.
+  - type: input
+    id: version
     attributes:
-      label: Observed behavior
+      label: Einzbern release or commit
+      description: Use current.version from engine-list or the Git commit of your checkout.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and installation method
+      description: If an agent was involved, include its host version and the Mana Orchestrate version.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Minimal offline reproduction
+      description: Start with an empty test project. List the setup and commands in order.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: What should have happened? Include the first unexpected result and a redacted error code.
     validations:
       required: true
   - type: input
     id: node
     attributes:
       label: Node version
-      placeholder: 24.16.0
+      description: Run node --version.
+      placeholder: "24.16.0"
     validations:
       required: true
   - type: input
     id: pnpm
     attributes:
       label: pnpm version
-      placeholder: 11.3.0
+      description: Run pnpm --version or state if pnpm was absent.
+      placeholder: "11.3.0"
     validations:
       required: true

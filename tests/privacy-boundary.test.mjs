@@ -1331,10 +1331,10 @@ test("MIN-238 D4: only the two exact repository addresses under the reviewed own
     "skill/mana-orchestrate/scripts/install.mjs",
     "packages/core/src/skill-render.ts",
     "dist/build/packages/core/src/skill-render.js",
-    ...["", ".en", ".ja", ".ko", ".fr"].flatMap((language) => [
-      `README${language}.md`,
-      `docs/readme/einzbern/README${language}.md`,
-      `docs/readme/mana-orchestrate/README${language}.md`,
+    ...["README.md", "docs/README.en.md", "docs/README.ja.md", "docs/README.ko.md", "docs/README.fr.md"].flatMap((name) => [
+      name,
+      `docs/readme/einzbern/${name}`,
+      `docs/readme/mana-orchestrate/${name}`,
     ]),
   ];
   const addressEntries = await Promise.all(addressPaths.map(async (path) => ({

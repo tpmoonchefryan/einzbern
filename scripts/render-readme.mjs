@@ -1,24 +1,19 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-// TCRN-CROSS-STORY-486 R1, R4 (TCRN-CROSS-SUB-347): the five root READMEs are rendered, not
-// written. The finalized Einzbern READMEs are kept under docs/readme/einzbern/ as templates,
-// and the one value a template cannot carry is the release version, spelled {{version}}.
-// This fills it in and writes README.md, README.en.md, README.ja.md, README.ko.md and
-// README.fr.md at the repository root. Change a template and rerun this; a root README is
-// never edited by hand.
-//
+// Both repositories publish a single default README. Translations live under docs/
+// and use the same filenames as the templates in each project's source directory.
 // Usage: node scripts/render-readme.mjs [--version <version>] [--check]
 //   --version  the version to fill in; package.json's version when omitted
-//   --check    compare the root READMEs with the rendering and write nothing
+//   --check    compare the published READMEs with the rendering and write nothing
 
 import { realpathSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const README_TEMPLATE_DIRECTORY = "docs/readme/einzbern";
-export const README_NAMES = Object.freeze(["README.md", "README.en.md", "README.ja.md", "README.ko.md", "README.fr.md"]);
+export const README_NAMES = Object.freeze(["README.md", "docs/README.en.md", "docs/README.ja.md", "docs/README.ko.md", "docs/README.fr.md"]);
 export const VERSION_PLACEHOLDER = "{{version}}";
 const VERSION_SHAPE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
@@ -74,7 +69,9 @@ export async function renderReadmes({ root = REPOSITORY_ROOT, version = null, ch
     if (check) {
       drifted.push(name);
     } else {
-      await writeFile(join(root, name), rendered);
+      const target = join(root, name);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, rendered);
       written.push(name);
     }
   }

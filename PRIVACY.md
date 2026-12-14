@@ -1,50 +1,71 @@
 # Privacy
 
-Einzbern contains no telemetry client. P1 project commands run with a Node
-process network guard, an exact child-process allowlist, offline package-manager
-defaults, and static checks for network-capable imports and tools. This is not a
-kernel or operating-system network sandbox. CI action startup and the explicitly
-marked frozen dependency-acquisition step remain external network boundaries.
+## Before sharing a report
 
-The source and release archives must not contain credentials, personal data,
-machine-specific paths, private control-plane records, runtime state, raw email
-addresses, customer/source exports, or conversation identifiers. The public Git
-repository URL, public Git hosting usernames, and matching GitHub-generated
-noreply addresses are allowed only where Git commit or annotated-tag metadata
-requires them. They are not allowed in source, filenames, archives, or commit
-messages merely because they are public.
+Reproduce the problem with invented data. Copy just the command and the
+relevant error, then inspect the text, screenshots, filenames and attachments.
+Keep credentials, personal data, raw email addresses, machine-specific paths,
+private control records, runtime state, customer or source exports and
+conversation identifiers out of reports, source and release archives.
 
-The scanner also classifies the two digest-pinned, reviewed public repository-root
-addresses, and canonical HTTPS GitHub Actions run permalinks for this public
-engine repository only: `https://github.com/<reviewed-owner>/einzbern/actions/runs/<positive-decimal-id>`.
-The run URL must be a complete literal delimited by whitespace, quotes, backticks,
-or Markdown/HTML brackets. Other owners/repositories, private hosts, userinfo,
-ports, queries, fragments, suffix paths, encoded/escaped URLs and noncanonical IDs
-are not covered. Classification replaces only the exact owner occurrence for the
-owner detector, before normalization; every other detector still sees original
-bytes. Adjacent private text, filenames, archive headers and historical paths
-remain scanned. This is not an owner allowlist or a historical/archive exemption.
+If you suspect an exposure, use the [private reporting channel](SECURITY.md).
+For an ordinary defect, follow [Support](SUPPORT.md).
 
-`pnpm verify:privacy` scans current filenames and contents, the source archive,
-all stored Git commit/tree/blob/tag objects, full recursive paths from every
-reachable commit root, and ref metadata. Reads fail closed; single-link regular
-source inputs are required. Generated output is ignored by Git but is written
-only through a validated real `dist` root while the clean checkout's exclusive
-output session is held. Pre-existing redirects fail closed; concurrent hostile
-workspace mutation is outside the P1 threat model.
+## Where network access is possible
 
-The scanner is a focused deterministic regex policy, not a general DLP system.
-A fresh advisory or Codex Security scan and an operating-system network sandbox
-remain external boundaries.
+Einzbern includes no telemetry client. During P1 verification, project commands
+use a Node process network guard, an exact child-process allowlist, offline
+package-manager defaults and static checks for network-capable imports and
+tools. These controls operate inside the toolchain. Operating-system network
+isolation requires a separate sandbox.
+
+CI action startup and explicitly enabled dependency acquisition can use the
+network. Acquisition keeps the lockfile frozen. Future networked features
+require explicit opt-in, documented data flow, a retention policy and separate
+acceptance.
+
+## What contributors can check
+
+Run `pnpm privacy:staged` on intended changes before committing. By default,
+`pnpm verify:privacy` checks tracked filenames and contents, the origin and ref
+metadata, the source archive when present, and Git objects and recursive paths
+reachable from HEAD. This scope does not certify unrelated historical tags.
+The [light CI checks](docs/ci-verification.md) require both the source archive
+and full HEAD history. An incremental history check cannot establish that result.
+
+The scanner uses focused deterministic patterns. Review the material yourself.
+Fresh advisory checks and Codex Security scans are separate. Unreadable inputs
+fail verification. Source files must be regular files with one link. Generated
+output requires a validated real `dist` directory and an exclusive output
+session in a clean checkout. Existing redirects fail verification. P1 assumes
+no hostile concurrent changes to the workspace.
+
+## Narrow exceptions for public metadata
+
+The public repository URL, public hosting usernames and matching GitHub
+noreply addresses are permitted where Git commit or annotated-tag metadata
+requires them. Public visibility alone gives no permission to include them in
+source, filenames, archives or commit messages.
+
+The scanner recognizes two reviewed, digest-pinned repository root addresses
+and canonical HTTPS GitHub Actions run links for this public engine repository.
+A run link must match the complete literal
+`https://github.com/<reviewed-owner>/einzbern/actions/runs/<positive-decimal-id>`
+with whitespace, quotes, backticks or Markdown or HTML brackets as delimiters.
+Other owners, repositories, private hosts, user information, ports, queries,
+fragments, extra paths, encodings, escapes and noncanonical IDs are excluded.
+
+Only the owner detector substitutes the exact owner occurrence before
+normalization. Other detectors see the original bytes. Adjacent text, filenames,
+archive headers and historical paths remain subject to scanning.
+
+P2 allows the literal
+`.context/platform/workflow-v3-capabilities/p3-local-work-graph.accepted.json`
+only to specify the contract. P2 verification rejects the actual marker.
+Sibling control paths and embedded control data remain prohibited.
+
+## Release contents
 
 The P8 candidate bundle contains only the canonical source archive, release
-manifest, checksums, SBOM, provenance, and release notes. Local trust test keys
-remain outside the candidate checkout and are never copied into these artifacts.
-
-P2 permits one exact public control-plane string solely as a normative contract:
-`.context/platform/workflow-v3-capabilities/p3-local-work-graph.accepted.json`.
-The marker itself is absent in P2 and its presence is rejected by P2 verification.
-No sibling control-plane path or embedded control-plane content is allowed.
-
-Any future networked feature requires an explicit opt-in contract, documented
-data flow, retention policy, and separate acceptance.
+manifest, checksums, software bill of materials, provenance and release notes.
+Local trust test keys stay outside the checkout and out of every artifact.

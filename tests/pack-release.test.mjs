@@ -369,7 +369,7 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
   const { entries, archive } = await packedRelease();
   assert.ok(entries.every((entry) => entry.path.startsWith(`${RELEASE}/`)), "every entry lies in the version directory");
   const paths = entries.map((entry) => entry.path.slice(RELEASE.length + 1));
-  const readmes = (await readdir(repositoryRoot)).filter((name) => /^README(?:\.[A-Za-z-]+)?\.md$/u.test(name));
+  const readmes = ["README.md", "docs/README.en.md", "docs/README.ja.md", "docs/README.ko.md", "docs/README.fr.md"];
   const template = await filesUnder(join(repositoryRoot, "skill/mana-orchestrate"));
   const atelierAssets = await filesUnder(join(repositoryRoot, "portal/atelier"));
   const expected = [
@@ -697,7 +697,7 @@ test("R45 U11: a registry-lock bridge whose lock or device-home re-export is not
     }
     await writeFile(join(copy, "scripts/lib/registry-lock.mjs"), mutated);
     await linkFixtureSource(join(repositoryRoot, "scripts/policy"), join(copy, "scripts/policy"));
-    for (const path of ["scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/einzbern-launcher.mjs", "scripts/einzbern-hook-launcher.mjs", "scripts/task.mjs", "scripts/build-source-lease.mjs", "native", "scripts/verify-portal.mjs", "scripts/portal-tests.mjs", "scripts/release.mjs", "scripts/test-controller-bootstrap.mjs", "scripts/test-controller-child-policy.mjs", "portal/portal.mjs", "dist", "packages", "package.json", "skill", "node_modules"]) {
+    for (const path of ["scripts/render-readme.mjs", "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/einzbern-launcher.mjs", "scripts/einzbern-hook-launcher.mjs", "scripts/task.mjs", "scripts/build-source-lease.mjs", "native", "scripts/verify-portal.mjs", "scripts/portal-tests.mjs", "scripts/release.mjs", "scripts/test-controller-bootstrap.mjs", "scripts/test-controller-child-policy.mjs", "portal/portal.mjs", "dist", "packages", "package.json", "skill", "node_modules"]) {
       await linkFixtureSource(join(repositoryRoot, path), join(copy, path));
     }
     const out = join(copy, "out");

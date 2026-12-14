@@ -1,135 +1,101 @@
-# Contributing
+# Contributing to Einzbern
 
-Use the pinned Node and pnpm versions. Do not enable package lifecycle scripts,
-add an unpinned executable, introduce telemetry, or make a project command
-implicitly access the network.
+Start with a user-visible problem and a small way to reproduce it. For help
+choosing a reporting channel, see [Support](SUPPORT.md). Report possible
+[vulnerabilities](SECURITY.md) privately. Follow the [code of conduct](CODE_OF_CONDUCT.md)
+in issues, reviews and discussions.
 
-## Coding style
+## Start from upstream
 
-Use the shared [coding guide](specs/coding-style-v1.md). E owns that guide and the
-Skill navigation; regenerate M with `scripts/render-helper-docs.mjs` when those
-sources change. For E's TypeScript and JavaScript, preserve the nearby indentation,
-quotes and API conventions, expand control flow that hides ordering, and keep
-domain contracts visible. `pnpm format:check` checks text/JSON hygiene; `pnpm lint`
-checks syntax and selected prohibited constructs. Neither measures readability.
-Use affected behavior tests and type checking for correctness. The separate
-[house style](docs/style/house-style.md) governs documentation.
+Fork the repository, clone your fork and configure `upstream` to point to the
+original repository. From a clean checkout, record the upstream commit and
+create a separate branch.
 
-## Fork-first, batch-end contribution workflow
+```sh
+git fetch upstream main
+git rev-parse FETCH_HEAD
+git switch -c my-change FETCH_HEAD
+```
 
-1. Fetch the upstream main branch and start a work branch from that exact commit,
-   not an unmaintained fork default branch. Record the upstream base and keep the
-   fork's main as a synchronization branch, not a place for experimental changes.
-   Inspect divergent commits before synchronizing; do not silently force-push them away.
-2. Complete the batch, collect related failures together, review the integrated
-   changes and regenerate affected proof artifacts once. Run the relevant focused
-   checks and `pnpm privacy:staged` before making new content public. Preserve red
-   evidence; do not turn a partial pass into acceptance or weaken a gate to publish.
-3. Complete the relevant full local acceptance for the frozen candidate, retaining
-   actual failures and blockers. Commit and push the authorized candidate to a
-   separate branch in the contributor fork, then open or update the upstream PR.
-   Fork hosting remains the contribution route; fork CI is not a prerequisite and
-   is not re-enabled by this change. This does not prohibit separately authorized
-   optional fork CI. Do not import local JSON as evidence of cloud execution.
-4. For an existing PR, collect the next complete batch on a staging branch rather
-   than publishing each intermediate fix. Update its branch to the validated
-   candidate without changing its SHA afterward. Prefer a fast-forward; history
-   rewrites require explicit authorization. Inspect the upstream PR's actual
-   `ci-light` and `verify` results and retained bytes for that exact head.
-5. Recheck upstream before handoff. If it moved, inspect the integration difference
-   and incorporate it into a candidate before affected validation. Changed inputs
-   invalidate affected evidence. Local acceptance and limited CI do not replace
-   branch protection or prove an uncreated merge commit has already been tested.
+Keep your fork's main branch for synchronization. Inspect any divergence before
+updating it. Rewriting shared history requires explicit authorization.
 
-PR ci-light checks the contributor head; the main run checks its actual merge
-result. Both scan full HEAD-reachable privacy history, so PR runs cannot hide
-base-history failures. Public hosting metadata is classified only under the
-scanner's explicit narrow rules; source, message payloads and private values
-remain scanned. Check the real main result after merging rather than assuming
-that tree equality proves unchanged commit metadata.
+Use the Node and pnpm versions pinned in [package.json](package.json).
+With dependencies available in the local store, run the following at the root.
 
-Do not add gratuitous duplicate full trains around one frozen candidate. Complete
-required full local validation; `ci-light` is not its substitute. Run a separate
-formal H1 or release gate when the accepted scope requires that distinct contract,
-and bind every receipt to its actual candidate. `pnpm preflight` remains available
-for explicitly required independent local preflight: it creates a separate clone,
-scrubs private environment and sibling variables, and collects P1 and lessons
-without fail-fast. Do not automatically duplicate local preflight with local P1
-just because an old recipe listed both. Never turn partial or blocked evidence
-into readiness. See [CI coverage](docs/ci-verification.md).
+```sh
+node --version
+pnpm --version
+pnpm install --offline --frozen-lockfile --ignore-scripts
+```
 
-`pnpm verify:privacy` judges the checked-out HEAD-reachable public surface. The retired
-`verify:privacy:history` command is not an additional gate; retained historical tags
-may contain retired bytes, and this workflow does not certify those tags.
+pnpm reads these defaults from [pnpm-workspace.yaml](pnpm-workspace.yaml).
+Only intentional dependency acquisition may use `--config.offline=false`.
+Keep the lockfile frozen and lifecycle scripts disabled during acquisition.
 
-Dependencies must be exact versions, compatible with Apache-2.0 distribution,
-and added to the offline dependency policy. Source files
-that accept comments must include `SPDX-License-Identifier: Apache-2.0`.
+## Change the source
 
-Release admission must fail closed when an unpacked release tree's install-tree
-digest differs from the digest stated for it (`specs/release-trust-v1.md`).
+- **Code.** Follow the [coding guide](specs/coding-style-v1.md). Match nearby
+  conventions and make the order of operations clear. Add a focused test that
+  demonstrates the behavior. Include `SPDX-License-Identifier: Apache-2.0` in
+  source files that accept comments.
+- **Documentation.** Follow the [house style](docs/style/house-style.md).
+  Edit the [Einzbern](docs/readme/einzbern/) or [Mana Orchestrate](docs/readme/mana-orchestrate/)
+  templates. Keep the Simplified Chinese original and four translations in
+  sync. Each repository publishes the original at the root and translations
+  under `docs/`. The other root guides are in English.
+- **Dependencies.** Pin exact versions, check Apache-2.0 compatibility and
+  update the offline dependency policy. Pin actions to immutable commits.
+  Keep telemetry, unpinned executables and implicit network access out of
+  project commands. Preserve the [release digest check](specs/release-trust-v1.md).
 
-## Proof budget, surface caps and coverage conservation are retired
+Regenerate Einzbern's front pages with `node scripts/render-readme.mjs`.
+For skill navigation, shared guide or helper template changes, run `pnpm build`
+first, then `node scripts/render-helper-docs.mjs --out <helper-checkout>`.
+Use a clean Mana Orchestrate checkout because the renderer overwrites generated
+files. Review any extra files it reports before deciding what to keep.
 
-The proof-to-product ratio with its policy file, the `proofBudget` surface caps, the
-governance leg (licences, lifecycle scripts, the vulnerability snapshot and Git history
-hygiene) and coverage conservation with its baseline and waivers are retired by
-TCRN-CROSS-STORY-467 R2 (TCRN-CROSS-MIN-227 D3). No P1 leg judges them any more, and
-`git log` on this file keeps the text of the rules and their recorded exceptions.
+## Check the candidate
 
-## Host evidence is retired — `docs/verification/host/claude-code.json` (OD-C3, 2026-07-20; window retired 2026-09-18)
+Run the affected tests while developing. Review related fixes together and
+regenerate affected evidence for the integrated change. Stage only intended
+files, then run these checks before committing.
 
-`scripts/host-evidence.mjs` used to drive the real Claude Code binary against a
-real installation of the adapter payload and write
-`docs/verification/host/claude-code.json`. TCRN-CROSS-STORY-358 (commit
-`84c318c26b788b81b7acd74adfe26d3cd3ca328e`, 2026-09-06) deleted that script along
-with the adapter install/activate/remove surface it observed. There is no
-producer left to run and no `host-evidence` script in `package.json` any more.
-If a failure message or an older document tells you to re-run it, that
-instruction is itself the defect — do not follow it.
+```sh
+pnpm format:check
+pnpm lint
+pnpm typecheck
+git diff --cached --check
+pnpm privacy:staged
+```
 
-The receipt file was not deleted. It is still release evidence, not a
-verification gate, in one sense that holds and one that no longer does:
+Formatting checks text and JSON hygiene. Lint checks syntax and selected
+prohibited constructs. Review readability and behavior separately. Inspect the
+staged diff and attachments using the [privacy guide](PRIVACY.md).
 
-- Its **absence still blocks a release**. `scripts/push-gate.mjs`'s
-  `host-evidence-provenance` stage requires the file to exist, parse, and
-  declare `supersededBy` (a non-empty string) and `currentClaim: "none"`, so it
-  can never be silently re-presented as a live claim. This is the one condition
-  OD-C3 actually stated, and it is the only one still satisfiable.
-- Its **freshness is no longer checked**. The stage carried a thirty-day window
-  from 2026-08-19 (`c5d58ca`) until TCRN-CROSS-INC-328 / TCRN-CROSS-MIN-204 D1
-  (2026-09-18) retired it: with the producer gone, the window's only
-  remediation, `pnpm host-evidence`, did not exist either, and the window kept
-  expiring against a tree that had not changed.
+Commit locally, then run `pnpm verify:p1` on the clean candidate. Keep failures
+and blockers visible. Complete all required local checks before publishing.
+When independent preflight is required, `pnpm preflight` runs P1 and lessons
+in a separate clone with private and sibling settings removed. Avoid repeating
+equivalent runs on unchanged inputs. Run any distinct required H1 or
+[release checks](docs/versioning/release-policy.md) for that same commit.
 
-Live evidence for the host surface that still exists is `platform-doctor.mjs`'s
-hooks leg, which checks that every hook the installed container registers for
-either host runs a file that parses, rather than a dated JSON file — see
-`docs/verification/host/capability-manifest.json` for what is and is not
-claimed today. Nothing in any gate group observes hooks actually firing on a
-real host; that gap is named here rather than implied away by either the
-retired window or the hooks leg that replaces it.
+## Send the reviewed commit
 
-## Documentation
+Push the validated branch to your fork and open a pull request against upstream.
+For updates, collect fixes on a staging branch and fast-forward the PR branch
+to the tested commit. Recheck upstream before handoff. If it moved, inspect
+the difference, integrate it and rerun checks affected by changed inputs.
 
-The human-facing root documents are single-language and follow the house style in
-`docs/style/house-style.md`. `README.md` is written in Simplified Chinese and is
-authoritative; every other root document is English. The twenty locale mirrors and
-the `tcrn-doc-synced-to` pins that held them to their English sources retired in
-TCRN-CROSS-STORY-360, together with `scripts/policy/doc-coverage.json` — every edit
-to an English source had to re-translate and re-pin four files, and the pins were
-stale in the tree at the moment they were removed. `pnpm push-gate` still fails
-closed on a version left behind in `README.md` prose and on the CJK emphasis rule.
+Fork CI is optional when separately authorized. Check the upstream PR's
+`ci-light` and `verify` results and retained artifacts for the exact contributor
+commit. Local reports cannot establish a cloud result. Keep branch protection
+in place and check main again after merging. Even with identical files, the
+merge commit can have different metadata. Both light runs check privacy across
+the full history reachable from their respective commits.
 
-When to cut a release, and what the version number is allowed to track, are in
-`docs/versioning/release-policy.md`.
-
-## Package-manager configuration
-
-pnpm 11 reads non-registry settings from `pnpm-workspace.yaml`, not `.npmrc`.
-The workspace declares offline, frozen-lockfile and ignored lifecycle scripts as defaults.
-`.npmrc` remains for npm bootstrap policy; it is not evidence that pnpm adopted those values.
-`tests/ci-bootstrap.test.mjs` reads the effective pnpm values to guard this boundary.
-Only intentional dependency acquisition may override offline mode; the CI bootstrap names
-`--config.offline=false` explicitly and keeps the lockfile frozen and scripts disabled.
-See [pnpm configuration migration](https://github.com/pnpm/pnpm.io/blob/main/docs/migration.md).
+See [CI coverage](docs/ci-verification.md) for the limits of each check. For
+host claims, consult the [capability manifest](docs/verification/host/capability-manifest.json).
+Parsing registered hook files cannot establish that a host fired them. Preserve
+the [superseded Claude Code receipt](docs/verification/host/claude-code.json)
+for release provenance. It carries no current claim or freshness requirement.
