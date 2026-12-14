@@ -6,7 +6,7 @@
 
 [简体中文](../README.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Français**
 
-[Fonctions](#ce-que-vous-pouvez-faire) · [Relais](#passer-le-relais-entre-deux-sessions) · [Tickets](#de-la-demande-à-la-validation) · [Résultats](#résultats-des-96-essais) · [Clients](#compatibilité-des-clients) · [Installation](#premiers-pas)
+[Fonctions](#ce-que-vous-pouvez-faire) · [Relais](#passer-le-relais-entre-deux-sessions) · [Tickets](#de-la-demande-à-la-validation) · [Résultats](#résultats-des-96-essais) · [Clients](#compatibilité-des-clients) · [Installation](#premiers-pas) · [Limitation connue](#limitation-connue)
 
 </div>
 
@@ -314,7 +314,14 @@ Pour vérifier la délégation native de Codex, passez `--codex-admission codex-
 - **Retrouver et corriger** Prévisualisez le rappel dans Atelier et relisez la source. Précisez quelle décision a été remplacée ou retirée. Vous pouvez supprimer les fiches obsolètes.
 - **Stockage** Les nouvelles bibliothèques portent par défaut le nom `Ether`. Vous choisissez le dossier parent. Les anciennes bibliothèques `.ether/` restent utilisables. [Arborescence](/docs/wiki/Ether-Layout.md)
 - **Accès** Le moteur n’embarque aucun client de télémétrie. Ce que lit l’assistant peut entrer dans le contexte du modèle. Avant tout partage, vérifiez les droits sur la bibliothèque entière. Gardez les secrets et données clients brutes à l’extérieur. [Confidentialité](/PRIVACY.md)
-- **Changement d’appareil** La file locale coordonne les écritures sur un seul appareil. Attendez la fin de la synchronisation avant de changer d’appareil. Écrivez depuis un seul appareil à la fois. [Guide de synchronisation](/docs/wiki/Multi-Device-and-Cloud.md)
+
+## Limitation connue
+
+**Travaillez sur un même ticket depuis un seul appareil à la fois.** Si vous partagez une bibliothèque via un dossier synchronisé, le verrou d’écriture ne s’applique qu’à l’appareil local. Les deux appareils peuvent confirmer l’enregistrement alors qu’une seule des modifications est retenue après la synchronisation. L’assistant risque de poursuivre le travail en se fondant sur la modification écartée.
+
+- Pour travailler en parallèle, attribuez des tickets différents à chaque appareil.
+- Avant de changer d’appareil, arrêtez les mises à jour du ticket sur le premier. Attendez la fin de la synchronisation sur les deux appareils, puis rouvrez le ticket sur le second et vérifiez son état et les dernières modifications.
+- Si le contenu diffère de ce que vous attendiez, suspendez les tâches qui dépendent de cette modification. Suivez le [guide de synchronisation](/docs/wiki/Multi-Device-and-Cloud.md) pour résoudre le conflit avant de reprendre.
 
 ## L’origine des noms
 

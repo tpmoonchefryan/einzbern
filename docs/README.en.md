@@ -6,7 +6,7 @@
 
 [简体中文](../README.md) · **English** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md)
 
-[Features](#what-you-can-do) · [Handoff](#a-handoff-between-sessions) · [Tickets](#from-request-to-acceptance) · [Results](#results-from-96-runs) · [Clients](#client-compatibility) · [Setup](#get-started)
+[Features](#what-you-can-do) · [Handoff](#a-handoff-between-sessions) · [Tickets](#from-request-to-acceptance) · [Results](#results-from-96-runs) · [Clients](#client-compatibility) · [Setup](#get-started) · [Known Limitation](#known-limitation)
 
 </div>
 
@@ -314,7 +314,14 @@ For native Codex delegation, pass `--codex-admission codex-admission.json` to `d
 - **Find or correct a record.** Preview recall in Atelier and read the source. When a decision changes, record which one it replaces or withdraws. Remove obsolete knowledge cards as needed.
 - **Storage** New libraries default to `Ether`. You choose the parent directory. Older `.ether/` libraries still work. [Directory layout](/docs/wiki/Ether-Layout.md)
 - **Access** The engine has no telemetry client. What an assistant reads may enter the model’s context. Check who can access the entire library before sharing. Keep secrets and raw customer data outside it. [Privacy](/PRIVACY.md)
-- **Switching devices** The local queue coordinates writes on one device only. Wait for sync to finish before switching. Write from one device at a time. [Sync guide](/docs/wiki/Multi-Device-and-Cloud.md)
+
+## Known Limitation
+
+**Work on a given ticket from only one device at a time.** When you share a library through a cloud folder, the write lock applies only to the local device. Both devices can report a successful save even if only one edit takes effect after sync. An assistant may keep working from the rejected edit.
+
+- To work in parallel, assign different tickets to each device.
+- Before switching devices, stop updates to the ticket on the first device. Wait for both devices to finish syncing, then reopen the ticket on the second device and check its status and latest changes.
+- If the contents differ from what you expected, pause work that depends on the edit. Follow the [sync guide](/docs/wiki/Multi-Device-and-Cloud.md) to resolve the conflict before continuing.
 
 ## Where the names come from
 
