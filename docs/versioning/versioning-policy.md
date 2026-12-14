@@ -1,10 +1,9 @@
 # Versioning Policy
 
-The current package version is stated in `package.json` and in the "current status"
-section of `README.md`; it is deliberately not restated here, because a version
-written into a policy document is a number that has to be dragged on every release
-and that nothing measures -- this sentence carried `0.11.14` while the tree stood at
-1.0.1. `docs/versioning/release-policy.md` says which events are allowed to move it.
+The release badge in [README.md](../../README.md) displays the version from
+`package.json`. The [release policy](release-policy.md) describes when it
+can change.
+
 Accepted releases use Semantic Versioning; in the 0.x range the public API may still
 change between minor versions. Every approved public release advances to a unique
 package version and tag in both repositories. There is still no supported AOS

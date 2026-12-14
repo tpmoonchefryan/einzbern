@@ -26,5 +26,10 @@ differs, stop installation and report the discrepancy privately.
 ## Supply chain
 
 Dependency lifecycle scripts stay disabled. CI actions use immutable commit
-identifiers. Release verification rejects trust policy supplied inside the
-candidate checkout. See the [release trust contract](specs/release-trust-v1.md).
+identifiers.
+
+Check the downloaded archive against the accompanying SHA-256 file. The
+installer also compares the unpacked installation tree with its declared
+digest. These checks detect differences in the bytes. They do not authenticate
+the publisher. The release process produces no signature or provenance
+statement. See the [release trust contract](specs/release-trust-v1.md).

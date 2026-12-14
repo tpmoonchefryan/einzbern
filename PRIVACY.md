@@ -66,6 +66,8 @@ Sibling control paths and embedded control data remain prohibited.
 
 ## Release contents
 
-The P8 candidate bundle contains only the canonical source archive, release
-manifest, checksums, software bill of materials, provenance and release notes.
-Local trust test keys stay outside the checkout and out of every artifact.
+The local P8 candidate contains seven files. The GitHub Release for Einzbern
+includes the engine archive (`.tar.gz`) and its SHA-256 checksum file
+(`.tar.gz.sha256`). The other five files are the source archive, the software
+bill of materials, the release manifest, the bundle checksums and the release
+notes. Keep local test keys outside the checkout and out of every artifact.
