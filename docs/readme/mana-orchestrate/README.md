@@ -1,39 +1,88 @@
+<div align="center">
+
 # Mana Orchestrate
 
-在新会话里接着修昨天的缺陷时，可以让助手先查上次失败的测试。Mana Orchestrate 是给编程助手用的技能，负责引导安装、查询和记录。[Einzbern](https://github.com/tpmoonchefryan/einzbern) 是在本机运行的引擎，管理项目的工单、决策和知识卡。
+**让下一位助手知道，昨天的工单还差哪一步。**
 
 **简体中文** · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Français](docs/README.fr.md)
 
-![release](https://img.shields.io/badge/release-{{version}}-blue?style=flat-square)
+[试一次交接](#试一次交接)　·　[安装](#安装)　·　[接入检查](#接入检查)　·　[名字的来历](#名字的来历)
 
-## 让助手找到技能
+</div>
 
-先准备 Git、Node.js 24.0.0 或更高版本和 npx。
+Mana Orchestrate 是编程助手使用 [Einzbern](https://github.com/tpmoonchefryan/einzbern) 的技能。它告诉助手什么时候查项目记录、到哪里找决定原文、测试结果该写回哪张工单。记录由本机的 Einzbern 引擎保存。换一个接入同一项目库的助手，也能接着查。
 
-在项目目录用 `npx skills add tpmoonchefryan/mana-orchestrate` 安装当前技能，按提示选择助手和安装范围。要复现本页版本，请在项目外的空目录运行下面两条命令并选择全局安装。如果只想对单个项目启用，请在该项目中执行第二条命令，把路径换成克隆目录的实际位置。
+## 试一次交接
+
+**昨天的助手说“修好了”。今天换个会话，你想知道这张工单到底关了没有。**
+
+拿一张订单导出工单举例。客户编号已经加上，导出测试也通过了。但财务旧表按列号取金额，还得确认新增的列没让它算错。
+
+![同一工单的示例。导出测试通过时还缺旧表验证，核对合计且满足结案条件时可以结案，执行结案并读回 done 后才确认已关闭。](docs/handoff.zh.svg)
+
+在已经接入的项目里，换成你自己的工单，试试下面三句话。
+
+**① 先查旧约定**
+
+> 只读查询。找到给订单导出加客户编号的工单。为什么旧表的金额要留在 B 列？请引用当前有效的决定，列出还没有结果的验收项。
+
+**② 补上缺的那次验证**
+
+> 用旧表导入 120 元和 80 元这两笔示例订单，核对合计是不是 200 元。把样本、操作和实测值写回原工单。如果找不到旧表，就留下待验项。
+
+**③ 换个会话，看看能不能接上**
+
+> 订单导出那张工单现在是什么状态？请读回工单编号、最后一次测试的结果和剩余事项。只查询，不改状态。
+
+对照两次会话里的工单编号。`closureReady` 表示工单是否具备结案条件。确认授权并执行结案后，重新读取工单，状态为 `done` 才能回答“已经关了”。
+
+## 安装
+
+准备 Git、Node.js 24 或更高版本和 npx。在项目目录运行下面的命令，选择助手和安装范围。
+
+```sh
+npx skills add tpmoonchefryan/mana-orchestrate
+```
+
+<details>
+<summary>固定安装 v{{version}}，或使用本地引擎包</summary>
+
+上面的命令跟踪默认分支。要固定版本，在项目外的空目录运行下列命令并选择全局安装。若只给一个项目用，在项目目录执行第二条命令，把路径换成实际克隆位置。
 
 ```sh
 git clone --branch v{{version}} --depth 1 https://github.com/tpmoonchefryan/mana-orchestrate
 npx skills add ./mana-orchestrate
 ```
 
-在宿主里新开会话，先确认它能找到技能。可以这样说。
+如果已有同版 Einzbern 发行包，可以把本地压缩包及配套的 `.sha256` 文件交给向导。更新技能后仍要核对引擎版本。
 
-> 加载 `mana-orchestrate`，告诉我你找到了哪个安装指南。暂时不要下载或写入文件。
+</details>
 
-助手应能指出 `references/install.md`。如果它找不到，检查安装时选的是当前项目还是全局目录，以及宿主实际读取的技能路径。
+新开会话，让助手先确认它读到了技能。
 
-## 在当前项目启用 Einzbern
+> 加载 `mana-orchestrate`。说说你找到了哪个安装指南，暂时不要下载或写入文件。
 
-> 为当前项目安装 Einzbern {{version}}。先列出记忆库的位置、要接入的宿主和将改动的文件，等我确认。
+它应能指出 `references/install.md`。然后回到项目根目录，请它准备安装计划。
 
-向导会集中询问尚未确定的选项。下载引擎前要征得同意。也可以提供本地发行包和配套的 `.sha256` 文件。执行前核对项目根目录、共享记忆库 `Ether` 的位置和宿主配置，尤其留意会影响其他项目的全局设置。
+> 安装与技能同版的 Einzbern。先列出版本、下载来源、记忆库位置、要改的文件和会影响其他项目的设置，等我确认。
 
-**已有用户**可以直接要求助手检查当前版本并给出更新计划。更新技能后仍要核对引擎版本。换设备沿用原库时选择恢复。只有接入配置损坏时可先尝试修复，升级异常时可请求回退到上一版引擎。
+如果项目已有记录，先检查本机登记的库。换电脑时选[恢复原库](/skill/mana-orchestrate/references/restore.md)，不要用新建空库来处理“找不到记录”。
 
-## 核对安装结果
+## 接入检查
 
-在已登记的项目根目录，按所用终端选一组命令。若引擎装在自定义位置，先将 `EINZBERN_HOME` 设为实际设备目录。
+| 你看到了什么 | 下一步查什么 |
+| --- | --- |
+| 助手找不到技能 | 确认安装范围和客户端实际读取的技能目录。 |
+| 技能加载了，引擎起不来 | 检查 Node.js、`EINZBERN_HOME` 和启动器路径。 |
+| 引擎能跑，查不到昨天的工单 | 用工单编号直接查询，核对项目和记忆库的对应关系。 |
+| 手动查得到，新会话没有自动提示 | 查当前客户端的钩子或插件是否运行。自动提醒和侧栏显示还需要客户端支持。 |
+
+Claude Code 与 Codex 分别配置钩子，DeepSeek Harness 通过插件接入。Kiro 的 CLI 和 IDE 要分开检查。Antigravity、Devin、OpenCode 和 Dot 的能力各异，请按对应客户端的指引验证。
+
+<details>
+<summary>用命令核对版本、项目和宿主 · POSIX / PowerShell</summary>
+
+在已登记的项目根目录选择一组命令。若使用自定义设备目录，先设置 `EINZBERN_HOME`。
 
 **POSIX**
 
@@ -54,16 +103,22 @@ node $launcher commands
 node $launcher doctor --project .
 ```
 
-1. **引擎**。前两条 Node 命令应分别返回 `ENGINE_LIST_READY` 和 `CLI_CATALOG_READY`，且 `current.version` 应为 `{{version}}`。启动失败时先检查 Node.js 版本和启动文件位置。
-2. **项目**。`doctor` 检查本机登记、技能副本和接入配置。若检查失败，保留失败项的名称和原因码，请助手据此提出修复方案。
-3. **宿主**。新开会话，请助手按当前宿主的诊断指南核实钩子是否实际运行。Claude Code、Codex、Kiro、Antigravity 和 DeepSeek Harness 的接入方式各异。Kiro CLI 与 IDE 需分开验证。对 Codex，只有拿到当前客户端的实际准入记录后，才用 `--codex-admission` 将其交给 `doctor`。缺少记录时，派发权限仍待确认。
+前两条 Node 命令应分别返回 `ENGINE_LIST_READY` 和 `CLI_CATALOG_READY`。固定安装本页版本时，核对 `current.version` 为 `{{version}}`。`doctor` 检查本机登记、技能副本和接入配置。如果失败，把检查名和原因码交给助手排查。
 
-## 从一次失败的测试接着做
+验证 Codex 原生派工时，只有拿到当前客户端的实际准入记录，才用 `--codex-admission` 交给 `doctor`。缺少记录时，派工权限仍待确认。
 
-> 找到导出空表失败的工单。上次试过什么？先列出仍然失败的测试，附上记录来源。
+</details>
 
-> 只重跑这个用例。把命令、结果和还没验证的部分写回原工单，读回给我看。
+助手读到的内容可能进入模型上下文。记录前删去密钥和客户原始数据。分享诊断结果时也请遮盖私人路径。
 
-换一个会话，指定同一项目和工单，请助手说出下一步。写入前删去令牌和客户数据，分享诊断结果时也要遮盖私人路径。
+## 名字的来历
 
-[安装](/skill/mana-orchestrate/references/install.md) · [更新](/skill/mana-orchestrate/references/update.md) · [诊断](/skill/mana-orchestrate/references/doctor.md) · [卸载](/skill/mana-orchestrate/references/uninstall.md)
+圣杯能替人实现愿望。可昨天许愿时补的那句“别弄坏旧报表”，今天换个助手，谁来提醒它？
+
+我们把项目记忆比作魔力，叫 **Mana**。动手前，让那句约定从项目库来到助手眼前。验收后，再把旧表里算出的 200 元送回工单。安排魔力何时流向哪里，就是 **Orchestrate** 的意思。
+
+---
+
+**偶尔修几个 Bug，一份维护良好的 Markdown 文件可能就够了。** 我们从一个仓库挑了 12 道题，做了 96 次对照。提示查 Markdown 和使用 Einzbern + Mana Orchestrate 5.10.0 的两组，首次通过数都是 24/24。后者平均每次多用 2,434 个答题 Token、多花 1.4 秒。[查看四组实测和测试范围](https://github.com/tpmoonchefryan/einzbern)
+
+[安装](/skill/mana-orchestrate/references/install.md) · [更新](/skill/mana-orchestrate/references/update.md) · [诊断](/skill/mana-orchestrate/references/doctor.md) · [卸载](/skill/mana-orchestrate/references/uninstall.md) · [Apache-2.0](/LICENSE)

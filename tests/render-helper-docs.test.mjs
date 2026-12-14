@@ -196,12 +196,14 @@ test("486-R2: generating twice writes the same bytes and lists nothing on a clea
   for (const path of second.files) assert.deepEqual(await readFile(join(out, ...path.split("/"))), bytes.get(path), `${path} is stable`);
   assert.deepEqual(first.files, [
     ...README_NAMES,
+    "docs/handoff.zh.svg",
     "package.json",
     ".gitattributes",
     ".github/workflows/ci.yml",
     ".github/engine-source.json",
     ...first.files.filter((path) => path.startsWith(`${SKILL}/`)),
-  ].sort(), "READMEs, package.json, the pinned workflow and the skill directory");
+  ].sort(), "READMEs, handoff example, package.json, the pinned workflow and the skill directory");
+  assert.deepEqual(bytes.get("docs/handoff.zh.svg"), await readFile(join(templateDirectory, "docs/handoff.zh.svg")));
   assert.ok(first.files.includes(`${SKILL}/SKILL.md`) && first.files.includes(`${SKILL}/agents/openai.yaml`));
 });
 
