@@ -197,13 +197,16 @@ test("486-R2: generating twice writes the same bytes and lists nothing on a clea
   assert.deepEqual(first.files, [
     ...README_NAMES,
     "docs/handoff.zh.svg",
+    "docs/mana-orchestrate.svg",
     "package.json",
     ".gitattributes",
     ".github/workflows/ci.yml",
     ".github/engine-source.json",
     ...first.files.filter((path) => path.startsWith(`${SKILL}/`)),
-  ].sort(), "READMEs, handoff example, package.json, the pinned workflow and the skill directory");
-  assert.deepEqual(bytes.get("docs/handoff.zh.svg"), await readFile(join(templateDirectory, "docs/handoff.zh.svg")));
+  ].sort(), "READMEs, illustrations, package.json, the pinned workflow and the skill directory");
+  for (const asset of ["docs/handoff.zh.svg", "docs/mana-orchestrate.svg"]) {
+    assert.deepEqual(bytes.get(asset), await readFile(join(templateDirectory, asset)));
+  }
   assert.ok(first.files.includes(`${SKILL}/SKILL.md`) && first.files.includes(`${SKILL}/agents/openai.yaml`));
 });
 

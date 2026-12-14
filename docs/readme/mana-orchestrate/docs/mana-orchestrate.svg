@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 240" width="1000" height="240" role="img" aria-label="Mana Orchestrate">
+  <title>Mana Orchestrate</title>
+  <defs>
+    <linearGradient id="sky" x2=".12" y2="1"><stop stop-color="#191630"/><stop offset=".64" stop-color="#32294e"/><stop offset="1" stop-color="#684e85"/></linearGradient>
+    <radialGradient id="light" cx=".8" cy=".71" r=".44" gradientTransform="translate(0 -1.42) scale(1 3)"><stop stop-color="#f3b0a8"/><stop offset=".53" stop-color="#684e85" stop-opacity=".48"/><stop offset="1" stop-color="#32294e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="moon" x2="0" y2="1"><stop stop-color="#fff9dc"/><stop offset="1" stop-color="#f2b46f"/></linearGradient>
+    <path id="star" d="M0-8L1.4-1.4 6 0 1.4 1.4 0 8-1.4 1.4-6 0-1.4-1.4Z"/>
+    <path id="pine" d="M0-33L-5-20H-2L-9-9H-5L-12 1H12L5-9H9L2-20H5Z"/>
+    <g id="grove" fill="#1b1832"><use xlink:href="#pine"/><use xlink:href="#pine" transform="translate(13 5) scale(.5 .8)"/><use xlink:href="#pine" transform="translate(24 10) scale(1.3 1.6)"/><use xlink:href="#pine" transform="translate(39 10) scale(.8 1.15)"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1000V240H0Z"/><path fill="url(#light)" d="M0 0H1000V240H0Z"/>
+  <g fill="none" stroke="#bfa6f5" opacity=".24">
+    <path d="M370-5Q640,178 991,33M434-7Q658,158 1000,31M493-4Q685,142 1010,30"/>
+    <path d="M523 163Q736 119 972-30" stroke-dasharray="2 6"/>
+  </g>
+  <g fill="#f8d799" opacity=".8">
+    <circle cx="36" cy="41" r="1"/><circle cx="94" cy="62" r="1.7"/><circle cx="116" cy="25" r="1"/><circle cx="181" cy="51" r="1"/><circle cx="242" cy="30" r="1.5"/><circle cx="280" cy="73" r="1"/><circle cx="346" cy="46" r="1"/><circle cx="408" cy="23" r="1"/><circle cx="452" cy="64" r="1.5"/><circle cx="478" cy="36" r="1"/><circle cx="534" cy="74" r="1"/><circle cx="593" cy="55" r="1.5"/><circle cx="632" cy="86" r="1"/><circle cx="672" cy="25" r="1"/><circle cx="704" cy="46" r="1"/><circle cx="874" cy="33" r="1.4"/><circle cx="901" cy="65" r="1"/><circle cx="938" cy="25" r="1.1"/><circle cx="961" cy="82" r="1.4"/><circle cx="55" cy="178" r="1.1"/><circle cx="194" cy="184" r="1"/><circle cx="346" cy="169" r="1"/><circle cx="469" cy="182" r="1.1"/><circle cx="546" cy="160" r="1"/><circle cx="622" cy="131" r="1"/>
+    <use xlink:href="#star" x="146" y="44"/><use xlink:href="#star" x="517" y="43"/><use xlink:href="#star" x="926" y="91"/>
+  </g>
+  <path d="M280,229L516,172 553,181 610,136 632,145 684,112 736,154 878,146 912,113 925,120 958,85 1000,112V240H280Z" fill="#453862"/>
+  <path d="M557 181L610 136 632 145 614 145 603 158 600 150ZM637 142L684 112 715 138 689 126 681 128 684 118ZM910 132L958 85 989 105 962 98 953 106 950 102Z" fill="#e4bcd5" opacity=".69"/>
+  <g transform="translate(789 111)">
+    <g fill="none" stroke="#f8d799">
+      <circle r="81" opacity=".5"/><circle r="87" stroke-dasharray="1 8.11" stroke-width="4" opacity=".6"/>
+      <ellipse rx="109" ry="35" transform="rotate(25)"/><ellipse rx="109" ry="35" transform="rotate(-25)"/>
+      <path d="M0-98V94M-116 0H116" opacity=".4"/>
+    </g>
+    <g fill="#ffebbd"><use xlink:href="#star" x="-98" y="-45"/><use xlink:href="#star" x="98" y="45"/><use xlink:href="#star" x="-98" y="45"/><use xlink:href="#star" x="98" y="-45"/></g>
+    <path fill="#463358" stroke="#ffd797" stroke-width="2" d="M0-74L42-7 0 65-42-7Z"/>
+    <path fill="url(#moon)" d="M0-74L-13-6-42-7Zm0 0L42-7 13-6ZM0 65L-13-6H13Z"/>
+    <path fill="#ffdda1" d="M0-74L13-6H-13Z"/><path fill="#e395a5" d="M-42-7L0 65-13-6Z"/>
+    <path fill="#895d90" d="M42-7L0 65 13-6Z"/>
+    <path fill="#fffbe5" d="M0-36L4-10 28-6 4-2 0 26-4-2-28-6-4-10Z"/>
+  </g>
+  <path d="M0,185L110,208 169,204 208,211 336,181 372,191 414,180 457,191 497,176 536,182 598,157 630,172 669,162 721,180 795,164 865,178 933,140 962,144 1000,121V240H0Z" fill="#302745"/>
+  <path d="M322,218L548,204 710,183 786,178 880,181 1000,165V240H322Z" fill="#684e85"/>
+  <path d="M785 180L744 185 778 186 721 193 761 196 685 204 750 206 620 222H698L778 208 716 204 787 196 753 193 800 186 775 185Z" fill="#bfa6f5" opacity=".75"/>
+  <g fill="#f8d799"><path d="M738 201l49-3-29 3zm47-9 37-2-23 2zm-40 19h55l-39 2z"/><use xlink:href="#star" x="747" y="203"/></g>
+  <path d="M0,181L45,186 91,201 143,194 238,220 315,204 397,217 508,194 621,199 722,240H0ZM675,240L833,206 885,198 1000,137V240Z" fill="#1b1832"/>
+  <use xlink:href="#grove" transform="translate(44 191) scale(-.78 .85)"/><use xlink:href="#grove" transform="translate(503 199) scale(.54 .5)"/>
+  <use xlink:href="#grove" transform="translate(588 199) scale(.86 .8)"/><use xlink:href="#grove" transform="translate(895 192) scale(-1 1.27)"/>
+  <use xlink:href="#grove" transform="translate(944 170) scale(-1 .91)"/><use xlink:href="#grove" transform="translate(951 167) scale(1.5 1.96)"/>
+  <g fill="#f8d799"><path d="M66 60H96" stroke="#f8d799"/><use xlink:href="#star" x="70" y="60"/>
+    <text x="109" y="65" font-family="DejaVu Sans, sans-serif" font-size="14" letter-spacing="4.5">AGENT SKILL</text>
+  </g>
+  <g fill="#fff9ec" font-family="Georgia, 'Liberation Serif', serif"><text x="61" y="137" font-size="70" letter-spacing="-1">Mana Orchestrate</text></g>
+</svg>

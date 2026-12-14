@@ -6,7 +6,7 @@
 //   - README.md and its four translations under docs/: the finalized helper
 //     READMEs kept under docs/readme/<skill id>/ as templates, with the release version filled
 //     into their {{version}} slots and nothing else changed;
-//   - docs/handoff.zh.svg: the example used by the Chinese README;
+//   - docs/mana-orchestrate.svg and docs/handoff.zh.svg: the README illustrations;
 //   - skill/<skill id>/: the skill directory exactly as skill-render writes it for that version;
 //   - package.json: the helper's name, the engine's version, and the skill's description A.
 // Then it lists every file of the working tree that the generated tree does not hold, for explicit
@@ -141,8 +141,9 @@ export async function renderHelperDocs({ out, version = null, root = REPOSITORY_
 
   const generated = new Map();
   for (const name of README_NAMES) generated.set(name, Buffer.from(renderReadme(await readTemplate(root, name), resolved), "utf8"));
-  const handoff = "docs/handoff.zh.svg";
-  generated.set(handoff, Buffer.from(await readTemplate(root, handoff), "utf8"));
+  for (const asset of ["docs/mana-orchestrate.svg", "docs/handoff.zh.svg"]) {
+    generated.set(asset, Buffer.from(await readTemplate(root, asset), "utf8"));
+  }
   const skill = await renderSkill(resolved);
   for (const [path, bytes] of skill.files) generated.set(`${HELPER_SKILL_DIRECTORY}/${path}`, bytes);
   generated.set("package.json", Buffer.from(helperPackageJson(resolved), "utf8"));

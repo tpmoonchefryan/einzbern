@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 240" width="1000" height="240" role="img" aria-label="Einzbern">
+  <title>Einzbern</title>
+  <defs>
+    <linearGradient id="sky" x2=".12" y2="1"><stop stop-color="#0c192c"/><stop offset=".64" stop-color="#123850"/><stop offset="1" stop-color="#196375"/></linearGradient>
+    <radialGradient id="light" cx=".8" cy=".71" r=".44" gradientTransform="translate(0 -1.42) scale(1 3)"><stop stop-color="#79cdc9"/><stop offset=".53" stop-color="#196375" stop-opacity=".48"/><stop offset="1" stop-color="#123850" stop-opacity="0"/></radialGradient>
+    <linearGradient id="moon" x2="0" y2="1"><stop stop-color="#fff9dc"/><stop offset="1" stop-color="#f2b46f"/></linearGradient>
+    <path id="star" d="M0-8L1.4-1.4 6 0 1.4 1.4 0 8-1.4 1.4-6 0-1.4-1.4Z"/>
+    <path id="pine" d="M0-33L-5-20H-2L-9-9H-5L-12 1H12L5-9H9L2-20H5Z"/>
+    <g id="grove" fill="#0a2233"><use xlink:href="#pine"/><use xlink:href="#pine" transform="translate(13 5) scale(.5 .8)"/><use xlink:href="#pine" transform="translate(24 10) scale(1.3 1.6)"/><use xlink:href="#pine" transform="translate(39 10) scale(.8 1.15)"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1000V240H0Z"/><path fill="url(#light)" d="M0 0H1000V240H0Z"/>
+  <g fill="none" stroke="#8debd8" opacity=".24">
+    <path d="M370-5Q640,178 991,33M434-7Q658,158 1000,31M493-4Q685,142 1010,30"/>
+    <path d="M523 163Q736 119 972-30" stroke-dasharray="2 6"/>
+  </g>
+  <g fill="#f3cf8e" opacity=".8">
+    <circle cx="36" cy="41" r="1"/><circle cx="94" cy="62" r="1.7"/><circle cx="116" cy="25" r="1"/><circle cx="181" cy="51" r="1"/><circle cx="242" cy="30" r="1.5"/><circle cx="280" cy="73" r="1"/><circle cx="346" cy="46" r="1"/><circle cx="408" cy="23" r="1"/><circle cx="452" cy="64" r="1.5"/><circle cx="478" cy="36" r="1"/><circle cx="534" cy="74" r="1"/><circle cx="593" cy="55" r="1.5"/><circle cx="632" cy="86" r="1"/><circle cx="672" cy="25" r="1"/><circle cx="704" cy="46" r="1"/><circle cx="874" cy="33" r="1.4"/><circle cx="901" cy="65" r="1"/><circle cx="938" cy="25" r="1.1"/><circle cx="961" cy="82" r="1.4"/><circle cx="55" cy="178" r="1.1"/><circle cx="194" cy="184" r="1"/><circle cx="346" cy="169" r="1"/><circle cx="469" cy="182" r="1.1"/><circle cx="546" cy="160" r="1"/><circle cx="622" cy="131" r="1"/>
+    <use xlink:href="#star" x="146" y="44"/><use xlink:href="#star" x="517" y="43"/><use xlink:href="#star" x="926" y="91"/>
+  </g>
+  <path d="M280,229L516,172 553,181 610,136 632,145 684,112 736,154 878,146 912,113 925,120 958,85 1000,112V240H280Z" fill="#195363"/>
+  <path d="M557 181L610 136 632 145 614 145 603 158 600 150ZM637 142L684 112 715 138 689 126 681 128 684 118ZM910 132L958 85 989 105 962 98 953 106 950 102Z" fill="#9adccd" opacity=".69"/>
+  <g transform="translate(788 126)">
+    <circle r="69" fill="none" stroke="#f3cf8e" opacity=".6"/>
+    <circle r="81" fill="none" stroke="#f3cf8e" stroke-width="4" stroke-dasharray="1 7.482" opacity=".6"/>
+    <path d="M0-112V-56M-8-93H8" stroke="#f3cf8e"/>
+    <use xlink:href="#star" y="-83" fill="#fff4d2" transform="scale(1.2)"/>
+    <circle r="56" fill="url(#moon)"/>
+  </g>
+  <path d="M680 198l39-38 6-17 12-3v-29l8-18 7 18v18l8-6V90l8-19 7 19v16l7-9V74l7-31 7 31v37l6-5V94l9-17 7 17v31h10v-15l6-15 7 15v27l11 5 7 21 33 28Z" fill="#103a4c"/>
+  <path d="M738 113l7-20 7 18-6-10Zm28-18 2-24 7 19-6-8Zm23-52 7 31-7-10-7 10Zm17 51 5-17 7 17-7-7Zm23 17 5-16 7 15-7-6Z" fill="#9adccd"/>
+  <path d="M742 165v-26h9v-9h12v-13l10-11 6 8 10-26 11 25 4-6 13 16v-2h5v11h7v22l18 21Z" fill="#0a2233"/>
+  <path d="M786 107h5v9h-5zm-14 17h3v6h-3zm31-3h4v8h-4zm-46 19h4v5h-4zm25 10v-12q6-15 12 0v12zm29-12h3v6h-3zm-69-20h3v5h-3zm91-1h3v6h-3z" fill="#ffdc96"/>
+  <path d="M635 185l60-14 25-15 29-2 39-10 51 5 29 27 42 10Z" fill="#103a4c"/>
+  <path d="M0,185L110,208 169,204 208,211 336,181 372,191 414,180 457,191 497,176 536,182 598,157 630,172 669,162 721,180 795,164 865,178 933,140 962,144 1000,121V240H0Z" fill="#103a4c"/>
+  <path d="M322,218L548,204 710,183 786,178 880,181 1000,165V240H322Z" fill="#196375"/>
+  <path d="M785 180L744 185 778 186 721 193 761 196 685 204 750 206 620 222H698L778 208 716 204 787 196 753 193 800 186 775 185Z" fill="#8debd8" opacity=".75"/>
+  <g fill="#f3cf8e"><path d="M738 201l49-3-29 3zm47-9 37-2-23 2zm-40 19h55l-39 2z"/><use xlink:href="#star" x="747" y="203"/></g>
+  <path d="M0,181L45,186 91,201 143,194 238,220 315,204 397,217 508,194 621,199 722,240H0ZM675,240L833,206 885,198 1000,137V240Z" fill="#0a2233"/>
+  <use xlink:href="#grove" transform="translate(44 191) scale(-.78 .85)"/><use xlink:href="#grove" transform="translate(503 199) scale(.54 .5)"/>
+  <use xlink:href="#grove" transform="translate(588 199) scale(.86 .8)"/><use xlink:href="#grove" transform="translate(895 192) scale(-1 1.27)"/>
+  <use xlink:href="#grove" transform="translate(944 170) scale(-1 .91)"/><use xlink:href="#grove" transform="translate(951 167) scale(1.5 1.96)"/>
+  <g fill="#f3cf8e"><path d="M66 55H96" stroke="#f3cf8e"/><use xlink:href="#star" x="70" y="55"/>
+    <text x="109" y="60" font-family="DejaVu Sans, sans-serif" font-size="14" letter-spacing="4.5">PROJECT MEMORY</text>
+  </g>
+  <g fill="#fff9ec" font-family="Georgia, 'Liberation Serif', serif"><text x="61" y="146" font-size="101" letter-spacing="1">Einzbern</text></g>
+</svg>

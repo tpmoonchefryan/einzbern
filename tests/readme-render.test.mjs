@@ -143,7 +143,7 @@ test("486-R4: render-readme writes the five READMEs, and --check compares withou
 
 // Keep the published copy pinned separately from the STORY-495 archive above.
 const ETHER_TEMPLATE_SHA256 = {
-  "README.md": "d5295837e87c5ddf4321958a8248e12d818765a97a4ddfd9d143dd49f5e3b3bb",
+  "README.md": "78b9f63d234942c34bcfebd00db08c0826c1b4eda54b1b9c01f76c9b8ee4782c",
   "docs/README.en.md": "ee96a59b1c44beb89e1a9c78a38c20606d746dac90faebaa81742afb1e6fda9d",
   "docs/README.ja.md": "dbe5d69fe5eed8ccd45e3875b934b826cbb1c892b08efa37fa8d593e88d9c612",
   "docs/README.ko.md": "040e0b0ac94abe057b99a83923de1f526d713d4e167aa39f2d3116b534b925b4",
