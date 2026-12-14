@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="335" viewBox="0 0 768 268" role="img" aria-labelledby="title desc">
+  <title id="title">Jetons et durée par essai</title>
+  <desc id="desc">Les barres partent de zéro. Le segment clair correspond aux entrées en cache, le segment foncé aux autres entrées et sorties. Correction et évaluation comprises.</desc>
+  <style>
+    text { font-family: 'Inter','Segoe UI','Noto Sans',sans-serif; fill: #142e40; font-variant-numeric: tabular-nums }
+    .paper { fill: #f6f8fa } .card { fill: #ffffff } .soft { fill: #e8eef4 } .muted { fill: #415c6d } .rule { stroke: #cad7e1 }
+    .teal { fill: #006f68 } .mint { fill: #d6f1e9 } .amber { fill: #a44014 } .peach { fill: #ffebd9 } .blue { fill: #285784 } .ice { fill: #a2c7df } .gap { stroke: #ffffff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e7f0f8 } .paper { fill: #101d2b } .card { fill: #1b2c3c } .soft { fill: #22394d } .muted { fill: #b2c8d9 } .rule { stroke: #385266 }
+      .teal { fill: #68e1c2 } .mint { fill: #153d3b } .amber { fill: #ffb277 } .peach { fill: #48291e } .blue { fill: #b8dfff } .ice { fill: #477ca4 } .gap { stroke: #101d2b }
+    }
+  </style>
+  <rect x="0" y="0" width="768" height="268" rx="16" class="paper"/>
+  <text x="21" y="35" class="muted" font-size="20" font-weight="600" text-anchor="start">Moyenne</text>
+  <rect x="174" y="19" width="17" height="17" rx="3" class="ice"/>
+  <text x="199" y="35" class="muted" font-size="18" font-weight="500" text-anchor="start">En cache</text>
+  <rect x="307" y="19" width="17" height="17" rx="3" class="blue"/>
+  <text x="332" y="35" class="muted" font-size="18" font-weight="500" text-anchor="start">Autres entrées et sorties</text>
+  <text x="626" y="35" class="muted" font-size="19" font-weight="650" text-anchor="end">Jetons</text>
+  <text x="746" y="35" class="muted" font-size="19" font-weight="650" text-anchor="end">Durée</text>
+  <path d="M20,53L747,53" class="rule" fill="none" stroke-width="1"/>
+  <text x="21" y="92" class="" font-size="21" font-weight="630" text-anchor="start">Codex</text>
+  <rect x="174" y="74" width="282.19" height="22" rx="0" class="ice"/>
+  <rect x="456.19" y="74" width="59.88" height="22" rx="0" class="blue"/>
+  <text x="626" y="92" class="" font-size="22" font-weight="680" text-anchor="end">69 811</text>
+  <text x="746" y="92" class="" font-size="21" font-weight="500" text-anchor="end">35,4 s</text>
+  <text x="21" y="142" class="" font-size="21" font-weight="630" text-anchor="start">Markdown</text>
+  <rect x="174" y="124" width="171.88" height="22" rx="0" class="ice"/>
+  <rect x="345.88" y="124" width="47.17" height="22" rx="0" class="blue"/>
+  <text x="626" y="142" class="" font-size="22" font-weight="680" text-anchor="end">44 705</text>
+  <text x="746" y="142" class="" font-size="21" font-weight="500" text-anchor="end">26,1 s</text>
+  <text x="21" y="192" class="" font-size="21" font-weight="630" text-anchor="start">Hindsight</text>
+  <rect x="174" y="174" width="178.28" height="22" rx="0" class="ice"/>
+  <rect x="352.28" y="174" width="51.93" height="22" rx="0" class="blue"/>
+  <text x="626" y="192" class="" font-size="22" font-weight="680" text-anchor="end">46 982</text>
+  <text x="746" y="192" class="" font-size="21" font-weight="500" text-anchor="end">25,9 s</text>
+  <text x="21" y="242" class="" font-size="21" font-weight="630" text-anchor="start">E+M</text>
+  <rect x="174" y="224" width="177.99" height="22" rx="0" class="ice"/>
+  <rect x="351.99" y="224" width="52.99" height="22" rx="0" class="blue"/>
+  <text x="626" y="242" class="" font-size="22" font-weight="680" text-anchor="end">47 139</text>
+  <text x="746" y="242" class="" font-size="21" font-weight="500" text-anchor="end">27,5 s</text>
+</svg>

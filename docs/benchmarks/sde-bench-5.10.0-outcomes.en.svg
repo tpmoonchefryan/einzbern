@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="395" viewBox="0 0 768 316" role="img" aria-labelledby="title desc">
+  <title id="title">First-patch results across 96 runs</title>
+  <desc id="desc">Two runs per task grouped by history source. First passes by group were 18, 24, 23 and 24. The original prompt needed six retries and Hindsight one.</desc>
+  <style>
+    text { font-family: 'Inter','Segoe UI','Noto Sans',sans-serif; fill: #142e40; font-variant-numeric: tabular-nums }
+    .paper { fill: #f6f8fa } .card { fill: #ffffff } .soft { fill: #e8eef4 } .muted { fill: #415c6d } .rule { stroke: #cad7e1 }
+    .teal { fill: #006f68 } .mint { fill: #d6f1e9 } .amber { fill: #a44014 } .peach { fill: #ffebd9 } .blue { fill: #285784 } .ice { fill: #a2c7df } .gap { stroke: #ffffff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e7f0f8 } .paper { fill: #101d2b } .card { fill: #1b2c3c } .soft { fill: #22394d } .muted { fill: #b2c8d9 } .rule { stroke: #385266 }
+      .teal { fill: #68e1c2 } .mint { fill: #153d3b } .amber { fill: #ffb277 } .peach { fill: #48291e } .blue { fill: #b8dfff } .ice { fill: #477ca4 } .gap { stroke: #101d2b }
+    }
+  </style>
+  <rect x="0" y="0" width="768" height="316" rx="16" class="paper"/>
+  <text x="21" y="37" class="muted" font-size="20" font-weight="600" text-anchor="start">First patch</text>
+  <text x="746" y="37" class="muted" font-size="20" font-weight="600" text-anchor="end">Passed</text>
+  <text x="242" y="37" class="" font-size="21" font-weight="650" text-anchor="middle">Git history</text>
+  <text x="183" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">02</text>
+  <text x="222" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">05</text>
+  <text x="261" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">09</text>
+  <text x="300" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">10</text>
+  <text x="408" y="37" class="" font-size="21" font-weight="650" text-anchor="middle">Past chats</text>
+  <text x="349" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">01</text>
+  <text x="388" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">04</text>
+  <text x="427" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">06</text>
+  <text x="466" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">12</text>
+  <path d="M325,21L325,253" class="rule" fill="none" stroke-width="1"/>
+  <text x="574" y="37" class="" font-size="21" font-weight="650" text-anchor="middle">Revisions</text>
+  <text x="515" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">03</text>
+  <text x="554" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">07</text>
+  <text x="593" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">08</text>
+  <text x="632" y="68" class="muted" font-size="17" font-weight="500" text-anchor="middle">11</text>
+  <path d="M491,21L491,253" class="rule" fill="none" stroke-width="1"/>
+  <path d="M20,80L748,80" class="rule" fill="none" stroke-width="1"/>
+  <text x="20" y="112" class="" font-size="21" font-weight="640" text-anchor="start">Codex</text>
+  <text x="747" y="112" class="" font-size="21" font-weight="700" text-anchor="end">18 / 24</text>
+  <g id="A-q02-1"><circle cx="175" cy="105" r="7" class="teal"/></g>
+  <g id="A-q02-2"><circle cx="191" cy="105" r="7" class="teal"/></g>
+  <g id="A-q05-1"><circle cx="214" cy="105" r="7" class="teal"/></g>
+  <g id="A-q05-2"><circle cx="230" cy="105" r="7" class="teal"/></g>
+  <g id="A-q09-1"><circle cx="253" cy="105" r="7" class="teal"/></g>
+  <g id="A-q09-2"><circle cx="269" cy="105" r="7" class="teal"/></g>
+  <g id="A-q10-1"><circle cx="292" cy="105" r="7" class="teal"/></g>
+  <g id="A-q10-2"><circle cx="308" cy="105" r="7" class="teal"/></g>
+  <g id="A-q01-1"><circle cx="341" cy="105" r="7" class="teal"/></g>
+  <g id="A-q01-2"><circle cx="357" cy="105" r="7" class="teal"/></g>
+  <g id="A-q04-1"><circle cx="380" cy="105" r="7" class="teal"/></g>
+  <g id="A-q04-2"><circle cx="396" cy="105" r="7" class="teal"/></g>
+  <g id="A-q06-1"><rect x="412" y="98" width="14" height="14" rx="2" class="amber"/><path d="M415,105L423,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q06-2"><rect x="428" y="98" width="14" height="14" rx="2" class="amber"/><path d="M431,105L439,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q12-1"><circle cx="458" cy="105" r="7" class="teal"/></g>
+  <g id="A-q12-2"><rect x="467" y="98" width="14" height="14" rx="2" class="amber"/><path d="M470,105L478,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q03-1"><rect x="500" y="98" width="14" height="14" rx="2" class="amber"/><path d="M503,105L511,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q03-2"><circle cx="523" cy="105" r="7" class="teal"/></g>
+  <g id="A-q07-1"><rect x="539" y="98" width="14" height="14" rx="2" class="amber"/><path d="M542,105L550,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q07-2"><rect x="555" y="98" width="14" height="14" rx="2" class="amber"/><path d="M558,105L566,105" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="A-q08-1"><circle cx="585" cy="105" r="7" class="teal"/></g>
+  <g id="A-q08-2"><circle cx="601" cy="105" r="7" class="teal"/></g>
+  <g id="A-q11-1"><circle cx="624" cy="105" r="7" class="teal"/></g>
+  <g id="A-q11-2"><circle cx="640" cy="105" r="7" class="teal"/></g>
+  <text x="20" y="156" class="" font-size="21" font-weight="640" text-anchor="start">Markdown</text>
+  <text x="747" y="156" class="" font-size="21" font-weight="700" text-anchor="end">24 / 24</text>
+  <g id="B-q02-1"><circle cx="175" cy="149" r="7" class="teal"/></g>
+  <g id="B-q02-2"><circle cx="191" cy="149" r="7" class="teal"/></g>
+  <g id="B-q05-1"><circle cx="214" cy="149" r="7" class="teal"/></g>
+  <g id="B-q05-2"><circle cx="230" cy="149" r="7" class="teal"/></g>
+  <g id="B-q09-1"><circle cx="253" cy="149" r="7" class="teal"/></g>
+  <g id="B-q09-2"><circle cx="269" cy="149" r="7" class="teal"/></g>
+  <g id="B-q10-1"><circle cx="292" cy="149" r="7" class="teal"/></g>
+  <g id="B-q10-2"><circle cx="308" cy="149" r="7" class="teal"/></g>
+  <g id="B-q01-1"><circle cx="341" cy="149" r="7" class="teal"/></g>
+  <g id="B-q01-2"><circle cx="357" cy="149" r="7" class="teal"/></g>
+  <g id="B-q04-1"><circle cx="380" cy="149" r="7" class="teal"/></g>
+  <g id="B-q04-2"><circle cx="396" cy="149" r="7" class="teal"/></g>
+  <g id="B-q06-1"><circle cx="419" cy="149" r="7" class="teal"/></g>
+  <g id="B-q06-2"><circle cx="435" cy="149" r="7" class="teal"/></g>
+  <g id="B-q12-1"><circle cx="458" cy="149" r="7" class="teal"/></g>
+  <g id="B-q12-2"><circle cx="474" cy="149" r="7" class="teal"/></g>
+  <g id="B-q03-1"><circle cx="507" cy="149" r="7" class="teal"/></g>
+  <g id="B-q03-2"><circle cx="523" cy="149" r="7" class="teal"/></g>
+  <g id="B-q07-1"><circle cx="546" cy="149" r="7" class="teal"/></g>
+  <g id="B-q07-2"><circle cx="562" cy="149" r="7" class="teal"/></g>
+  <g id="B-q08-1"><circle cx="585" cy="149" r="7" class="teal"/></g>
+  <g id="B-q08-2"><circle cx="601" cy="149" r="7" class="teal"/></g>
+  <g id="B-q11-1"><circle cx="624" cy="149" r="7" class="teal"/></g>
+  <g id="B-q11-2"><circle cx="640" cy="149" r="7" class="teal"/></g>
+  <text x="20" y="200" class="" font-size="21" font-weight="640" text-anchor="start">Hindsight</text>
+  <text x="747" y="200" class="" font-size="21" font-weight="700" text-anchor="end">23 / 24</text>
+  <g id="C-q02-1"><circle cx="175" cy="193" r="7" class="teal"/></g>
+  <g id="C-q02-2"><circle cx="191" cy="193" r="7" class="teal"/></g>
+  <g id="C-q05-1"><circle cx="214" cy="193" r="7" class="teal"/></g>
+  <g id="C-q05-2"><circle cx="230" cy="193" r="7" class="teal"/></g>
+  <g id="C-q09-1"><circle cx="253" cy="193" r="7" class="teal"/></g>
+  <g id="C-q09-2"><circle cx="269" cy="193" r="7" class="teal"/></g>
+  <g id="C-q10-1"><circle cx="292" cy="193" r="7" class="teal"/></g>
+  <g id="C-q10-2"><rect x="301" y="186" width="14" height="14" rx="2" class="amber"/><path d="M304,193L312,193" class="gap" fill="none" stroke-width="2.5"/></g>
+  <g id="C-q01-1"><circle cx="341" cy="193" r="7" class="teal"/></g>
+  <g id="C-q01-2"><circle cx="357" cy="193" r="7" class="teal"/></g>
+  <g id="C-q04-1"><circle cx="380" cy="193" r="7" class="teal"/></g>
+  <g id="C-q04-2"><circle cx="396" cy="193" r="7" class="teal"/></g>
+  <g id="C-q06-1"><circle cx="419" cy="193" r="7" class="teal"/></g>
+  <g id="C-q06-2"><circle cx="435" cy="193" r="7" class="teal"/></g>
+  <g id="C-q12-1"><circle cx="458" cy="193" r="7" class="teal"/></g>
+  <g id="C-q12-2"><circle cx="474" cy="193" r="7" class="teal"/></g>
+  <g id="C-q03-1"><circle cx="507" cy="193" r="7" class="teal"/></g>
+  <g id="C-q03-2"><circle cx="523" cy="193" r="7" class="teal"/></g>
+  <g id="C-q07-1"><circle cx="546" cy="193" r="7" class="teal"/></g>
+  <g id="C-q07-2"><circle cx="562" cy="193" r="7" class="teal"/></g>
+  <g id="C-q08-1"><circle cx="585" cy="193" r="7" class="teal"/></g>
+  <g id="C-q08-2"><circle cx="601" cy="193" r="7" class="teal"/></g>
+  <g id="C-q11-1"><circle cx="624" cy="193" r="7" class="teal"/></g>
+  <g id="C-q11-2"><circle cx="640" cy="193" r="7" class="teal"/></g>
+  <text x="20" y="244" class="" font-size="21" font-weight="640" text-anchor="start">E+M</text>
+  <text x="747" y="244" class="" font-size="21" font-weight="700" text-anchor="end">24 / 24</text>
+  <g id="D-q02-1"><circle cx="175" cy="237" r="7" class="teal"/></g>
+  <g id="D-q02-2"><circle cx="191" cy="237" r="7" class="teal"/></g>
+  <g id="D-q05-1"><circle cx="214" cy="237" r="7" class="teal"/></g>
+  <g id="D-q05-2"><circle cx="230" cy="237" r="7" class="teal"/></g>
+  <g id="D-q09-1"><circle cx="253" cy="237" r="7" class="teal"/></g>
+  <g id="D-q09-2"><circle cx="269" cy="237" r="7" class="teal"/></g>
+  <g id="D-q10-1"><circle cx="292" cy="237" r="7" class="teal"/></g>
+  <g id="D-q10-2"><circle cx="308" cy="237" r="7" class="teal"/></g>
+  <g id="D-q01-1"><circle cx="341" cy="237" r="7" class="teal"/></g>
+  <g id="D-q01-2"><circle cx="357" cy="237" r="7" class="teal"/></g>
+  <g id="D-q04-1"><circle cx="380" cy="237" r="7" class="teal"/></g>
+  <g id="D-q04-2"><circle cx="396" cy="237" r="7" class="teal"/></g>
+  <g id="D-q06-1"><circle cx="419" cy="237" r="7" class="teal"/></g>
+  <g id="D-q06-2"><circle cx="435" cy="237" r="7" class="teal"/></g>
+  <g id="D-q12-1"><circle cx="458" cy="237" r="7" class="teal"/></g>
+  <g id="D-q12-2"><circle cx="474" cy="237" r="7" class="teal"/></g>
+  <g id="D-q03-1"><circle cx="507" cy="237" r="7" class="teal"/></g>
+  <g id="D-q03-2"><circle cx="523" cy="237" r="7" class="teal"/></g>
+  <g id="D-q07-1"><circle cx="546" cy="237" r="7" class="teal"/></g>
+  <g id="D-q07-2"><circle cx="562" cy="237" r="7" class="teal"/></g>
+  <g id="D-q08-1"><circle cx="585" cy="237" r="7" class="teal"/></g>
+  <g id="D-q08-2"><circle cx="601" cy="237" r="7" class="teal"/></g>
+  <g id="D-q11-1"><circle cx="624" cy="237" r="7" class="teal"/></g>
+  <g id="D-q11-2"><circle cx="640" cy="237" r="7" class="teal"/></g>
+  <path d="M20,260L748,260" class="rule" fill="none" stroke-width="1"/>
+  <circle cx="32" cy="288" r="7" class="teal"/>
+  <text x="50" y="295" class="muted" font-size="19" font-weight="500" text-anchor="start">First pass</text>
+  <rect x="205" y="281" width="14" height="14" rx="2" class="amber"/><path d="M208,288L216,288" class="gap" fill="none" stroke-width="2.5"/>
+  <text x="229" y="295" class="muted" font-size="19" font-weight="500" text-anchor="start">One auto retry</text>
+  <text x="746" y="295" class="muted" font-size="18" font-weight="500" text-anchor="end">Two runs per task</text>
+</svg>

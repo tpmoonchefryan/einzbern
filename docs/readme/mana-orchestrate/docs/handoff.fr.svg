@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 768 280" role="img" aria-labelledby="title desc">
+  <title id="title">Les trois étapes de la clôture d’un ticket</title>
+  <desc id="desc">Le test d’export passe. Vérifier le total de 200 yuans et les critères de clôture. Après autorisation et clôture, relire l’état done.</desc>
+  <style>
+    text { font-family: 'Inter','Segoe UI','Noto Sans',sans-serif; fill: #142e40; font-variant-numeric: tabular-nums }
+    .paper { fill: #f6f8fa } .card { fill: #ffffff } .soft { fill: #e8eef4 } .muted { fill: #415c6d } .rule { stroke: #cad7e1 }
+    .teal { fill: #006f68 } .mint { fill: #d6f1e9 } .amber { fill: #a44014 } .peach { fill: #ffebd9 } .blue { fill: #285784 } .ice { fill: #a2c7df } .gap { stroke: #ffffff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e7f0f8 } .paper { fill: #101d2b } .card { fill: #1b2c3c } .soft { fill: #22394d } .muted { fill: #b2c8d9 } .rule { stroke: #385266 }
+      .teal { fill: #68e1c2 } .mint { fill: #153d3b } .amber { fill: #ffb277 } .peach { fill: #48291e } .blue { fill: #b8dfff } .ice { fill: #477ca4 } .gap { stroke: #101d2b }
+    }
+  </style>
+  <rect x="0" y="0" width="768" height="280" rx="16" class="paper"/>
+  <text x="26" y="40" class="muted" font-size="19" font-weight="640" text-anchor="start">Un seul ticket</text>
+  <text x="310" y="40" class="muted" font-size="19" font-weight="640" text-anchor="start">Vérification</text>
+  <text x="666" y="40" class="muted" font-size="19" font-weight="640" text-anchor="middle">État</text>
+  <path d="M22,57L746,57" class="rule" fill="none" stroke-width="1"/>
+  <path d="M41,96L41,239" class="rule" fill="none" stroke-width="3"/>
+  <circle cx="41" cy="98" r="17" class="peach"/>
+  <text x="41" y="105" class="amber" font-size="20" font-weight="700" text-anchor="middle">1</text>
+  <text x="76" y="105" class="" font-size="21" font-weight="600" text-anchor="start">Export validé</text>
+  <text x="310" y="105" class="muted" font-size="21" font-weight="500" text-anchor="start">Tableur à vérifier</text>
+  <rect x="592" y="76" width="148" height="44" rx="22" class="peach"/>
+  <text x="666" y="105" class="amber" font-size="21" font-weight="700" text-anchor="middle">À vérifier</text>
+  <circle cx="41" cy="167" r="17" class="soft"/>
+  <text x="41" y="174" class="blue" font-size="20" font-weight="700" text-anchor="middle">2</text>
+  <text x="76" y="174" class="" font-size="21" font-weight="600" text-anchor="start">Total de 200 yuans</text>
+  <text x="310" y="174" class="muted" font-size="21" font-weight="500" text-anchor="start">closureReady = true</text>
+  <rect x="592" y="145" width="148" height="44" rx="22" class="soft"/>
+  <text x="666" y="174" class="blue" font-size="21" font-weight="700" text-anchor="middle">Prêt à clore</text>
+  <circle cx="41" cy="236" r="17" class="mint"/>
+  <text x="41" y="243" class="teal" font-size="20" font-weight="700" text-anchor="middle">3</text>
+  <text x="76" y="243" class="" font-size="21" font-weight="600" text-anchor="start">État après clôture</text>
+  <text x="310" y="243" class="muted" font-size="21" font-weight="500" text-anchor="start">status = done</text>
+  <rect x="592" y="214" width="148" height="44" rx="22" class="mint"/>
+  <text x="666" y="243" class="teal" font-size="21" font-weight="700" text-anchor="middle">Clos</text>
+</svg>

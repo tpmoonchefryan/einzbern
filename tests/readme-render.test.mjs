@@ -144,10 +144,10 @@ test("486-R4: render-readme writes the five READMEs, and --check compares withou
 // Keep the published copy pinned separately from the STORY-495 archive above.
 const ETHER_TEMPLATE_SHA256 = {
   "README.md": "06d83be234465de3a91f8aa2d3b641b648940571d2f0e4e5a8b70787808ebd63",
-  "docs/README.en.md": "ee96a59b1c44beb89e1a9c78a38c20606d746dac90faebaa81742afb1e6fda9d",
-  "docs/README.ja.md": "dbe5d69fe5eed8ccd45e3875b934b826cbb1c892b08efa37fa8d593e88d9c612",
-  "docs/README.ko.md": "040e0b0ac94abe057b99a83923de1f526d713d4e167aa39f2d3116b534b925b4",
-  "docs/README.fr.md": "ebbcace2422c949b7be69cf3f1842e19865fb774e2715ee314f351b73733c291"
+  "docs/README.en.md": "cac655c3fe74e713ee2aac7687f7c1c90a2ae2f5ae21590e7e0e7f3b678f071c",
+  "docs/README.ja.md": "8d43376d52fb28af862bcb0d43505e530a5a38fbe5476bb45d80d86c77d2bbcc",
+  "docs/README.ko.md": "8e5e45903b11d82af96f2544d2b9ede9af9c6399028df130854e7f9e1f901cc8",
+  "docs/README.fr.md": "bd38abe8fea5e5a21f8ba721584b938a8140c1881e6e436403eb5cfcde34c8df"
 };
 test("MIN-337: current README templates retain the Ether naming baseline", async () => {
   for (const name of NAMES) {
