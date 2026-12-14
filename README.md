@@ -4,7 +4,7 @@ Einzbern 是给编程助手用的项目记忆引擎。换一个会话继续开�
 
 **简体中文** · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Français](docs/README.fr.md)
 
-![release](https://img.shields.io/badge/release-5.9.5-blue?style=flat-square)
+![release](https://img.shields.io/badge/release-5.10.0-blue?style=flat-square)
 
 ## 第一次使用
 

@@ -4,7 +4,7 @@ Einzbern은 코딩 도우미가 프로젝트 기록을 이어서 활용할 수 �
 
 [简体中文](../README.md) · [English](README.en.md) · [日本語](README.ja.md) · **한국어** · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-5.9.5-blue?style=flat-square)
+![release](https://img.shields.io/badge/release-5.10.0-blue?style=flat-square)
 
 ## 시작하기
 

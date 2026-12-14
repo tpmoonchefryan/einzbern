@@ -4,7 +4,7 @@ Einzbern is a project memory engine for coding assistants. When you start a new 
 
 [简体中文](../README.md) · **English** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-5.9.5-blue?style=flat-square)
+![release](https://img.shields.io/badge/release-5.10.0-blue?style=flat-square)
 
 ## Get started
 

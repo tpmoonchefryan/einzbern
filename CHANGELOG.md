@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.10.0
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.10.0.
+
 ### Getting started and documentation
 
 - The Einzbern home page walks through a project decision across two sessions.

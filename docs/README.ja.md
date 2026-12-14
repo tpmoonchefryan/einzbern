@@ -4,7 +4,7 @@ Einzbern は、コーディングアシスタントがプロジェクトの記�
 
 [简体中文](../README.md) · [English](README.en.md) · **日本語** · [한국어](README.ko.md) · [Français](README.fr.md)
 
-![release](https://img.shields.io/badge/release-5.9.5-blue?style=flat-square)
+![release](https://img.shields.io/badge/release-5.10.0-blue?style=flat-square)
 
 ## はじめに
 

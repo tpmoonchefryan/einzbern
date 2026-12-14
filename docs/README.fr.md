@@ -4,7 +4,7 @@ Einzbern est un moteur de mémoire de projet pour les assistants de programmatio
 
 [简体中文](../README.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Français**
 
-![release](https://img.shields.io/badge/release-5.9.5-blue?style=flat-square)
+![release](https://img.shields.io/badge/release-5.10.0-blue?style=flat-square)
 
 ## Premiers pas
 
