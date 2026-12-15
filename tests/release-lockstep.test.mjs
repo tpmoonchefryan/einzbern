@@ -200,6 +200,61 @@ test("488-AC1: a helper version mismatch is refused with the locations that disa
   );
 });
 
+test("helper release checks bind every version slot to its localized template without a badge", async () => {
+  const repos = await createRepos("helper-template-versions");
+  const options = { ...repos, version: OLD_VERSION, env: await makeEnvironment("helper-template-versions") };
+  await writeText(repos.helperRoot, "package.json", JSON.stringify({ name: "mana-orchestrate", version: OLD_VERSION }));
+  const guide = (name, pin, check) => `# ${name}\n\nInstall v${pin}\nCheck ${check}\n`;
+  for (const name of HELPER_READMES) {
+    await writeText(repos.engineRoot, `docs/readme/mana-orchestrate/${name}`, guide(name, "{{version}}", "{{version}}"));
+    await writeText(repos.helperRoot, name, guide(name, OLD_VERSION, OLD_VERSION));
+  }
+  assert.equal((await checkRelease(options)).reasonCode, "RELEASE_VERSION_CHECKED");
+  const stale = "docs/README.fr.md";
+  await writeText(repos.helperRoot, stale, guide(stale, OLD_VERSION, NEXT_VERSION));
+  await writeText(repos.engineRoot, "docs/readme/mana-orchestrate/README.md", guide("README.md", OLD_VERSION, OLD_VERSION));
+  await assert.rejects(checkRelease(options), (error) => {
+    assert.equal(error.reasonCode, "RELEASE_VERSION_MISMATCH");
+    assert.deepEqual(error.details.mismatches.map((entry) => entry.path), ["README.md", stale]);
+    return true;
+  });
+  await rm(join(repos.engineRoot, "docs/readme/mana-orchestrate", stale));
+  await assert.rejects(checkRelease(options), { reasonCode: "RELEASE_FILE_MISSING" });
+});
+
+test("helper install pins reject edits even alongside a matching badge or command", async () => {
+  const repos = await createRepos("helper-pin");
+  const options = { ...repos, version: OLD_VERSION, env: await makeEnvironment("helper-pin") };
+  await writeText(repos.helperRoot, "package.json", JSON.stringify({ name: BRAND.helper.id, version: OLD_VERSION }));
+  const template = `git clone --branch v{{version}} --depth 1 https://github.com/${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}\r\n`;
+  const clone = template.replace("{{version}}", OLD_VERSION);
+  const wrong = template.replace("{{version}}", NEXT_VERSION);
+  const continued = wrong.replace("clone --branch", "clone \\\n  --branch");
+  for (const name of HELPER_READMES) {
+    await writeText(repos.engineRoot, `docs/readme/mana-orchestrate/${name}`, template);
+    await writeText(repos.helperRoot, name, clone);
+  }
+  const badge = helperReadme(OLD_VERSION);
+  for (const prefix of ["", badge]) {
+    await writeText(repos.engineRoot, "docs/readme/mana-orchestrate/README.md", (prefix && helperReadme("{{version}}")) + template);
+    await writeText(repos.helperRoot, "README.md", prefix + clone);
+    assert.equal((await checkRelease(options)).reasonCode, "RELEASE_VERSION_CHECKED");
+    for (const content of [
+      "", template, wrong, continued, clone + continued, clone + "drift", clone + clone,
+      clone.replace(LEGACY_REPOSITORY_NAMES.owner, "other"), clone.trimEnd() + "-fork\r\n",
+      "echo " + clone, clone.trimEnd() + " && true\r\n", `Install version v${OLD_VERSION}`,
+      wrong.replace("--branch", " --branch"), wrong.replace("--branch", "-b"),
+      clone + wrong.replace("--branch", "-b"), badge + wrong, badge + clone,
+      badge + helperReadme(NEXT_VERSION), helperReadme(NEXT_VERSION) + clone,
+    ]) {
+      await writeText(repos.helperRoot, "README.md", prefix + content);
+      await assert.rejects(checkRelease(options), (error) =>
+        error.reasonCode === "RELEASE_VERSION_MISMATCH" &&
+        error.details.mismatches.some((entry) => entry.repository === "helper" && entry.path === "README.md"), prefix + content);
+    }
+  }
+});
+
 const directoryPermissionsUnavailable = process.platform === "win32" || process.getuid?.() === 0;
 
 test("631-Q2: release check distinguishes consistent, mismatched and unreadable packages", async (context) => {

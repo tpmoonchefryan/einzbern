@@ -7,7 +7,7 @@ import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node
 import { isAbsolute, basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { README_NAMES, renderReadmes } from "../render-readme.mjs";
+import { README_NAMES, VERSION_PLACEHOLDER, renderReadme, renderReadmes } from "../render-readme.mjs";
 import { checkReleaseReadiness } from "./release-readiness.mjs";
 import { canonicalJson } from "./canonical-json.mjs";
 import { assertReleaseCommitShape } from "./release-tag-gate.mjs";
@@ -109,11 +109,6 @@ function validateChangelog(changelog, version, mismatches) {
 
 function skillVersion(content) {
   const match = /^Navigation for Einzbern (\d+\.\d+\.\d+):/mu.exec(content);
-  return match?.[1] ?? null;
-}
-
-function helperReadmeVersion(content) {
-  const match = /https:\/\/img\.shields\.io\/badge\/release-([^?\s]+)-blue/u.exec(content);
   return match?.[1] ?? null;
 }
 
@@ -263,8 +258,16 @@ export async function checkRelease({ engineRoot, helperRoot, version, env = proc
     const content = await readFile(join(helper.root, name), "utf8").catch((error) => {
       refuse("RELEASE_FILE_MISSING", `helper ${name} does not exist`, { path: name, code: error?.code ?? "UNKNOWN" });
     });
-    const actual = helperReadmeVersion(content);
-    if (actual !== version) mismatches.push({ path: name, repository: "helper", expected: version, actual });
+    const templatePath = `docs/readme/${HELPER_PACKAGE_NAME}/${name}`;
+    const template = await readFile(join(engine.root, templatePath), "utf8").catch((error) => {
+      if (error?.code !== "ENOENT") throw error;
+      refuse("RELEASE_FILE_MISSING", `${templatePath} does not exist`, { path: templatePath, code: error.code });
+    });
+    const hasVersionSlot = template.includes(VERSION_PLACEHOLDER);
+    if (!hasVersionSlot || content !== renderReadme(template, version)) {
+      const actual = hasVersionSlot ? "rendered content differs" : "template lacks a version slot";
+      mismatches.push({ path: name, repository: "helper", expected: `${templatePath} rendered for ${version}`, actual });
+    }
   }
 
   mismatchError(version, mismatches);

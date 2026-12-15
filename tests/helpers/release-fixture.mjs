@@ -90,6 +90,7 @@ export async function createRepos(name) {
   await writeText(engineRoot, "CHANGELOG.md", `# Changelog\n\n## Unreleased\n\n${RELEASE_NOTES}\n\n## ${OLD_VERSION}\n\nEarlier release.\n`);
   for (const name of README_NAMES) {
     await writeText(engineRoot, `docs/readme/einzbern/${name}`, `# Einzbern\n\n![release](https://img.shields.io/badge/release-{{version}}-blue)\n`);
+    await writeText(engineRoot, `docs/readme/mana-orchestrate/${name}`, `# Mana Orchestrate\n\n![release](https://img.shields.io/badge/release-{{version}}-blue)\n`);
   }
   await renderReadmes({ root: engineRoot, version: OLD_VERSION });
   await commitAll(engineRoot, "initial engine");
