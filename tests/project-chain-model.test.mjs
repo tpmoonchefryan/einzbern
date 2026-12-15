@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, realpath, rename, cp, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { requestFor, selection } from "./helpers/host-native-fixture.mjs";
+import { prepareHostNativeDispatch } from "../dist/build/packages/core/src/dispatch-workflow.js";
+import { mkdtemp, mkdir, readdir, readFile, rm, realpath, rename, cp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { appendEvents, sortWorkspaceSettings, validateWorkspaceSettingRecord, applyEngineModelPolicySet, initializeLibrary, createProject, deleteProject, createWork, annotateWork, materializeWorkspace, materializeWorkspaceFromGenesis, setWorkspaceSetting, removeWorkspaceSetting, setConfigRecord, removeConfigRecord, registerLibrary, readRegistry, registryPath, withFileLock, declareChainIdentity, chainIdentity, workProjectContexts, resolveProjectTarget, registeredCoordination, ensureProjectCoordination, effectiveProjectState, normalizeInvolvedProjects, involvedProjectsOf, projectLineage, scopedWorkspaceState, enableRule, disableRule, listRules, renderAgentsSections, readSettingsCatalog } from "../dist/build/packages/core/src/index.js";
+import { appendEvents, sortWorkspaceSettings, validateWorkspaceSettingRecord, applyEngineModelPolicySet, initializeLibrary, createProject, deleteProject, createWork, annotateWork, transitionWork, workRelations, materializeWorkspace, materializeWorkspaceFromGenesis, setWorkspaceSetting, removeWorkspaceSetting, setConfigRecord, removeConfigRecord, registerLibrary, readRegistry, registryPath, withFileLock, declareChainIdentity, chainIdentity, workProjectContexts, resolveProjectTarget, registeredCoordination, ensureProjectCoordination, effectiveProjectState, normalizeInvolvedProjects, involvedProjectsOf, projectLineage, scopedWorkspaceState, enableRule, disableRule, listRules, renderAgentsSections, readSettingsCatalog } from "../dist/build/packages/core/src/index.js";
 import { applyMachineSettingSet, readMachineSettingsCatalog } from "../dist/build/packages/core/src/machine-settings.js";
 import { runCli } from "../dist/build/packages/cli/src/index.js";
 import { unregisterLibrary } from "../dist/build/packages/core/src/registry.js";
@@ -53,6 +56,150 @@ async function appendHistoricalSetting(target, key, value) {
   return appendEvents(target.path, [(state) => ({ payload: { operation: "settings.updated", record }, projects: state.projects,
     work: state.work, settings: sortWorkspaceSettings([...state.settings, record]) })], { occurredAt: at });
 }
+function sourceRequest(work, target, extra = {}) {
+  return requestFor(work, {
+    action: "implementation", phase: "work", context: { parent: "read", child: "read" },
+    projectRef: target.reference,
+    sourceScope: { repository: target.repo, writableRoots: [target.repo], permission: "granted" },
+    ...extra,
+  });
+}
+
+test("source admission uses the selected project for an empty directory and local Git without a build target", async t => {
+  const f = await fixture(t);
+  await unregisterLibrary(f.coordination.repo, f.home);
+  const projectId = f.coordination.reference.projectId;
+  const input = { projectId, kind: "Initiative", parentId: null, occurredAt: at };
+  const prior = await createWork(f.coordination.path, { ...input, externalKey: "FEATURE", title: "Feature" });
+  const state = await createWork(f.coordination.path, {
+    ...input, externalKey: "CROSS", title: "Paired changes", relations: { implements: [prior.work[0].id] },
+    involvedProjects: { state: "selected", targets: [f.a.reference, f.b.reference] },
+  });
+  const work = state.work.find(item => item.externalKey === "CROSS");
+  const tool = { selection, argumentsValue: { prompt: "Create a source file in the authorized directory" } };
+  await setWorkspaceSetting(f.b.path, { key: "artifact.language", value: "fr", configurationProjectId: f.b.reference.projectId, occurredAt: at });
+  const git = (...args) => execFileSync("git", ["-C", f.b.repo, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  assert.equal(git("remote"), "");
+  assert.deepEqual(await readdir(f.a.repo), []);
+  for (const [target, language] of [[f.a, "en"], [f.b, "fr"]]) {
+    const prepared = await prepareHostNativeDispatch(state, sourceRequest(work, target), tool, f.home);
+    assert.equal(prepared.context.dispatchAdmitted, true, prepared.decision.reasons.join(", "));
+    assert.ok(prepared.attempt);
+    const { handoff } = prepared.context.contexts.find(c => c.reference.libraryId === target.reference.libraryId);
+    assert.equal(handoff.output.language, language);
+    assert.equal(handoff.settings.find(s => s.key === "artifact.language").source.libraryId, target.reference.libraryId);
+    assert.equal(handoff.writeAuthority, "not-granted");
+    assert.equal(handoff.repositoryBindings, null);
+    assert.equal(handoff.readiness.repository.ready, false);
+    assert.equal(handoff.repositories[0].gitRemote, null);
+    const path = join(target.repo, "first.txt");
+    await writeFile(path, language, { flag: "wx" });
+    assert.equal(await readFile(path, "utf8"), language);
+  }
+  assert.equal(git("status", "--porcelain"), "?? first.txt");
+  const remote = "https://example.test/beta";
+  git("remote", "add", "origin", remote);
+  await registerLibrary({ projectPath: f.b.repo, libraryPath: f.b.path, projectId: f.b.reference.projectId, registeredAt: at, gitRemote: remote }, f.home);
+  const existing = await prepareHostNativeDispatch(state, sourceRequest(work, f.b), tool, f.home);
+  assert.ok(existing.attempt, "a remote does not require a build target for local changes");
+  await writeFile(join(f.b.repo, "second.txt"), "local", { flag: "wx" });
+  const replay = await materializeWorkspaceFromGenesis(f.coordination.path);
+  assert.deepEqual(workRelations(replay, work.id).forward.implements, [prior.work[0].id]);
+  assert.equal(work.projectId, projectId);
+  assert.ok((await readRegistry(f.home)).entries.every(entry => entry.projectId !== projectId));
+});
+
+test("repository replay accepts historical bindings while writes stay compatible with 5.10.0", async t => {
+  const f = await fixture(t);
+  const projectId = f.a.reference.projectId;
+  const binding = { id: "alpha", name: "Alpha", repository: "https://example.test/alpha" };
+  const build = { buildService: "ci", buildProject: "alpha" };
+  const save = value => setConfigRecord(f.a.path, { collection: "chain", key: "repositories", projectId, value, occurredAt: at });
+  await registerLibrary({ projectPath: f.a.repo, libraryPath: f.a.path, projectId, registeredAt: at, gitRemote: binding.repository }, f.home);
+  const full = { ...binding, ...build };
+  const historical = (projectId, bindings) => appendEvents(f.a.path, [state => ({
+    payload: { operation: "config.record.set", record: { collection: "chain", key: "repositories", projectId, value: { bindings } } },
+    projects: state.projects, work: state.work,
+  })], { occurredAt: at });
+  for (const bindings of [[], [binding], [full, { ...binding, id: "second" }]]) {
+    const before = await materializeWorkspaceFromGenesis(f.a.path);
+    await assert.rejects(save({ bindings }), { reasonCode: "CONFIG_RECORD_VALUE_INVALID" });
+    assert.equal((await materializeWorkspaceFromGenesis(f.a.path)).version, before.version);
+  }
+  for (const bindings of [[], [binding], [full]]) {
+    if (bindings[0] === full) await save({ bindings });
+    else await historical(projectId, bindings);
+    const replay = await materializeWorkspaceFromGenesis(f.a.path);
+    assert.deepEqual(replay.configRecords.find(r => r.key === "repositories").value, { bindings });
+    const target = await resolveProjectTarget(f.a.reference, f.home);
+    assert.deepEqual(target.repositoryBindings, { bindings });
+    assert.deepEqual(target.repositoryContexts[0].binding, bindings[0] ?? null);
+    assert.equal(target.readiness.repository.ready, Boolean(bindings[0]?.buildProject));
+  }
+  const family = await createProject(f.a.path, { externalKey: "APP", name: "App", parentProjectId: projectId, occurredAt: at });
+  const child = family.projects.find(project => project.parentProjectId === projectId).id;
+  const key = JSON.stringify(["chain", "repositories"]);
+  const record = { collection: "chain", key: "repositories", projectId: child, occurredAt: at };
+  await historical(child, []);
+  const override = scopedWorkspaceState(await materializeWorkspaceFromGenesis(f.a.path), child);
+  assert.deepEqual(override.configRecords.find(r => r.key === "repositories").value, { bindings: [] });
+  assert.equal(override.configSources[key].projectId, child);
+  const removed = await removeConfigRecord(f.a.path, record);
+  const inherited = scopedWorkspaceState(removed, child);
+  assert.deepEqual(inherited.configRecords.find(r => r.key === "repositories").value.bindings, [{ ...binding, ...build }]);
+  assert.equal(inherited.configSources[key].projectId, projectId);
+  for (const value of [
+    {}, { bindings: null }, { bindings: [], unexpected: true }, { bindings: [null] },
+    { bindings: [binding, binding] }, { bindings: [{ ...binding, id: " " }] },
+    { bindings: [{ ...binding, buildService: "ci" }] }, { bindings: [{ ...binding, buildProject: "alpha" }] },
+    { bindings: [{ ...binding, ...build, buildService: "" }] }, { bindings: [{ ...binding, extra: "bad" }] },
+    { bindings: [{ "id,name": "Alpha", repository: binding.repository }] },
+    { bindings: [{ id: "alpha", "name,repository": binding.repository }] },
+    { bindings: [{ ...binding, "buildProject,buildService": "ci" }] },
+    { bindings: [{ "id,name": "Alpha", repository: binding.repository, ...build }] },
+  ]) {
+    await assert.rejects(save(value), {
+      reasonCode: "CONFIG_RECORD_VALUE_INVALID",
+      details: { collection: "chain", key: "repositories", refusedBy: "PROJECT_CHAIN_INVALID" },
+    });
+  }
+});
+
+test("source admission retains target identity, work state, permission, root and hard limits", async t => {
+  const f = await fixture(t);
+  const missing = { ...f.b.reference, projectId: "project:" + "a".repeat(24) };
+  const state = await createWork(f.coordination.path, {
+    projectId: f.coordination.reference.projectId, externalKey: "BOUNDS", kind: "Initiative", parentId: null,
+    title: "One available project", involvedProjects: { state: "selected", targets: [f.a.reference, missing] }, occurredAt: at,
+  });
+  const work = state.work[0];
+  const request = sourceRequest(work, f.a);
+  const admit = extra => workProjectContexts(state, work.id, f.home, { ...request, ...extra });
+  for (const [extra, reason] of [
+    [{ projectRef: f.b.reference }, "requested-project-target-not-in-current-work"],
+    [{ projectRef: missing }, "implementation-target-readiness-unresolved"],
+    [{ sourceScope: { ...request.sourceScope, permission: "denied" } }, "implementation-source-scope-or-permission-unresolved"],
+    [{ permissionDenied: true }, "actual-permission-denial"],
+    [{ hardLimits: { remainingCalls: 0 } }, "explicit-call-limit"],
+  ]) {
+    const result = await admit(extra);
+    assert.equal(result.dispatchAdmitted, false);
+    assert.ok(result.executionDecision.reasons.includes(reason), reason);
+  }
+  await assert.rejects(admit({ sourceScope: { ...request.sourceScope, writableRoots: [] } }), /absolute roots/u);
+  assert.equal((await admit({})).dispatchAdmitted, true, "a missing sibling cannot block this target");
+  await setWorkspaceSetting(f.a.path, { key: "design.authority", value: "https://alpha.example.test", configurationProjectId: f.a.reference.projectId, occurredAt: at });
+  const partial = await admit({});
+  assert.equal(partial.dispatchAdmitted, false);
+  assert.ok(partial.contexts.find(c => c.reference.libraryId === f.a.reference.libraryId).readiness.design.missing.includes("design.buildProject"));
+  await removeWorkspaceSetting(f.a.path, { key: "design.authority", configurationProjectId: f.a.reference.projectId, occurredAt: at });
+  const cancelled = await transitionWork(f.coordination.path, { id: work.id, status: "cancelled", occurredAt: at });
+  const stopped = await workProjectContexts(cancelled, work.id, f.home, sourceRequest(cancelled.work[0], f.a));
+  assert.equal(stopped.dispatchAdmitted, false);
+  assert.ok(stopped.executionDecision.reasons.includes("current-work-state-does-not-allow-new-dispatch"));
+});
+
 test("Cross Project work reaches independent project settings and never grants access", async t => {
   const f = await fixture(t); await configure(f.a, "alpha"); await configure(f.b, "beta");
   const selected = { state: "selected", targets: [f.b.reference, f.a.reference, f.a.reference] };
@@ -754,7 +901,7 @@ test("552: work targets and common defaults share one captured engine/device vie
   assert.equal(beta.common.readiness.model.ready, true);
 });
 
-test("DOT-E02 actual dot readiness consumes B4 session reads without weakening repository or legacy model checks", async t => {
+test("DOT-E02 actual dot readiness checks B4 reads and distinguishes source work from an unspecified action", async t => {
   const { DOT_REQUIRED_CHECKS } = await import("../dist/build/packages/core/src/dot-execution.js");
   const f = await fixture(t); const remote = "https://example.test/dot-alpha";
   await registerLibrary({ projectPath: f.a.repo, libraryPath: f.a.path, projectId: f.a.reference.projectId, registeredAt: at, gitRemote: remote }, f.home);
@@ -822,6 +969,9 @@ test("DOT-E02 actual dot readiness consumes B4 session reads without weakening r
   assert.equal((await workProjectContexts(state, work.id, f.home, { ...request, revisionBinding: { ...request.revisionBinding, workRevision: work.revision + 1 } })).dispatchAdmitted, false);
   await removeConfigRecord(f.a.path, { collection: "chain", key: "repositories", projectId: f.a.reference.projectId, occurredAt: at });
   assert.equal((await workProjectContexts(state, work.id, f.home, request)).dispatchAdmitted, false);
+  const local = await workProjectContexts(state, work.id, f.home, { ...request, action: "implementation" });
+  assert.equal(local.dispatchAdmitted, true, "explicit source work still has scope, actual-session and permission checks");
+  assert.equal(local.contexts[0].readiness.repository.ready, false);
 });
 
 test("INIT068 legacy planned content dispatch requires action, preserves research and unenabled legacy", async t => {

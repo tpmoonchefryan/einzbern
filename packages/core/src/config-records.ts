@@ -1,4 +1,4 @@
-import { checkChainRecord } from "./chain-identity.js";
+import { ProjectChainError, checkChainRecord, checkCompatibleRepositoryWrite } from "./chain-identity.js";
 import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
@@ -248,6 +248,14 @@ export function setConfigRecordDelta(input: ConfigRecordSetInput): (state: Works
   // Admission only: historical chain records retain their original replay validator.
   if (input.collection === "chain" && input.key === "identity" && typeof (input.value as Record<string, unknown> | null)?.role !== "string") fail("CONFIG_RECORD_VALUE_INVALID", "chain identity role must be a string");
   const record: ConfigRecord = { collection: input.collection, key: input.key, ...(input.projectId === undefined ? {} : { projectId: input.projectId }), value: checkConfigRecordValue(input.collection, input.key, input.value) };
+  if (record.collection === "chain" && record.key === "repositories") {
+    try {
+      checkCompatibleRepositoryWrite(record.value);
+    } catch (error) {
+      if (!(error instanceof ProjectChainError)) throw error;
+      fail("CONFIG_RECORD_VALUE_INVALID", error.message, { collection: record.collection, key: record.key, refusedBy: error.reasonCode });
+    }
+  }
   // Admission only, never replay: typed technical references require fresh Git
   // verification and native authorization in setDotExtensionSource. No serialized
   // flag can exempt a generic writer; ordinary variables and plain v1 sources retain

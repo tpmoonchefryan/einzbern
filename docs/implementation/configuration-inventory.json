@@ -9532,6 +9532,28 @@
         "flags": []
       },
       {
+        "name": "execution-codex-reminder-arm",
+        "availability": "cli",
+        "mutates": true,
+        "flags": [
+          {
+            "name": "workspace",
+            "required": false,
+            "valueKind": "string"
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "valueKind": "string"
+          },
+          {
+            "name": "assessments",
+            "required": true,
+            "valueKind": "string"
+          }
+        ]
+      },
+      {
         "name": "execution-evidence",
         "availability": "cli",
         "mutates": false,

@@ -727,7 +727,14 @@ writer; edited, unrecorded, pending and user-owned text is preserved. Configurat
 and export metadata remain intact. See `configuration-contract-v1.md` for the carrier and
 migration contract. Context readiness is reported
 separately for design declarations, model configuration, repository/build
-bindings, registered output, language and gates. Publication verification stays
+bindings, registered output, language and gates. A repository-only match appears
+in the handoff. The combined `readiness.repository` check still reports a missing
+build binding. Empty lists and repositories without build pairs are read-only
+historical forms. Omit the record for local work. Removing a record
+restores inheritance. A 5.10.0 reader skips these
+events and can show an older binding. For a native local edit use the action's `dispatchAdmitted` result
+with its source scope and permissions. A configuration summary alone cannot
+authorize that edit. Publication verification stays
 unverified until separately established. A gate operation requires its own
 registered root and declarations, not unrelated design/model readiness.
 

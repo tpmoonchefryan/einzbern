@@ -583,8 +583,17 @@ function sessionItems(state: WorkspaceState, source: SessionWorkSource, work: Wo
   return null;
 }
 
+/** Internal consumers share the projection's exact validated snapshot. */
+export interface SessionRootSnapshot {
+  readonly state: WorkspaceState;
+  readonly rootDigest: string;
+  readonly actions: HostExecutionRequest["authorization"]["actions"];
+  readonly workId: string;
+}
+
 /** null means the host has no binding. Failed/offline reads must throw. */
-export async function readSessionWork(enabled: boolean, load: () => Promise<SessionWorkSource | null>): Promise<SessionWorkRead> {
+export async function readSessionWork(enabled: boolean, load: () => Promise<SessionWorkSource | null>,
+  onRoot?: (snapshot: SessionRootSnapshot) => void): Promise<SessionWorkRead> {
   if (enabled !== true) return hidden;
   try {
     const source = await load();
@@ -617,7 +626,9 @@ export async function readSessionWork(enabled: boolean, load: () => Promise<Sess
       row.id === execution?.workId && row.revision === execution.workRevision && row.projectId === projectId && !row.tombstone);
     if (!work || (root && work.revision < root.engine.workRevision)) return unknown;
     const items = sessionItems(state, source, work, root?.pack?.id);
-    return items && !expired() ? { status: "ready", role: root ? "root" : "execution", items } as const : unknown;
+    if (!items || expired()) return unknown;
+    if (root && onRoot) onRoot({ state, rootDigest: canonicalSha256(root), actions: root.authorization.actions, workId: work.id });
+    return { status: "ready", role: root ? "root" : "execution", items };
   } catch {
     return unknown;
   }

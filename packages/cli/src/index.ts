@@ -2397,6 +2397,9 @@ async function registryResolvedArguments(command: string, rest: readonly string[
   // A verb run without --workspace works on the library this device's registry resolves from the
   // current directory (project path, Git top level, Git remote). A verb missing another required
   // flag is left to report CLI_ARGUMENT_MISSING first, and explicit workspace/project values win.
+  // Reminder registration requires an explicit library when enabling.
+  // Disabling is session-local and must work outside a registered project.
+  if (command === "execution-codex-reminder-arm") return rest;
   const otherRequired = REGISTRY_RESOLVED_VERBS.get(command);
   if (PROJECT_OR_LIBRARY_VERBS.has(command) || otherRequired === undefined || rest.includes("--help") || rest.includes("-h")
     || hasFlag(rest, "workspace") || !otherRequired.every((name) => hasFlag(rest, name))) return rest;

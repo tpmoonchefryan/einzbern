@@ -10,7 +10,7 @@ import type { CodexPeerBatch } from "./codex-peer-batch.js";
 import { canonicalJson, canonicalSha256, parseStrictInstant } from "../../protocol/src/index.js";
 import { readCodexConversationSettings } from "./machine-settings.js";
 import { codexToolResult, runCodexQueryGuard, type CodexPollingScope } from "./codex-query-guard.js";
-import { readCodexRootScope } from "./codex-root-scope.js";
+import { readCodexRootScope, readSessionWork, type SessionRootSnapshot } from "./codex-root-scope.js";
 import { hasCodexReportSessionSetting, hasCodexSettingsOverride } from "./codex-peer-settings.js";
 
 type ObjectValue = Record<string, unknown>;
@@ -162,6 +162,18 @@ export async function runCodexPeerHook(event: string, payload: unknown, device: 
     await observeCodexSettingsResult(device, body);
   }
   const sessionId = body.session_id;
+  // A new attempt supersedes even a previously empty roster. Unknown
+  // outcomes require a fresh controller observation just like accepted ones.
+  const workerAttempt = typeof tool === "string" &&
+    /^(?:(?:collaboration|multi_agent_v1)(?:__|\.)?)?(?:spawn_agent|send_input|followup_task|resume_agent)$/u.test(tool);
+  if (!body.agent_id && event === "PostToolUse" &&
+      (workerAttempt || isCodexIndependentCreate(tool))) {
+    const file = reminderPath(device, sessionId);
+    // Invalidate in this order so a concurrent registration cannot publish
+    // after a slow workspace read. No waiting on the controller's lock.
+    await rm(file + ".pending", { force: true });
+    await rm(file, { force: true });
+  }
   const workerObservation = /^(?:(?:collaboration|multi_agent_v1)(?:__|\.))?(?:wait_agent|list_agents)$/u.test(String(tool)) || tool === WAIT || tool === READ;
   if (!body.agent_id && (event === "Stop" || (event === "PostToolUse" && workerObservation))) {
     if ((await resolveCodexPollingPolicy(device, sessionId)).scope === "native-children") {
@@ -677,4 +689,153 @@ function denyPeer(reasonCode: string, reason: string): PeerHookResult {
   return { reasonCode, output: JSON.stringify({ hookSpecificOutput: {
     hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason,
   } }) + "\n" };
+}
+
+// Only a controller can stage roster observations. Hook payloads select an
+// event and a session, never a workspace, a grant or an Owner decision.
+interface ReminderRegistration {
+  sessionId: string;
+  libraryId: string;
+  projectId: string;
+  nativeProjectId: string | null;
+  scope: unknown;
+  observations: ObjectValue;
+  ownerDecisions: string[];
+  rootDigest: string;
+}
+
+function reminderPath(device: string, sessionId: string): string {
+  return join(device, "codex-reminders", canonicalSha256(sessionId) + ".json");
+}
+
+function handoffObserved(body: ObjectValue): boolean {
+  const tool = body.tool_name;
+  // App Server also emits concatenated namespace/tool names and stringified JSON.
+  if (tool !== SEND && tool !== "multi_agent_v1wait_agent" &&
+      !/^(?:(?:collaboration|multi_agent_v1)(?:__|\.))?wait_agent$/u.test(String(tool))) return false;
+  const input = object(body.tool_input);
+  const envelope = typeof body.tool_response === "string"
+    ? codexToolResult({ output: body.tool_response }) : object(body.tool_response);
+  const result = codexToolResult(envelope);
+  if (!input || !envelope || !result) return false;
+  // A successful inner payload cannot override a failed transport or a
+  // different target. Only a wait result has a structured status map.
+  for (const part of [envelope, result]) {
+    if ((part.isError !== undefined && part.isError !== false) || part.error != null ||
+        (part.ok !== undefined && part.ok !== true) || (part.success !== undefined && part.success !== true) ||
+        (part.exit_code !== undefined && part.exit_code !== 0) || (part.timed_out !== undefined && part.timed_out !== false) ||
+        (part.hostId !== undefined && part.hostId !== (input.hostId ?? "local")) ||
+        (tool === SEND && part.threadId !== undefined && part.threadId !== input.threadId)) return false;
+    if (part.status !== undefined && !(tool !== SEND && part === result && object(part.status)) &&
+        !["accepted", "sent", "completed", "success", "ok"].includes(String(part.status))) return false;
+  }
+  if (tool === SEND) return text(input.threadId) && result.threadId === input.threadId;
+  const status = object(result.status);
+  const targets = input.targets ?? input.ids;
+  return !!status && Array.isArray(targets) &&
+    targets.some(id => {
+      const terminal = text(id) && object(status[id]);
+      return terminal && Object.keys(terminal).length === 1 && text(terminal.completed);
+    });
+}
+
+type ReminderItem = Extract<import("./codex-root-scope.js").SessionWorkRead, { status: "ready" }>["items"][number];
+type Reminder = Awaited<ReturnType<typeof import("./implementation-queue.js").queueReminder>>["reminders"][number];
+
+async function reminderCandidate(device: string, library: string, registration: ReminderRegistration, event: string):
+  Promise<{ rootDigest: string; item: ReminderItem; candidate: Reminder | undefined }> {
+  const { sessionId, libraryId, projectId, nativeProjectId, scope, observations, ownerDecisions } = registration;
+  let snapshot: SessionRootSnapshot | undefined;
+  const view = await readSessionWork(true, async () => ({
+    device, host: "codex", sessionId, libraryId, engineLibraryRoot: library, projectId,
+    binding: { kind: "codex-root", nativeProjectId }, ownerDecisions,
+  }), value => { snapshot = value; });
+  if (view.status !== "ready" || !snapshot) throw new Error("No trusted Codex root for this session and project");
+  const { state, rootDigest, workId } = snapshot;
+  if (registration.rootDigest && registration.rootDigest !== rootDigest) throw new Error("Codex root changed");
+  const { queueReminder } = await import("./implementation-queue.js");
+  const { reminders } = await queueReminder({ enabled: true, event, projectId, seen: [], ownerDecisions },
+    async () => ({ state, scope }), observations, workId);
+  const item = view.items.at(-1)!;
+  const candidate = reminders[0];
+  if (candidate && !snapshot.actions.includes("coordination") && !snapshot.actions.includes("implementation") &&
+      !(candidate.next === "validate" && snapshot.actions.includes("validation"))) {
+    throw new Error("Codex authorization does not cover this queue action");
+  }
+  return { rootDigest, item, candidate };
+}
+
+export async function armCodexReminder(device: string, sessionId: string | undefined, value: unknown,
+  load: () => Promise<{ library: string; libraryId: string; scope: unknown }>): Promise<
+    { codexReminder: "disabled" } | { codexReminder: "invalidated"; next: null } |
+    { codexReminder: "armed"; status: ReminderItem["status"]; closureReady: boolean; next: Reminder["next"] | null }
+  > {
+  if (!text(sessionId)) throw new Error("Codex thread ID is required");
+  const file = reminderPath(device, sessionId);
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  return withFileLock(file + ".lock", async () => {
+    // Never fall back to an older roster if a refresh is incomplete.
+    await rm(file, { force: true });
+    const pending = file + ".pending";
+    await rm(pending, { force: true });
+    await writeFile(pending, "", { flag: "wx", mode: 0o600 });
+    try {
+      const { codexReminder, ...observations } = object(typeof value === "function" ? await value() : value) ?? {};
+      const config = object(codexReminder);
+      if (!config || typeof config.enabled !== "boolean") throw new Error("Explicit codexReminder.enabled required");
+      if (!config.enabled) return { codexReminder: "disabled" };
+      const { projectId, nativeProjectId, ownerDecisions = [] } = config;
+      if (!text(projectId) || !(nativeProjectId === null || text(nativeProjectId)) ||
+          !Array.isArray(ownerDecisions) || !ownerDecisions.every(text)) throw new Error("Invalid Codex reminder binding");
+      const { library, libraryId, scope } = await load();
+      const registration = { sessionId, libraryId, scope, observations, projectId, nativeProjectId, ownerDecisions, rootDigest: "" };
+      const { rootDigest, item, candidate } = await reminderCandidate(device, library, registration, "project-entry");
+      registration.rootDigest = rootDigest;
+      if (candidate) {
+        // The worker hook can unlink the reservation while we read. Never
+        // recreate it on write, and publish only by moving that same file.
+        try {
+          await writeFile(pending, JSON.stringify({ registration, digest: canonicalSha256(registration) }), { flag: "r+" });
+          await rename(pending, file);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          return { codexReminder: "invalidated", next: null };
+        }
+      }
+      return { codexReminder: "armed", status: item.status, closureReady: item.closureReady, next: candidate?.next ?? null };
+    } finally {
+      await rm(pending, { force: true });
+    }
+  });
+}
+
+export async function codexReminderLines(device: string, event: string, body: ObjectValue, library: string, projectId: string): Promise<string[]> {
+  const sessionId = body.session_id;
+  if (!text(sessionId) || body.agent_id || !text(projectId) || !text(library)) return [];
+  const handoff = event === "PostToolUse" && handoffObserved(body);
+  if (!handoff && event !== "SessionStart" && event !== "UserPromptSubmit") return [];
+  const file = reminderPath(device, sessionId);
+  try {
+    if (!(await lstat(file)).isFile()) return [];
+    return await withFileLock(file + ".lock", async () => {
+      const { registration, digest } = JSON.parse(await readFile(file, "utf8")) as { registration: ReminderRegistration; digest: string };
+      if (!registration.rootDigest || digest !== canonicalSha256(registration) ||
+          registration.sessionId !== sessionId || registration.projectId !== projectId) return [];
+      const { item, candidate } = await reminderCandidate(device, library, registration, handoff ? "handoff" : "project-entry");
+      // A roster is consumed once. A changed revision or a new finding
+      // requires a fresh observation. Repeated prompts need no library read.
+      await rm(file);
+      if (!candidate) return [];
+      const ack = join(dirname(file), candidate.key + ".ack");
+      try { await writeFile(ack, "", { flag: "wx", mode: 0o600 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return []; throw error; }
+      const action = candidate.audience === "owner" ? "核对原阻点后仅向 Owner 询问所需决定" :
+        candidate.next === "ready-to-close" ? "责任方复核原授权、当前修订和全部结案条件，满足后转 done 并回读终态" :
+          "责任方按原授权复核当前队列，静默处理";
+      return [`Einzbern · ${candidate.workId} · ${item.status} · ${candidate.next}。${action}。提醒不授予权限，不据此派发旧任务。`];
+    }, { timeoutMs: 500 });
+  } catch {
+    // Missing, disabled, stale and unknown observations never suppress recall.
+    return [];
+  }
 }

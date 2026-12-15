@@ -19,10 +19,20 @@ export function checkChainRecord(value: ConfigRecordValue, key: string): void {
   }
   if (key === "common-default") { projectReference(value); return; }
   if (key === "repositories") {
-    if (Object.keys(value).join(",") !== "bindings" || !Array.isArray(value.bindings) || value.bindings.length === 0) throw new ProjectChainError("repositories require a nonempty bindings list");
+    if (Object.keys(value).join(",") !== "bindings" || !Array.isArray(value.bindings)) throw new ProjectChainError("repositories require a bindings list");
     const ids = new Set<string>();
     for (const binding of value.bindings) {
-      if (binding === null || typeof binding !== "object" || Array.isArray(binding) || Object.keys(binding).sort().join(",") !== "buildProject,buildService,id,name,repository" || [binding.id, binding.name, binding.repository, binding.buildService, binding.buildProject].some(field => typeof field !== "string" || field.trim() === "")) throw new ProjectChainError("each repository requires its own id, name, repository, buildService and buildProject");
+      if (binding === null || typeof binding !== "object" || Array.isArray(binding)) throw new ProjectChainError("repository binding must be an object");
+      const fields = ["id", "name", "repository"];
+      if (Object.hasOwn(binding, "buildService") || Object.hasOwn(binding, "buildProject")) {
+        fields.push("buildService", "buildProject");
+      }
+      if (Object.keys(binding).length !== fields.length || fields.some(field => !Object.hasOwn(binding, field))) {
+        throw new ProjectChainError("each repository requires id, name and repository with an optional buildService and buildProject pair");
+      }
+      if (Object.values(binding).some(field => typeof field !== "string" || field.trim() === "")) {
+        throw new ProjectChainError("repository binding fields must be nonempty strings");
+      }
       if (ids.has(String(binding.id))) throw new ProjectChainError("repository binding ids must be unique");
       ids.add(String(binding.id));
     }
@@ -43,4 +53,12 @@ export function chainIdentity(state: Pick<WorkspaceState, "configRecords" | "met
 /** Library-wide identity remains visible when a project-specific identity is effective. */
 export function isSharedLibrary(state: Pick<WorkspaceState, "configRecords">): boolean {
   return state.configRecords.some(record => record.collection === "chain" && record.key === "identity" && record.projectId === undefined && record.value.role === "shared");
+}
+
+/** After chain validation, restrict new events to forms that 5.10.0 can replay. */
+export function checkCompatibleRepositoryWrite(value: ConfigRecordValue): void {
+  const bindings = value.bindings;
+  if (!Array.isArray(bindings) || !bindings.length || bindings.some(binding => !Object.hasOwn(binding, "buildService"))) {
+    throw new ProjectChainError("5.10.0 skips empty or repository-only bindings. Supply complete build targets or omit the record for local edits. Remove a record only to restore inheritance.");
+  }
 }

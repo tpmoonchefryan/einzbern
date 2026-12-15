@@ -537,6 +537,17 @@
 
 无旗标。
 
+## `execution-codex-reminder-arm`
+
+- 可用范围：`cli`。
+- 是否写入：是。
+
+| 旗标 | 必填 | 取值类型 |
+| --- | --- | --- |
+| `--workspace` | 可选 | `string` |
+| `--scope` | 可选 | `string` |
+| `--assessments` | 必填 | `string` |
+
 ## `execution-evidence`
 
 - 可用范围：`cli`。

@@ -279,8 +279,19 @@ is an explicit canonical project binding used on restore and a second device;
 it is validated against the owning library, never inferred from a sole project. Missing identity is
 unclassified; labels, paths and project count never classify a library. The
 project-scoped `common-default` key is an explicit `{libraryId, projectId}` opt-in.
-`repositories` requires a nonempty `bindings` list whose unique ids each name
-`id`, `name`, `repository`, `buildService` and `buildProject`. This represents
-Einzbern and generated Mana as two repositories of one product without inventing
-a real migration identity. The ordinary engine set/replay/config projection is
-the sole persistence route. Device registries contain locations, not authority.
+The project-scoped `repositories` record is optional. An absent record remains
+absent. An explicit `{ "bindings": [] }` records an empty list. Each entry has
+a unique `id`, a `name` and a `repository`. Include `buildService` and
+`buildProject` together only when a build target is known. All five fields,
+when present, are nonblank strings. A repository match alone supplies no
+build target. An empty list on a child overrides its inherited list. Removing
+that record restores inheritance.
+
+Replay accepts both forms. New writes require a nonempty list of complete
+bindings. For local edits omit the record. Remove it only when restoring
+inheritance is intended. Keep compatible readers for existing histories
+with empty or repository-only entries. A 5.10.0
+reader rejects the event on replay and can retain a previous or inherited
+binding. A later removal does not remove the incompatible historical event.
+Existing full bindings work unchanged. The ordinary engine set/replay/config
+projection is the sole persistence route. Device registries contain locations, not authority.

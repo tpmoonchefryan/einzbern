@@ -39,6 +39,13 @@ test("existing gates consumers execute independent roots from a Cross Project wo
       tiers: [{ category: "main", order: 1, runner: "codex", model: "device-model", effort: "medium", note: "" }],
       escalation: { enabled: false, threshold: 1, ceiling: "main" } },
   });
+  const build = `
+    const context = JSON.parse(process.env.EINZBERN_PROJECT_CONTEXT);
+    if (!context.repository?.buildService || !context.repository.buildProject) process.exit(12);
+    const fs = require("node:fs");
+    fs.writeFileSync("result.txt", context.settings.find(s => s.key === "artifact.language").value);
+    fs.writeFileSync("handoff.json", JSON.stringify(context));
+  `;
   for (const [target, language] of [[a, "en"], [b, "fr"]]) {
     await setWorkspaceSetting(target.path, { key: "artifact.language", value: language, configurationProjectId: target.reference.projectId, occurredAt: at });
     const catalog = readSettingsCatalog(target.reference.libraryId, []);
@@ -50,7 +57,7 @@ test("existing gates consumers execute independent roots from a Cross Project wo
     })], { occurredAt: at });
     for (const [key, value] of Object.entries({ "design.authority": `https://${language}.example.test`, "design.repository": `https://example.test/${language}`, "design.pullRequestTarget": "main", "design.productionDocs": `https://${language}.example.test/docs`, "design.buildService": "test", "design.buildProject": language, "design.consumedVersion": "1.0.0" })) await setWorkspaceSetting(target.path, { key, value, configurationProjectId: target.reference.projectId, occurredAt: at });
     await setConfigRecord(target.path, { collection: "chain", key: "repositories", projectId: target.reference.projectId, value: { bindings: [{ id: language, name: language, repository: `https://example.test/${language}`, buildService: "test", buildProject: language }] }, occurredAt: at });
-    await setConfigRecord(target.path, { collection: "gate", key: language, projectId: target.reference.projectId, value: { root: ".", command: [process.execPath, "-e", "const c=JSON.parse(process.env.EINZBERN_PROJECT_CONTEXT);require('node:fs').writeFileSync('result.txt',c.settings.find(s=>s.key==='artifact.language').value);require('node:fs').writeFileSync('handoff.json',JSON.stringify(c))"], covers: ["**"], enabled: true, required: true, releaseOnly: false }, occurredAt: at });
+    await setConfigRecord(target.path, { collection: "gate", key: language, projectId: target.reference.projectId, value: { root: ".", command: [process.execPath, "-e", build], covers: ["**"], enabled: true, required: true, releaseOnly: false }, occurredAt: at });
   }
   const state = await createWork(c.path, { projectId: c.reference.projectId, externalKey: "BOTH", kind: "Initiative", parentId: null, involvedProjects: { state: "selected", targets: [a.reference, b.reference] }, occurredAt: at });
   const id = state.work[0].id;
@@ -85,6 +92,18 @@ test("existing gates consumers execute independent roots from a Cross Project wo
     assert.equal(result.handoff.design.bindings.find(binding => binding.key === "design.buildProject").value, language);
     assert.ok(result.recordPath.includes(result.reference.libraryId.replace(":", "-")));
   }
+  const sourceOnly = { id: "en", name: "Source", repository: "https://example.test/en" };
+  // Replay a repository-only event from the earlier candidate.
+  await appendEvents(a.path, [state => ({
+    payload: { operation: "config.record.set", record: { collection: "chain", key: "repositories", projectId: a.reference.projectId, value: { bindings: [sourceOnly] } } },
+    projects: state.projects, work: state.work,
+  })], { occurredAt: at });
+  const missingBuild = await cli(["gates-run", ...args, "--at", at]);
+  const unavailable = missingBuild.targets.find(target => target.reference.libraryId === a.reference.libraryId);
+  assert.equal(missingBuild.ok, false);
+  assert.deepEqual(unavailable.handoff.repository, sourceOnly);
+  assert.equal(unavailable.run.gates[0].exitCode, 12);
+  assert.equal(missingBuild.targets.find(target => target.reference.libraryId === b.reference.libraryId).ok, true);
   const helperRepo = join(root, "alpha-helper"); await mkdir(helperRepo);
   await registerLibrary({ projectPath: helperRepo, libraryPath: a.path, projectId: a.reference.projectId, registeredAt: at, gitRemote: "https://example.test/en-helper" });
   await setConfigRecord(a.path, { collection: "chain", key: "repositories", projectId: a.reference.projectId, value: { bindings: [

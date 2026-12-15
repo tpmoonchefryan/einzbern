@@ -221,7 +221,7 @@ export function reconcileImplementationQueue(state: WorkspaceState, scope: unkno
 
 // Invoked by the controller at project entry or after a related handoff. The host
 // keeps acknowledgement keys, so this read-only path never writes a reminder log.
-export async function queueReminder(value: unknown, load: () => Promise<{ state: WorkspaceState; scope: unknown }>, observations: unknown) {
+export async function queueReminder(value: unknown, load: () => Promise<{ state: WorkspaceState; scope: unknown }>, observations: unknown, boundWorkId?: string) {
   const input = hostObject(value, "queue reminder", ["enabled", "event", "projectId", "seen", "ownerDecisions"]);
   if (input.enabled !== true) return { reminders: [] };
   if (input.event !== "project-entry" && input.event !== "handoff") throw new Error("unsupported reminder event");
@@ -231,6 +231,9 @@ export async function queueReminder(value: unknown, load: () => Promise<{ state:
   const { state, scope } = await load();
   const work = state.work.filter(row => row.projectId === projectId);
   const queue = reconcileImplementationQueue({ ...state, work }, scope, observations);
+  if (boundWorkId && !queue.rows.some(row => row.id === boundWorkId)) {
+    throw new Error("Codex registration outside the authorized queue");
+  }
   const now = new Date().toISOString();
   if (!queue.currentExecution || !queue.execution || queue.execution.inFlight.length || queue.execution.unreceived.length) return { reminders: [] };
   const busy = new Set(queue.rows.filter(row =>
@@ -238,7 +241,9 @@ export async function queueReminder(value: unknown, load: () => Promise<{ state:
     workLeaseView(state, row.id, now)?.active).map(row => row.initiativeId));
   const groups = new Map<string, Row[]>();
   for (const row of queue.rows) {
-    if (busy.has(row.initiativeId)) continue;
+    // Evaluate leases and outstanding receipts across the whole grant before
+    // narrowing the result to the work covered by this host registration.
+    if (busy.has(row.initiativeId) || (boundWorkId && row.id !== boundWorkId)) continue;
     const owner = decisions.has(row.id) && row.next === "blocked" && row.assessment?.finding === "blocked";
     if (!owner && ((row.status === "planned" && row.assessment?.finding !== "ready") || !["ready-to-close", "dispatch", "validate", "apply"].includes(row.next))) continue;
     const group = owner ? row.id : row.next;

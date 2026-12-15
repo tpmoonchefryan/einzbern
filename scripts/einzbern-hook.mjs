@@ -134,6 +134,11 @@ export async function runHookEvent({ event, payload, libraryPath, projectRoot, p
     const { runCodexPeerHook } = await import("../dist/build/packages/core/src/codex-peer-hooks.js");
     await runCodexPeerHook(name, body, deviceHome(process.env));
   }
+  async function reminderLines() {
+    if (host !== "codex" || !body.session_id || !projectId || !libraryPath) return [];
+    const { codexReminderLines } = await import("../dist/build/packages/core/src/codex-peer-hooks.js");
+    return codexReminderLines(deviceHome(process.env), name, body, libraryPath, projectId);
+  }
   // DSH retains its existing navigation contract; its next feature batch is separate.
   if (name === "SubagentStart" && host === "dsh") {
     const result = `${navigationPointerAnswer(host, name, await needsNavigationPointer(libraryPath, projectRoot, projectId, payloadDirectory(cwd, body))).output}\n`;
@@ -189,13 +194,18 @@ export async function runHookEvent({ event, payload, libraryPath, projectRoot, p
     case "PostToolUse":
     case "Stop": {
       if (host !== "codex") return host === "antigravity" ? "{}\n" : null;
-      if (peerGuardObserved) return null;
+      const handoff = async () => {
+        if (name !== "PostToolUse") return null;
+        const lines = await reminderLines();
+        return lines.length ? hookProtocolOutput(host, name, lines) + "\n" : null;
+      };
+      if (peerGuardObserved) return handoff();
       const { runCodexPeerHook } = await import("../dist/build/packages/core/src/codex-peer-hooks.js");
       const result = await runCodexPeerHook(name, body, deviceHome(process.env));
       if (result.reasonCode !== "HOOK_PEER_NOT_APPLICABLE") {
         noteRecall(deviceHome(process.env), event, payloadDirectory(cwd, body), result.reasonCode, host);
       }
-      return result.output;
+      return result.output ?? handoff();
     }
     case "SubagentStart":
     case "UserPromptSubmit": {
@@ -236,11 +246,16 @@ export async function runHookEvent({ event, payload, libraryPath, projectRoot, p
         const pointer = navigationPointerAnswer(host, name, await needsNavigationPointer(libraryPath, projectRoot, projectId, directory));
         return `${hookProtocolOutput(host, name, [...pointer.lines, ...(outcome.answer?.lines ?? [])])}\n`;
       }
+      const reminders = await reminderLines();
+      if (reminders.length) return hookProtocolOutput(host, name, [...(outcome.answer?.lines ?? []), ...reminders]) + "\n";
       if (outcome.answer === null) return host === "antigravity" ? "{}\n" : null;
       return `${outcome.answer.output}\n`;
     }
-    case "SessionStart":
-      return `${navigationPointerAnswer(host, name, await needsNavigationPointer(libraryPath, projectRoot, projectId, payloadDirectory(cwd, body))).output}\n`;
+    case "SessionStart": {
+      const pointer = navigationPointerAnswer(host, name, await needsNavigationPointer(libraryPath, projectRoot, projectId, payloadDirectory(cwd, body)));
+      const reminders = await reminderLines();
+      return (reminders.length ? hookProtocolOutput(host, name, [...pointer.lines, ...reminders]) : pointer.output) + "\n";
+    }
     default:
       return host === "antigravity" ? "{}\n" : null;
   }

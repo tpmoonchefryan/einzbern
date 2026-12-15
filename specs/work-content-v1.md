@@ -289,7 +289,7 @@ Keep ordinary answers free of work reports.
 At project entry or a related handoff, an enabled controller can reuse the
 current authorized queue and roster. Skip the call entirely when disabled.
 Pass the following additional field in assessments to execution-queue-reconcile
-for a read-only reminder result. No background service or per-prompt hook runs.
+for a read-only reminder result. Reconciliation does not register a hook.
 
 ```json
 {"reminder":{"enabled":true,"event":"project-entry","projectId":"<current project>","seen":[],"ownerDecisions":[]}}
@@ -303,3 +303,31 @@ Retain delivered keys per project in the controller and pass them back in seen
 at the next event. Never infer permission to resume from a reminder. Reassess
 changed conditions before issuing a fresh finding. A disabled reminder returns
 before loading the scope or library.
+
+For an already registered Codex single root, the responsible controller runs
+`execution-codex-reminder-arm --workspace <library> --scope <grants.json> --assessments <observations.json>`
+in that thread. Use the same current `items` and `execution` as reconciliation
+and add this field instead of `reminder`.
+
+```json
+{"codexReminder":{"enabled":true,"projectId":"<Engine project ID>","nativeProjectId":null,"ownerDecisions":[]}}
+```
+
+Supply the exact native project ID from registration, or null when registration
+used cwd. The device retains only an actionable observation for the work bound
+to this thread. No worker, grant, closure or Owner decision is inferred from a
+hook. An empty `next` means no delivery is pending. Unknown bindings fail closed.
+To remove the observation, pass only `--assessments` with
+`{"codexReminder":{"enabled":false}}`.
+
+SessionStart, UserPromptSubmit and a matching successful thread send or completed
+native wait can consume the observation. The registry must match the library
+and Engine project. The hook rechecks live session identity, authorization,
+work revisions, leases and queue eligibility before adding internal context.
+A new worker attempt invalidates the saved roster. Refresh observations after
+execution or state changes. Delivery keys survive process restarts and are
+reserved before stdout to avoid repeating an uncertain delivery. A reservation
+alone does not prove receipt. Only the original responsible workflow may close
+a validated item after checking its authorization and current closureReady.
+Read back the final status with work-show. Cancelled, pending validation and
+unavailable states never count as done.

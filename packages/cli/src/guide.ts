@@ -47,5 +47,5 @@ export async function guide(values: Readonly<Record<string, string>>): Promise<R
     next: choice.economyRoot ? "Use one explicitly chosen Economy root. Reconcile any in-flight handoff before startup."
       : choice.ignoreTiers ? "Choose the model and work locally or delegate as needed. Keep memory enabled."
       : "Work locally or delegate as needed. Resolve configured tiers with execution-policy-resolve. Scope confirmation alone never selects a root.",
-    admission: "Before dispatch check actual authorization, source scope, capacity, hard limits and live handoff. Require dispatchAdmitted from work-project-context with the execution request. Keep native receipts." };
+    admission: "Before dispatch check actual authorization, source scope, capacity, hard limits and live handoff. For local implementation, sourceScope names the real directory and granted writable roots. Check remote and build targets only for actions that need them. Require dispatchAdmitted from work-project-context with the execution request. Keep native receipts." };
 }

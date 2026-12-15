@@ -19,6 +19,8 @@ import {
   applyOpenCodePlugin,
   applyOpenCodeProfiles,
   inspectOpenCodeProfile,
+  openCodeSidebar,
+  renderOpenCodeSidebar,
   opencodeConfigRoot,
   opencodePluginFile,
   opencodePluginOwnership,
@@ -466,4 +468,73 @@ test("INIT115-7: dispatch capabilities accept opencode/subagent and execution-po
 
   await applyEngineModelPolicySet({ home: f.deviceHome, host: "codex", policy: policy(tiers.map((row) => ({ ...row, runner: "codex" }))), occurredAt: "2026-12-11T00:00:00Z", actor: "agent:opencode", authorization });
   assert.equal(Object.hasOwn(await resolvePolicy("codex", "economy", 0), "opencodeProfile"), false);
+});
+
+test("OpenCode sidebar binds only the local session it created for admitted work", async t => {
+  const { nativeFixture } = await import("./helpers/host-native-fixture.mjs");
+  const f = await nativeFixture(t);
+  const argv = process.argv;
+  const previous = process.env.EINZBERN_HOME;
+  t.after(() => {
+    process.argv = argv;
+    if (previous === undefined) delete process.env.EINZBERN_HOME;
+    else process.env.EINZBERN_HOME = previous;
+  });
+  process.env.EINZBERN_HOME = f.home;
+  const directory = process.cwd();
+  const location = { directory, project: { id: "local" } };
+  const sessions = new Map();
+  let selected;
+  const ctx = {
+    location,
+    ui: { router: { current: () => ({ type: "session", sessionID: selected }) } },
+    data: { session: sessions, location: { default: () => location } },
+    client: { session: { async create(args) {
+      assert.deepEqual(args, { location: { directory } });
+      const id = "test-" + sessions.size;
+      const session = { id, projectID: "local", location: { directory } };
+      sessions.set(id, session);
+      return session;
+    } } },
+  };
+  const request = {
+    ...f.request, action: "coordination", selection: { kind: "host-managed" },
+    authorization: { ...f.request.authorization, hosts: ["opencode"], expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    capabilities: { ...f.request.capabilities, hostKind: "opencode", selectionControl: "host-managed", toolName: "session.create" },
+  };
+  const scope = { directory, request, libraryId: f.state.metadata.workspaceId, projectId: f.work.projectId, engineLibraryRoot: f.workspace };
+  let stopped = 0;
+  const connect = enabled => openCodeSidebar(ctx, () => { stopped++; }, enabled);
+  process.argv = ["bun", "opencode", "--standalone"];
+  assert.equal(connect(true), null, "no device");
+  await mkdir(f.home, { recursive: true });
+  assert.equal(connect("true"), null);
+  process.argv.push("--server", "http://localhost");
+  assert.equal(connect(true), null);
+  process.argv = process.argv.slice(0, 3);
+  const sidebar = connect(true);
+  t.after(() => sidebar.dispose());
+  for (const change of [{ directory: f.root }, { libraryId: "wrong" }, { projectId: "wrong" },
+    { request: { ...request, authorization: { ...request.authorization, expiresAt: "2000-01-01T00:00:00Z" } } },
+    { request: { ...request, projectRef: { libraryId: scope.libraryId, projectId: "wrong" } } }]) {
+    assert.equal(await sidebar.create({ ...scope, ...change }), null);
+  }
+  assert.equal(sessions.size, 0);
+  selected = await sidebar.create(scope);
+  assert.equal(selected, "test-0");
+  assert.deepEqual(await sidebar.read(selected), [f.work.externalKey + " planned"]);
+  const first = selected;
+  selected = await sidebar.create(scope);
+  assert.equal(selected, "test-1");
+  assert.deepEqual(await sidebar.read(first), []);
+  sessions.get(selected).projectID = "other";
+  assert.deepEqual(await sidebar.read(selected), []);
+  selected = first;
+  await writeFile(join(f.home, "user-disabled"), "");
+  assert.deepEqual(await sidebar.read(first), []);
+  sidebar.dispose();
+  sidebar.dispose();
+  assert.equal(stopped, 1);
+  assert.equal(sidebar.current(first), null);
+  assert.match(renderOpenCodeSidebar(), /append: "sidebar.content"/);
 });

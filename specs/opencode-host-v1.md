@@ -61,3 +61,13 @@ Repository tests exercise the config root, selection, version probe, plugin rend
 - [OpenCode Agents](https://opencode.ai/docs/agents/) — Markdown subagent profiles, `mode: subagent`, `provider/model#variant`.
 - [OpenCode Skills](https://opencode.ai/docs/skills/) — automatic `~/.agents/skills` discovery.
 - [OpenCode Tools](https://opencode.ai/docs/tools/) — `read` (`path`, `offset`, `limit`) and background `subagent`.
+
+## Optional local TUI session work
+
+OpenCode 2.5.1 exposes [TUI plugins](https://opencode.ai/docs/build/plugins/cli/) through the host's Solid runtime. A trusted local launcher can render `renderOpenCodeSidebar()` to a TUI package's `tui.tsx` and register that package in its own isolated `cli.json`. The adjacent trusted `controller.js` re-exports `openCodeSidebar` from the engine, exports the literal `enabled = true` to opt in, and supplies `connect(ctx, controller)`. No device setup, server plugin or automatic session discovery installs this candidate.
+
+The launcher owns the approved mapping between the canonical working directory and the engine library and project. When an authorized new session is requested, it calls `controller.create({ directory, engineLibraryRoot, libraryId, projectId, request })` from that trusted connection. Supply an expiring, host-managed OpenCode dispatch request for `session.create`. Never construct this request from a project plugin, session content, CLI options or a supplied session ID. The host operation receives only the admitted location. Successful creation returns an ID for navigation and records acceptance of the creation request in memory. It does not start a model, send a prompt or establish any work outcome. Existing sessions and sessions outside this process have no binding.
+
+The candidate accepts only the private server launch `opencode --standalone` with optional `--print-logs`. The host project, directory, device, selected route and cached session must agree. Opening the native `sidebar.content` section invokes `readSessionWork` once. Only keys and workflow statuses are displayed. This is a snapshot. Collapse and reopen to refresh. Each view owns its outstanding read and discards late results on collapse, session change, expiry or teardown. The device switch watcher revokes the controller until restart. No work polling, persistent association or new service is used. Remove the TUI package reference and restart to unload. The ordinary bridge lifecycle remains independent.
+
+The desktop, remote server, background service and other CLI argument combinations remain unsupported. Session creation is an explicit operation of the trusted launcher. No identity is inferred from a directory or session ID alone.

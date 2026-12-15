@@ -213,7 +213,12 @@ async function taskEntrypointFixture(context, testSource, { includeEngineSources
   await mkdir(resolve(root, "tests"));
   if (includeEngineSources) {
     await cp(resolve(productRoot, "packages"), resolve(root, "packages"), { recursive: true });
-    await cp(resolve(productRoot, "tsconfig.json"), resolve(root, "tsconfig.json"));
+    // The three gate scenarios rebuild the same disposable project. Keep tsc's
+    // incremental state private to that fixture, outside its tracked inputs.
+    const config = JSON.parse(await readFile(resolve(productRoot, "tsconfig.json"), "utf8"));
+    config.compilerOptions.incremental = true;
+    config.compilerOptions.tsBuildInfoFile = ".git/managed-gate.tsbuildinfo";
+    await writeFile(resolve(root, "tsconfig.json"), JSON.stringify(config));
     await cp(resolve(productRoot, "package.json"), resolve(root, "package.json"));
   } else {
     const runtimeManifest = await copyTaskRuntimeInputs(root);

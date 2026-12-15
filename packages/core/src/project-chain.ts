@@ -49,6 +49,9 @@ export async function declareChainIdentity(root: string, identity: ChainIdentity
 }
 export type ProjectTargetStatus = "unregistered" | "unavailable" | "invalid-chain" | "project-absent" | "project-deleted" | "ambiguous" | "unconfigured" | "conflicting" | "configured";
 
+// Source work needs a resolved project and usable output, independently of remote builds.
+const sourceReadinessKeys = ["design", "output", "language"] as const;
+
 function projectExecutionConfiguration(snapshot: ExecutionAdmissionSnapshot): {
   readonly snapshot: ExecutionAdmissionSnapshot;
   readonly enginePolicy: ReturnType<typeof engineModelPolicyCatalogFromSnapshot>;
@@ -143,7 +146,7 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
     };
     const design = designConfiguration(effective);
     const repositories = scoped.configRecords.find(entry => entry.collection === "chain" && entry.key === "repositories")?.value ?? null;
-    const declaredRepositories = (repositories?.bindings ?? []) as { repository: string; id: string; buildService: string; buildProject: string }[];
+    const declaredRepositories = (repositories?.bindings ?? []) as { repository: string; id: string; buildService?: string; buildProject?: string }[];
     const repositoryContexts = await Promise.all(entries.map(async entry => {
       const matches = declaredRepositories.filter(binding => entry.gitRemote !== null && normalizeGitRemote(binding.repository) === entry.gitRemote);
       let outputReady = false;
@@ -158,7 +161,7 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
       // but does not make unrelated development unavailable.
       design: design.status === "conflicting" ? ["design.bundle"] : design.bindings.some(binding => binding.key === "design.authority" && binding.value !== null) ? [...design.missing] : [],
       model: configuredHosts.length > 0 ? [] : ["engine.host-policy"],
-      repository: repositoryContexts.length > 0 && repositoryContexts.every(entry => entry.status === "bound") ? [] : ["registered.repository-build-binding"],
+      repository: repositoryContexts.length > 0 && repositoryContexts.every(entry => entry.binding?.buildService && entry.binding.buildProject) ? [] : ["registered.repository-build-binding"],
       output: repositoryContexts.length > 0 && repositoryContexts.every(entry => entry.outputReady) ? [] : ["registered.project-output"],
       gates: scoped.configRecords.some(entry => entry.collection === "gate" && entry.value.enabled !== false) ? [] : ["gate.declarations"],
       language: language?.value ? [] : ["artifact.language"],
@@ -166,7 +169,7 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
     const readiness = Object.fromEntries(Object.entries(requirements).map(([operation, missing]) => [operation, { ready: missing.length === 0, missing }]));
     const developmentMissing = [...requirements.design, ...requirements.model, ...requirements.repository, ...requirements.output, ...requirements.language];
     readiness.development = { ready: developmentMissing.length === 0, missing: developmentMissing };
-    return { ...base, status: design.status === "conflicting" ? "conflicting" : design.status === "unconfigured" ? "unconfigured" : "configured", name: project.name, libraryPath: root, chain: identity, version: state.version, readiness, enginePolicy, configuredHosts, modelCapabilityVerification: "requires-explicit-host-resolution", repositoryContexts, commonDefaultsContract: "optional project scalar settings only; local gate roots and managed digests never inherit", settings, configRecords: scoped.configRecords, configSources: scoped.configSources, design, common, repositoryBindings: scoped.configRecords.find(entry => entry.collection === "chain" && entry.key === "repositories")?.value ?? null, deviceRepositories: entries.map(entry => ({ projectPath: entry.projectPath, gitRemote: entry.gitRemote })), deviceSettings, deviceSettingsSource: "device/user; not a chain default" };
+    return { ...base, status: design.status === "conflicting" ? "conflicting" : design.status === "unconfigured" ? "unconfigured" : "configured", name: project.name, libraryPath: root, chain: identity, version: state.version, readiness, enginePolicy, configuredHosts, modelCapabilityVerification: "requires-explicit-host-resolution", repositoryContexts, commonDefaultsContract: "optional project scalar settings only; local gate roots and managed digests never inherit", settings, configRecords: scoped.configRecords, configSources: scoped.configSources, design, common, repositoryBindings: repositories, deviceRepositories: entries.map(entry => ({ projectPath: entry.projectPath, gitRemote: entry.gitRemote })), deviceSettings, deviceSettingsSource: "device/user; not a chain default" };
   } catch (error) { return { ...base, status: "conflicting", reason: String(error) }; }
 }
 /**
@@ -255,7 +258,8 @@ export async function workProjectContexts(state: WorkspaceState, workId: string,
       if (readiness !== undefined) {
         const dotAdmission = executionAdmission as DotAdmission;
         const model = { ready: checks.tools.status === "pass", missing: checks.tools.status === "pass" ? [] : ["dot.actual-tool-capability"] };
-        const developmentMissing = ["design", "repository", "output", "language"].flatMap(key => readiness[key]?.missing ?? [`${key}.unknown`]);
+        const keys = dotRequest.action === "implementation" ? sourceReadinessKeys : ["design", "repository", "output", "language"];
+        const developmentMissing = keys.flatMap(key => readiness[key]?.missing ?? [`${key}.unknown`]);
         developmentMissing.push(...model.missing);
         effectiveContext = { ...context, readiness: { ...readiness, model, development: { ready: developmentMissing.length === 0, missing: developmentMissing } }, modelCapabilityVerification: "dot-native-capability-evidence-not-self-model-policy", modelApplicability: dotAdmission.applicability };
       }
@@ -320,7 +324,7 @@ async function hostWorkProjectContexts(state: WorkspaceState, workId: string, re
   if (request.projectRef && !target) constraintReasons.push("requested-project-target-not-in-current-work");
   if (request.action === "implementation" && target) {
     const readiness = target.readiness as Record<string, { ready: boolean; missing: string[] }> | undefined;
-    if (!readiness || ["design", "repository", "output", "language"].some(key => readiness[key]?.ready !== true)) constraintReasons.push("implementation-target-readiness-unresolved");
+    if (!readiness || sourceReadinessKeys.some(key => readiness[key]?.ready !== true)) constraintReasons.push("implementation-target-readiness-unresolved");
   }
   const contextDigest = dotDigest({ libraryId: state.metadata.workspaceId, workId, workRevision: work.revision, workContent, involvedProjects, contexts });
   const genericQuota = genericEngineQuotaFromValues(snapshot.machineSettings.values);

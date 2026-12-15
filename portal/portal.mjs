@@ -1146,15 +1146,17 @@ async function proposalScopes(selected = currentLibrary()) {
     return { ok: false, body: { ok: false, reasonCode: "PORTAL_PROJECT_LIST_INCOMPLETE", total: projects.body?.total ?? null, received: records.length } };
   }
   const registrations = libraryCatalog.filter((entry) => entry.libraryId === selected.libraryId && entry.projectId !== null && entry.projectId !== undefined);
+  const byProject = Map.groupBy(registrations, (entry) => entry.projectId);
   const scopes = [{ selected: { ...selected, configurationProjectId: null }, projectId: null, projectName: null, projectPath: null }];
   for (const project of records) {
-    const matches = registrations.filter((entry) => entry.projectId === project.id);
-    const registration = matches.length === 1 ? matches[0] : selected;
+    const matches = byProject.get(project.id);
+    const unique = matches?.length === 1 ? matches[0] : null;
+    const registration = unique ?? selected;
     scopes.push({
       selected: { ...registration, configurationProjectId: project.id, name: project.name ?? registration.name ?? null },
       projectId: project.id,
       projectName: project.name ?? null,
-      projectPath: matches.length === 1 ? matches[0].projectPath : null,
+      projectPath: unique ? unique.projectPath : null,
     });
   }
   return { ok: true, snapshot: projects.body, scopes };

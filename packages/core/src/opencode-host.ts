@@ -15,7 +15,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node
 
 import { spawnCommandSync as spawnSync } from "../../../skill/mana-orchestrate/scripts/process-launch.mjs";
 import { writeFileAtomic } from "./atomic-file.js";
-import { backupsPath, ensureDeviceDirectory } from "./device-home.js";
+import { backupsPath, deviceHome, ensureDeviceDirectory, userDisabled } from "./device-home.js";
 import { utcStamp } from "./host-writable-roots.js";
 import type { ModelsTierRecord } from "./models-tiers.js";
 import { BRAND } from "./names.js";
@@ -588,4 +588,194 @@ export async function inspectOpenCodeProfile(input: OpenCodeLocation & { readonl
   if (text === null) return { name, status: "missing" };
   if (text === renderOpenCodeProfile(input.tier)) return { name, status: "current" };
   return { name, status: opencodeProfileOwnership(text) === "owned" ? "stale" : "modified" };
+}
+
+interface LocalSession {
+  readonly id: string;
+  readonly projectID: string;
+  readonly location: { readonly directory: string };
+}
+
+interface TuiLocation {
+  readonly directory: string;
+  readonly project?: { readonly id: string };
+}
+
+interface LocalTui {
+  readonly location?: TuiLocation;
+  readonly client: { session: { create(args: { location: { directory: string } }): Promise<LocalSession> } };
+  readonly data: {
+    session: { get(id: string): LocalSession | undefined };
+    location: { default(): TuiLocation };
+  };
+  readonly ui: { router: { current(): { type: string; sessionID?: string } } };
+}
+
+interface LocalWork {
+  readonly directory: string;
+  readonly engineLibraryRoot: string;
+  readonly libraryId: string;
+  readonly projectId: string;
+  readonly request: import("./execution-fallback.js").HostExecutionRequest;
+}
+
+interface LocalSidebar {
+  create(work: LocalWork): Promise<string | null>;
+  current(id: string): number | null;
+  read(id: string): Promise<readonly string[]>;
+  dispose(): void;
+}
+
+/** Only a trusted local controller can request creation. Never import a session ID or receipt from plugin options. */
+export function openCodeSidebar(ctx: LocalTui, invalidate: () => void, enabled: boolean): LocalSidebar | null {
+  const args = process.argv.slice(2);
+  const directory = process.cwd();
+  const location = (): TuiLocation => ctx.location ?? ctx.data.location.default();
+  const project = location()?.project?.id;
+  const device = deviceHome();
+  if (enabled !== true || !args.includes("--standalone") || args.some(arg => arg !== "--standalone" && arg !== "--print-logs") ||
+      !project || location()?.directory !== directory || userDisabled(device)) return null;
+
+  const sessions = new Map<string, { source: import("./codex-root-scope.js").SessionWorkSource; deadline: number }>();
+  let stopped = false;
+  const identity = fsModule.lstatSync(device, { throwIfNoEntry: false });
+  if (!identity?.isDirectory()) return null;
+  function sameDevice(): boolean {
+    const now = fsModule.lstatSync(device, { throwIfNoEntry: false });
+    return now?.dev === identity?.dev && now?.ino === identity?.ino;
+  }
+  function dispose(): void {
+    if (stopped) return;
+    stopped = true;
+    sessions.clear();
+    watcher.close();
+    invalidate();
+  }
+  let watcher: fsModule.FSWatcher;
+  try {
+    watcher = fsModule.watch(device, (_, file) => {
+      try {
+        if (!file || file === "user-disabled" || !sameDevice()) dispose();
+      } catch {
+        dispose();
+      }
+    });
+  } catch {
+    return null;
+  }
+  watcher.on("error", dispose);
+
+  function active(): boolean {
+    return !stopped && sameDevice() && device === deviceHome() && !userDisabled(device) &&
+      location()?.directory === directory && location()?.project?.id === project;
+  }
+
+  function matches(session: LocalSession | undefined, id: string): boolean {
+    return !!session && session.id === id && session.projectID === project && session.location?.directory === directory;
+  }
+
+  function current(id: string): number | null {
+    const binding = sessions.get(id);
+    if (!binding || !active() || binding.deadline <= Date.now()) return null;
+    const route = ctx.ui.router.current();
+    return route.type === "session" && route.sessionID === id && matches(ctx.data.session.get(id), id) ? binding.deadline : null;
+  }
+
+  return {
+    dispose, current,
+    async create({ directory: target, engineLibraryRoot, libraryId, projectId, request }) {
+      const { capabilities, authorization } = request;
+      const deadline = Date.parse(authorization.expiresAt ?? "");
+      if (!active() || directory !== target || !isAbsolute(engineLibraryRoot) || !(deadline > Date.now()) ||
+          (request.projectRef && (request.projectRef.libraryId !== libraryId || request.projectRef.projectId !== projectId)) ||
+          capabilities.hostKind !== OPENCODE_HOST || capabilities.toolName !== "session.create" ||
+          request.phase !== "dispatch" || request.selection.kind !== "host-managed") return null;
+      const { validateWorkspace } = await import("./workspace.js");
+      const { prepareHostNativeDispatch } = await import("./dispatch-workflow.js");
+      const { recordHostNativeEvents } = await import("./native-tool-evidence.js");
+      const state = await validateWorkspace(engineLibraryRoot);
+      if (state.metadata.workspaceId !== libraryId || !state.work.some(row => !row.tombstone &&
+          row.projectId === projectId && row.id === request.workId && row.revision === request.workRevision)) return null;
+      const argumentsValue = { location: { directory } };
+      const preparation = await prepareHostNativeDispatch(state, request, { selection: request.selection, argumentsValue }, device);
+      if (!preparation.attempt || !active() || Date.now() >= deadline) return null;
+      const raw = await ctx.client.session.create(argumentsValue);
+      if (!active() || !raw?.id || !matches(raw, raw.id) || sessions.has(raw.id) || Date.now() >= deadline) return null;
+      // Successful creation accepts the session only. It says nothing about model execution or work completion.
+      const receipt = recordHostNativeEvents(preparation, [{
+        id: "created", kind: "host-response", sourceTool: "session.create", raw, at: new Date().toISOString(),
+        providerId: { pointer: "/id" }, status: { pointer: "/id", mapping: { [raw.id]: "accepted" } },
+      }]);
+      sessions.set(raw.id, { deadline, source: {
+        host: OPENCODE_HOST, sessionId: raw.id, device, engineLibraryRoot, libraryId, projectId,
+        binding: { kind: "execution", attemptId: preparation.attempt.id, receipt },
+      } });
+      return raw.id;
+    },
+    async read(id) {
+      const { readSessionWork } = await import("./codex-root-scope.js");
+      const result = await readSessionWork(current(id) !== null, async () => sessions.get(id)?.source ?? null);
+      if (result.status !== "ready" || current(id) === null) return [];
+      return result.items.map(item => item.key.replace(/[\p{Cc}\p{Cf}]/gu, "") + " " + item.status);
+    },
+  };
+}
+
+/** Render beside a trusted controller module. The ordinary server bridge never registers a CLI plugin. */
+export function renderOpenCodeSidebar(): string {
+  return `import { Plugin } from "@opencode/plugin/tui"
+import { createMemo, createSignal, onCleanup, Show, For } from "solid-js"
+import { openCodeSidebar, connect, enabled } from "./controller.js"
+
+export default Plugin.define({
+  id: "einzbern-work",
+  async setup(ctx) {
+    if (!ctx.ui?.slot || ctx.options.enabled === false) return
+    const [active, setActive] = createSignal(true)
+    const controller = openCodeSidebar(ctx, () => setActive(false), enabled)
+    if (!controller) return
+    try {
+      await connect(ctx, controller)
+      const remove = ctx.ui.slot({ append: "sidebar.content", render(input) {
+        const selected = createMemo(() => {
+          const id = input.sessionID
+          const deadline = active() && controller.current(id)
+          return deadline ? { id, deadline } : null
+        })
+        return <Show when={selected()} keyed>{({ id, deadline }) => {
+          const [visible, show] = createSignal(true)
+          const [open, expand] = createSignal(false)
+          const [rows, setRows] = createSignal([])
+          let version = 0
+          const expiry = setTimeout(() => show(false), Math.min(2147483647, deadline - Date.now()))
+          onCleanup(() => {
+            version++
+            clearTimeout(expiry)
+          })
+          async function toggle(): Promise<void> {
+            const request = ++version
+            setRows([])
+            expand(!open())
+            if (!open()) return
+            const lines = await controller.read(id).catch(() => [])
+            if (request !== version || !visible() || !controller.current(id)) return
+            if (lines.length) setRows(lines)
+            else show(false)
+          }
+          return <Show when={visible()}><box onMouseDown={toggle}>
+            <text>{open() ? "▾" : "▸"} 相关工单</text>
+            <For each={rows()}>{line => <text>{line}</text>}</For>
+          </box></Show>
+        }}</Show>
+      }})
+      return () => {
+        controller.dispose()
+        remove()
+      }
+    } catch {
+      controller.dispose()
+    }
+  }
+})
+`;
 }

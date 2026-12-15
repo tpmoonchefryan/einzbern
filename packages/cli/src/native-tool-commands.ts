@@ -15,7 +15,7 @@ import { codexNativeGuardHealth } from "../../core/src/codex-native-health.js";
 import type { CodexHookObservation } from "../../core/src/codex-native-health.js";
 import { verifyWriteAuthorization } from "../../core/src/write-authorization.js";
 import { homedir } from "node:os";
-import { stageCodexPeerReceipt } from "../../core/src/codex-peer-hooks.js";
+import { armCodexReminder, stageCodexPeerReceipt } from "../../core/src/codex-peer-hooks.js";
 import { registerCodexRootScope } from "../../core/src/codex-root-scope.js";
 import { join } from "node:path";
 import { readMachineSettings, MACHINE_SETTINGS_FILE_NAME } from "../../core/src/machine-settings.js";
@@ -53,6 +53,7 @@ import type { WorkspaceState, WorkspaceWriteLockOptions } from "../../core/src/w
 
 const flag = (name: string, required: boolean, valueKind = "path", valueShape?: string): RuntimeCommandFlag => ({ name, required, valueKind: valueKind === "path" ? "string" : valueKind, ...(valueShape === undefined ? {} : { valueShape }) });
 export const NATIVE_TOOL_COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.freeze([
+  { name: "execution-codex-reminder-arm", availability: "cli", mutates: true, flags: [flag("workspace", false), flag("scope", false), flag("assessments", true)] },
   { name: "execution-queue-reconcile", availability: "cli", mutates: false, flags: [flag("workspace", true), flag("scope", true, "path", "All current authorized INIT grants, independent of the queue."), flag("assessments", false, "path", "Revision-bound findings and native attempt/report observations.")] },
   { name: "execution-batch-plan", availability: "cli", mutates: false, flags: [flag("from-file", true, "path", "Observed free slots, frozen candidate inputs and package write sets.")] },
   { name: "execution-antigravity-preflight", availability: "cli", mutates: true, flags: [flag("binding", true, "path", "Saved HostExecutionPreparation v1 JSON; validates Antigravity CLI scope without launching a process."), flag("reserve-output", false, "path", "Optionally reserve the private create-new evidence destination before launching Antigravity CLI.")] },
@@ -130,6 +131,14 @@ export async function runNativeToolCommand(command: string, values: Readonly<Rec
   }
   if (command === "execution-codex-polling-policy") {
     return json(await resolveCodexPollingPolicy(context.home ?? deviceHome(), process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"]));
+  }
+  if (command === "execution-codex-reminder-arm") {
+    const session = process.env["CODEX_THREAD_ID"] ?? process.env["CODEX_SESSION_ID"];
+    return json(await armCodexReminder(context.home ?? deviceHome(), session, () => input(values.assessments!), async () => {
+      if (!values.workspace || !values.scope) throw new Error("Enabling reminders requires --workspace and --scope");
+      const workspace = await context.resolveWorkspace(values.workspace);
+      return { library: workspace.root, libraryId: workspace.state.metadata.workspaceId, scope: await input(values.scope) };
+    }));
   }
   if (command === "execution-queue-reconcile") {
     const assessments = values.assessments === undefined ? {} : await input(values.assessments);
