@@ -303,8 +303,12 @@ test("STORY-474 R2, R4: recall reads, keeps --host and --tau, and no longer take
   const entry = COMMAND_CATALOG.find((candidate) => candidate.name === "recall");
   assert.equal(entry.mutates, false);
   // TCRN-CROSS-SUB-425 (MIN-239 D6): --status adds removed cards only when a user asked for them.
-  assert.deepEqual(entry.flags.map((flag) => flag.name).sort(), ["allow-trailing", "at", "host", "limit", "project-id", "query", "status", "tau", "view", "workspace"]);
+  assert.deepEqual(entry.flags.map((flag) => flag.name).sort(), ["allow-trailing", "at", "governance-project-id", "host", "limit", "project-id", "query", "status", "tau", "view", "workspace"]);
   assert.deepEqual(entry.flags.filter((flag) => flag.required).map((flag) => flag.name).sort(), ["at", "query"]);
+  const read = COMMAND_CATALOG.find((candidate) => candidate.name === "recall-read");
+  for (const name of ["target-project-id", "governance-project-id", "head-event-hash"]) {
+    assert.equal(read.flags.find((flag) => flag.name === name)?.required, false, name);
+  }
 });
 
 test("STORY-473 R2: work-create and work-annotate take --goal, --acceptance and --body, and --scope stays", () => {
