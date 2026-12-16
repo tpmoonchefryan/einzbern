@@ -1682,6 +1682,106 @@
         "effect": "Selects executable used by an explicitly requested host probe."
       },
       {
+        "classification": "startup-override",
+        "visibility": "public",
+        "transport": "environment-string",
+        "defaultValue": null,
+        "owner": "device-user",
+        "source": "process environment",
+        "persistence": "process",
+        "sensitivity": "ordinary",
+        "pathBase": null,
+        "sharing": "device-local; never a shared library declaration",
+        "export": "not exported to shared AGENTS or config/project.json",
+        "restart": "next invocation; restart a long-running process to change its startup input",
+        "editing": "dedicated invocation only; not a generic settings-editor field",
+        "consumption": "wired",
+        "key": "env:EINZBERN_DSH_WEB",
+        "kind": "environment",
+        "name": "EINZBERN_DSH_WEB",
+        "semanticType": "enum",
+        "allowedValues": [
+          "combined"
+        ],
+        "validation": "Only exact combined selects the isolated Web profile.",
+        "defaultDescription": "legacy launcher",
+        "precedence": [
+          "EINZBERN_DSH_WEB",
+          "legacy launcher"
+        ],
+        "scope": "isolated DSH launcher",
+        "consumer": [
+          "packages/core/src/dsh-session-work.ts"
+        ],
+        "effect": "Requests official hooks and read-only sidebar together. Existing trust checks still apply."
+      },
+      {
+        "classification": "startup-override",
+        "visibility": "public",
+        "transport": "environment-string",
+        "defaultValue": null,
+        "owner": "device-user",
+        "source": "process environment",
+        "persistence": "process",
+        "sensitivity": "ordinary",
+        "pathBase": null,
+        "sharing": "device-local; never a shared library declaration",
+        "export": "not exported to shared AGENTS or config/project.json",
+        "restart": "next invocation; restart a long-running process to change its startup input",
+        "editing": "dedicated invocation only; not a generic settings-editor field",
+        "consumption": "wired",
+        "key": "env:EINZBERN_DSH_LOCAL_PORT",
+        "kind": "environment",
+        "name": "EINZBERN_DSH_LOCAL_PORT",
+        "semanticType": "integer",
+        "min": 1024,
+        "max": 65535,
+        "validation": "Combined mode converts a nonempty value with Number and requires an integer from 1024 through 65535 matching the generated profile.",
+        "defaultDescription": "no local model override",
+        "precedence": [
+          "combined profile and EINZBERN_DSH_LOCAL_PORT",
+          "no override"
+        ],
+        "scope": "isolated DSH loopback verification",
+        "consumer": [
+          "packages/core/src/dsh-session-work.ts",
+          "packages/core/src/dsh-hooks.ts webBridge"
+        ],
+        "effect": "Selects the loopback model port for local verification."
+      },
+      {
+        "classification": "internal-transient",
+        "visibility": "internal",
+        "transport": "environment-string",
+        "defaultValue": null,
+        "owner": "isolated DSH launcher",
+        "source": "process environment",
+        "persistence": "invocation",
+        "sensitivity": "ordinary",
+        "pathBase": null,
+        "sharing": "device-local; never a shared library declaration",
+        "export": "not exported to shared AGENTS or config/project.json",
+        "restart": "next invocation; restart a long-running process to change its startup input",
+        "editing": "dedicated invocation only; not a generic settings-editor field",
+        "consumption": "wired",
+        "key": "env:EINZBERN_LOCAL_MODEL",
+        "kind": "environment",
+        "name": "EINZBERN_LOCAL_MODEL",
+        "semanticType": "string",
+        "validation": "Fixed placeholder local for the loopback model only. This is not authentication.",
+        "defaultDescription": "absent without a local model override",
+        "precedence": [
+          "launcher supplies local for loopback verification",
+          "absent"
+        ],
+        "scope": "combined DSH child",
+        "consumer": [
+          "packages/core/src/dsh-session-work.ts",
+          "packages/core/src/dsh-hooks.ts webBridge apiKeyEnv"
+        ],
+        "effect": "Supplies a dummy value to the local model adapter."
+      },
+      {
         "classification": "internal-transient",
         "visibility": "internal",
         "transport": "environment-string",
