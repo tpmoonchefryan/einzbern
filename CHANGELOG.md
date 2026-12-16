@@ -5,6 +5,12 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.10.1 (unreleased local candidate)
+
+Work lists distinguish completion from eligibility for closure. Targeted
+decisions require format 4. See the [backup and recovery steps](docs/releases/5.10.1.md)
+before testing this local build.
+
 ## 5.10.0
 
 Einzbern and Mana Orchestrate ship in lockstep at 5.10.0.

@@ -342,4 +342,4 @@ node $launcher doctor --project .
 
 ---
 
-[5.10.0 · Public Launch](/docs/wiki/Release-Notes-5.10.0.md) · [版本记录 v5.10.0](/CHANGELOG.md) · [安装向导](/docs/wiki/Install-Wizard.md) · [命令参考](/docs/wiki/CLI-Reference.md) · [排错](/SUPPORT.md) · [贡献](/CONTRIBUTING.md) · [安全报告](/SECURITY.md) · [Apache-2.0](/LICENSE)
+[5.10.0 · Public Launch](/docs/wiki/Release-Notes-5.10.0.md) · [版本记录 v5.10.1](/CHANGELOG.md) · [安装向导](/docs/wiki/Install-Wizard.md) · [命令参考](/docs/wiki/CLI-Reference.md) · [排错](/SUPPORT.md) · [贡献](/CONTRIBUTING.md) · [安全报告](/SECURITY.md) · [Apache-2.0](/LICENSE)
