@@ -277,3 +277,23 @@ leaves the previous file and a `.tmp-*` sibling, which every reader skips.
 
 Paths inside a library are short, relative and lowercase; segment names are lowercase
 hexadecimal; text is LF only; nothing depends on permission bits.
+
+### Local retirement rehearsal
+
+`previewMaintenance(root)` checks stream history read-only and reports the missing
+write controls. For a cold, unretired snapshot only, use
+`createIsolatedMaintenance(sourceRoot, privateParent, home)` with a dedicated
+offline local Linux directory and a fresh synthetic operator home, both 0700.
+The operator must have no stream in the snapshot. Keep the entire session off
+sync and under a trusted UID with no other writers. Directory permissions do
+not exclude another process running as that UID. The copy has no shared writer
+access by construction. This says nothing about live devices or their grants.
+
+Inspect `await session.preview()`, select an exact returned object and pass it
+to `await session.retire(plan)`. The existing retirement lock and two receipt
+locations apply. Each action rechecks the cold tree, allowing only exact
+rehearsal receipts. To resume before upgrading, call
+`openIsolatedMaintenance(session.root, home)` and preview again. Preserve both
+private controls and the operator home for subsequent receipt validation.
+The `isolated-copy/` namespace binds receipts to that directory and device.
+Moving the copy invalidates them. Rehearse rollback from the untouched source.
