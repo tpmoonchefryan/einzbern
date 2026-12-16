@@ -2153,7 +2153,7 @@
     "packages/core/src/dot-schedule-state.ts": "c0344538bc50b5713499cc81a52c076c1cdd07a37df291f5aa5c1e0ddbd8ac61",
     "packages/core/src/dsh-hooks.ts": "35cd2b05a32c1959391defe351595b3b7f7346a4ccf31e151a00f346fc15cad7",
     "packages/core/src/dsh-plugin.ts": "21633d7b3bb25416a6a35f8f0497b3dfc1162efe0edb715de9e8728186aa4ec6",
-    "packages/core/src/dsh-session-work.ts": "8a900c0ff47b892d073358c0330f9a614f3d002badac20223bb6f572428ad457",
+    "packages/core/src/dsh-session-work.ts": "67da4233eaf940ae1bb54fcd8d9f7c5098998c2d16d7d8420adc5efd45d06b29",
     "packages/core/src/effort.ts": "5438f82150c47f9f7dc15e2a46d9adb5256943092fb2f263ea73816d61f200b4",
     "packages/core/src/engine-home.ts": "c1c9dc93c0b23c8642350c52335588e48c0ecd57b08d600c202a6d1e189f993c",
     "packages/core/src/engine-model-policy.ts": "cd491a94f7034bd13dd544ed8cd50cd7e9392c5ecc08f4c4d1201ab22c76b3b0",

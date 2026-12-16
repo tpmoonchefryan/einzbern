@@ -279,7 +279,7 @@ async function main(): Promise<void> {
         nextCheck = performance.now() + 1000;
         const state = lstatSync(join(home, ".dsh/profiles/web/einzbern-bridge.off"), { throwIfNoEntry: false })
           ? "PAUSED" : !launcherReady()
-            ? "LAUNCHER MISSING OR INVALID: recall unavailable; sidebar authorization unchanged"
+            ? "LAUNCHER MISSING OR INVALID: delivery unknown and may continue. Create einzbern-bridge.off in the web profile to pause. Check new hook log entries; sidebar authorization unchanged"
             : "CONFIGURED: verify delivery in the hook log";
         if (state !== bridgeState) console.log("OFFICIAL BRIDGE", state);
         bridgeState = state;
