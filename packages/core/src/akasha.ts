@@ -652,6 +652,16 @@ export async function appendStreamEvents(
   events: readonly EventRecord[],
   options: AppendOptions = {},
 ): Promise<StreamManifest> {
+  return (await appendStreamEventsWithFloor(library, manifest, events, options)).stream;
+}
+
+// A synced stream can precede its root. Report the root floor used for this write.
+export async function appendStreamEventsWithFloor(
+  library: Library,
+  manifest: StreamManifest,
+  events: readonly EventRecord[],
+  options: AppendOptions = {},
+): Promise<{ stream: StreamManifest; minEngineVersion: string }> {
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
@@ -733,7 +743,7 @@ export async function appendStreamEvents(
     formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
   });
   await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
-  return next;
+  return { stream: next, minEngineVersion: library.manifest.minEngineVersion };
 }
 
 /**

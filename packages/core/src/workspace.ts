@@ -62,7 +62,7 @@ import type {
 } from "../../protocol/src/index.js";
 import { assertDistinctRootShape, rootPortableIdentity } from "./root-identity.js";
 import { FileLockError } from "./file-lock.js";
-import { AKASHA_SEGMENT_BYTES_DEFAULT, appendStreamEvents, emptyStreamManifest, listStreamDevices, readAllStreams, readStreamManifest, streamEventId, withLibraryWriteLock } from "./akasha.js";
+import { AKASHA_SEGMENT_BYTES_DEFAULT, appendStreamEventsWithFloor, emptyStreamManifest, listStreamDevices, readAllStreams, readStreamManifest, streamEventId, withLibraryWriteLock } from "./akasha.js";
 import type { LibraryRead, LibraryReadOptions, MergedEvent, StreamManifest } from "./akasha.js";
 import {
   CACHE_VIEWS_SCHEMA_VERSION,
@@ -4216,7 +4216,7 @@ async function buildAppend(
 async function commitAppend(prepared: PreparedAppend, options: WorkspaceMutationOptions): Promise<WorkspaceState> {
   const { library, deviceId, state, own, appended, current } = prepared;
   crash("before-write", options.crashAt);
-  const committed = await appendStreamEvents(library, own, appended, { segmentBytes: segmentBytesForState(current) });
+  const { stream: committed, minEngineVersion } = await appendStreamEventsWithFloor(library, own, appended, { segmentBytes: segmentBytesForState(current) });
   crash("after-event-commit", options.crashAt);
   appendRecorder.getStore()?.push(...appended);
   const streams = [...(state.library?.streams ?? []).filter((stream) => stream.deviceId !== deviceId), streamHead(committed)]
@@ -4227,7 +4227,7 @@ async function commitAppend(prepared: PreparedAppend, options: WorkspaceMutation
     headEventHash: library.manifest.consolidation === undefined ? libraryHeadDigest(streams) : canonicalSha256({ schemaVersion: "einzbern.shared-head.v1", provenance: library.manifest.consolidation.sha256, head: libraryHeadDigest(streams) }),
     library: {
       ...state.library,
-      ...(committed.formatVersion >= 4 && library.manifest.formatVersion < 4 ? { minEngineVersion: FRAMEWORK_VERSION } : {}),
+      minEngineVersion,
       libraryRoot: library.root,
       versionVector: { ...(state.library?.versionVector ?? {}), [deviceId]: committed.sequence },
       streams,

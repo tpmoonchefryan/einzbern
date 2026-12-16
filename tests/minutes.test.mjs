@@ -269,7 +269,10 @@ test("STORY-827: a format-3 library stays compatible until a decision targets an
     assert.equal((await appendStreamEvents(library, fresh, events)).formatVersion, 4);
   });
   await writeFile(join(copy, "manifest.json"), canonicalJson(legacy));
-  await recordMinutes(copy, { ...plain, externalKey: "DELAYED", occurredAt: at(6) });
+  const delayed = await recordMinutes(copy, { ...plain, externalKey: "DELAYED", occurredAt: at(6) });
   assert.equal((await readStreamManifest(copy, deviceA.deviceId)).formatVersion, 4);
-  assert.equal((await materializeWorkspaceFromGenesis(copy)).minutes.length, 3);
+  assert.equal(delayed.library.minEngineVersion, legacy.minEngineVersion);
+  assert.equal(delayed.minutes.length, 3);
+  assert.deepEqual(delayed, await materializeWorkspace(copy));
+  assert.deepEqual(delayed, await materializeWorkspaceFromGenesis(copy));
 });
