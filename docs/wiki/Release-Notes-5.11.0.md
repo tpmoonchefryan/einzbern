@@ -10,9 +10,11 @@
 
 ## 跨项目核对冻结决定
 
-普通查询不会自动发现治理来源。即使升级了客户端，没有逐条指定目标的旧决定仍由有权的来源方核实。不要在真实库试写或猜测目标。
+在已登记且能确定项目的代码仓开工时，运行 `recall --view candidates --query "当前任务" --at <UTC>`。即使本地结果为空或已满，也要检查 `governanceReview`。它最多列出三条同库明确指向本项目的有效决定引用和来源编号，不带标题或正文。引用只表示需要核对。先查证原文及例外，再判断当前任务是否受限，其他获准工作继续。此前的召回若缺少同一库头和目标的核对结果，不能替代这一步。
 
-同库核对时，在 `recall --view candidates` 中用 `--project-id` 指定目标，用 `--governance-project-id` 指定来源。查看 `governanceContext` 中的命中和 `scope-review` 引用。治理候选最多三条，增加 `--limit` 也不能解除这个上限。
+即使升级了客户端，没有逐条指定目标的旧决定仍由有权的来源方核实。不要在真实库试写或猜测目标。
+
+已知来源时也可以单独核对。在 `recall --view candidates` 中用 `--project-id` 指定目标，用 `--governance-project-id` 指定来源。查看 `governanceContext` 中的命中和 `scope-review` 引用。治理候选最多三条，增加 `--limit` 也不能解除这个上限。
 
 若出现 `GOVERNANCE_INCOMPLETE`、库头过期、来源未知或同步未确认，只暂停相关受限动作。由有权限的来源方按同一库头核对全部有效决定，仅交付适用于目标的单条引用。用 `recall-read` 指明 `--target-project-id`、`--governance-project-id`、`--head-event-hash` 和单个 `--refs` 逐条精读。不要转交整份纪要。查询为空、首屏列出三条或撤回限制均不能作为放行依据。
 

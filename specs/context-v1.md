@@ -208,6 +208,21 @@ publication or approval of source text.
 
 ### Scoped governance candidates and verification
 
+With a resolved project and the default valid-decision filter, ordinary
+`recall --view candidates` reports `governanceReview` independently of local
+hits. This metadata names the target and up to three current decision references
+with source IDs. It contains no decision titles or bodies. Verify each at the
+returned head with the scoped read below. A reference does not establish that
+the task is restricted. Check the actual decision and its exceptions before
+taking the affected action. Continue unrelated authorized work.
+
+`NO_TARGETED_DECISIONS` covers only explicit same-library targets. Missing
+coverage or `GOVERNANCE_INCOMPLETE` requires source-side verification of the
+full applicable set at that head. Never infer legacy targets. Keep unscoped
+siblings and summaries private. These references do not consume the local
+candidate count or line budget. The explicit source query below still shares
+that budget with local candidates.
+
 Use `recall --workspace W --at UTC --view candidates --project-id TARGET --governance-project-id SOURCE --query Q`.
 Both project IDs must be explicit, distinct and live in W. Read `governanceContext` even if the local
 reason code indicates no strong hit. Local ranking and delivery run first. Up to three additional

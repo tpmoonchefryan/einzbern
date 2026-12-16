@@ -884,6 +884,37 @@ export function governanceIncomplete(state: WorkspaceState, source: ProjectRefer
   ) ?? false);
 }
 
+// Discovery is routing metadata, independent of ranking and the local hit budget.
+// Never include source-authored prose. One ledger pass covers all sources.
+export function governanceReview(state: WorkspaceState, targetProjectId: string): {
+  targetProjectId: string; references: { sourceProjectId: string; ref: string }[];
+  reasonCode: "GOVERNANCE_INCOMPLETE" | "GOVERNANCE_REVIEW_REQUIRED" | "NO_TARGETED_DECISIONS"; verify?: string;
+} {
+  const libraryId = state.metadata.workspaceId;
+  const target = { libraryId, projectId: targetProjectId };
+  const live = new Set(state.projects.filter(p => !p.tombstone).map(p => p.id));
+  const references: { sourceProjectId: string; ref: string }[] = [];
+  let incomplete = !live.has(targetProjectId) || governanceIncomplete(state, target, target);
+  if (!incomplete) {
+    for (const entry of decisionLedger(state).decisions.values()) {
+      if (entry.status !== "valid" || entry.projectId === targetProjectId ||
+          !entry.metadata?.targetProjects?.some(ref => ref.libraryId === libraryId && ref.projectId === targetProjectId)) continue;
+      const sourceProjectId = entry.projectId;
+      if (!live.has(sourceProjectId) || ambiguousProjects(state, { libraryId, projectId: sourceProjectId }, target)) {
+        incomplete = true;
+        continue;
+      }
+      if (references.length === 3) { incomplete = true; break; }
+      references.push({ sourceProjectId, ref: entry.decision });
+    }
+  }
+  return {
+    targetProjectId, references,
+    reasonCode: incomplete ? "GOVERNANCE_INCOMPLETE" : references.length ? "GOVERNANCE_REVIEW_REQUIRED" : "NO_TARGETED_DECISIONS",
+    ...(references.length ? { verify: "recall-read --target-project-id TARGET --governance-project-id SOURCE --head-event-hash HASH --refs REF --at UTC" } : {}),
+  };
+}
+
 // Resolve lifecycle declarations against the entire validated library before selecting a target.
 export function governanceDecisions(state: WorkspaceState, source: ProjectReference, target: ProjectReference): readonly { ref: string; title: string; text: string; status: "valid" }[] {
   assertGovernanceScope(state, source, target);

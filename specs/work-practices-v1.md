@@ -6,7 +6,11 @@ read when it still covers the same task, responsibility, library and project
 with current evidence. If information is missing, stale or uncertain, or the
 target changes, check the relevant source again. For discovery use
 `recall --view candidates --query "<task>" --at <UTC>` in the applicable
-scope. Expand only needed references with `recall-read --refs <refs> --at <UTC>`.
+scope. In a registered project check `governanceReview` even when local hits
+fill the limit or none match. A previous read without current target coverage
+cannot replace that check. Follow the scoped verification steps in
+[the context contract](context-v1.md) for each listed decision.
+Expand only needed references with `recall-read --refs <refs> --at <UTC>`.
 
 Record a settled standalone decision directly with `minutes-record` and
 verify its readback. No work item is required for that decision. For larger

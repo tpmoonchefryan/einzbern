@@ -12,7 +12,7 @@ import { readRuntimeKnowledgeLanguagePolicy, resolveQueryLanguage } from "../../
 import type { KnowledgeQueryLanguageAnswer } from "../../core/src/knowledge-language.js";
 import { RECALL_DEFAULT_LIMIT, RECALL_DEFAULT_TAU, preparePersistentRecall, recallDocuments, recallPersistent } from "../../core/src/recall.js";
 import type { RecallHit, RecallResult } from "../../core/src/recall.js";
-import { governanceCandidates, formatRecallCandidateLine, formatRecallLine, readRecallCards, recallCandidateEntries, recallContextEntries, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "../../core/src/recall-inputs.js";
+import { governanceCandidates, governanceReview, formatRecallCandidateLine, formatRecallLine, readRecallCards, recallCandidateEntries, recallContextEntries, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "../../core/src/recall-inputs.js";
 import type { RecallCardRead, RecallCardStoreRead, RecallUserCrestDegraded } from "../../core/src/recall-inputs.js";
 import type { DecisionStatusFilter } from "../../core/src/minutes.js";
 import type { KnowledgeStatusFilter } from "../../core/src/knowledge-core.js";
@@ -168,7 +168,8 @@ async function runRecallValues(values: Readonly<Record<string, string>>, io: Cli
     io.write(canonicalJson({
       schemaVersion: "tcrn.recall-candidates.v1", reasonCode: result.reasonCode, ...source,
       perPromptBytes, context,
-      ...(governance === undefined ? {} : governanceCandidates(
+      ...(governance === undefined ? (values["project-id"] && decisions === "valid"
+        ? { governanceReview: governanceReview(authorityState, values["project-id"]) } : {}) : governanceCandidates(
         authorityState, governance, values["project-id"]!, query, Math.min(3, Number(values.limit ?? RECALL_DEFAULT_LIMIT) - context.length),
         Math.min(800, perPromptBytes - Buffer.byteLength(context.join("\n")) - (context.length ? 1 : 0)), result.tau,
       )),

@@ -10,7 +10,11 @@ completed work from work eligible for closure. Governance queries can
 select a source, target and event head. A decision may apply to selected
 projects. Withdrawing a restriction grants no permission to publish.
 
-Ordinary queries do not discover governance sources. Older decisions
+In a registered project, ordinary candidate queries identify decisions
+explicitly targeted to that project in the same library. Check
+`governanceReview` even if all local slots are full or nothing matches.
+Verify the listed references individually before deciding whether they
+restrict the task. Continue unrelated authorized work. Older decisions
 without explicit targets stay with their source. Governance results
 contain at most three candidates. If scope is incomplete, stale or
 unknown, or synchronization is unconfirmed, hold the affected action.

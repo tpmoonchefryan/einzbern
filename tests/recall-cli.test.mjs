@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { governanceCandidates, governanceDecisions, governanceWorkCandidates, governanceWorkInputs } from "../dist/build/packages/core/src/recall-inputs.js";
+import { governanceCandidates, governanceDecisions, governanceReview, governanceWorkCandidates, governanceWorkInputs } from "../dist/build/packages/core/src/recall-inputs.js";
 import { COMMAND_CATALOG, runCli } from "../dist/build/packages/cli/src/index.js";
 import { HOST_HOOK_EVENTS } from "../dist/build/packages/core/src/host-hooks.js";
 import {
@@ -362,6 +362,7 @@ test("STORY-817 governance preserves local candidates and verifies one current t
     assert.deepEqual(governanceWorkInputs(merged, from, to), []);
     assert.deepEqual(governanceWorkCandidates(merged, from, to, "Quokka", 3, 800), []);
     assert.deepEqual(governanceDecisions(merged, from, to), []);
+    assert.deepEqual(governanceReview(merged, target), { targetProjectId: target, references: [], reasonCode: "GOVERNANCE_INCOMPLETE" });
     assert.deepEqual(candidates(merged, "Quokka", 800), { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" });
   }
   const local = ["--project-id", target, "--view", "candidates", "--tau", "0"];
@@ -379,6 +380,13 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   assert.deepEqual(result.context, (await recallCli(workspace, query, local)).context);
   assert.ok(result.context.length);
   assert.deepEqual(result.governanceContext, [source + " · Release quarantine · " + id + "#D2"]);
+  for (const prompt of [query, "Unrelated typography", "继续发布"]) {
+    const discovery = await recallCli(workspace, prompt, ["--view", "candidates", "--project-id", target, "--limit", "1"]);
+    assert.equal(discovery.governanceReview.reasonCode, "GOVERNANCE_REVIEW_REQUIRED");
+    assert.equal(discovery.governanceReview.targetProjectId, target);
+    assert.deepEqual(discovery.governanceReview.references, [{ sourceProjectId: source, ref: id + "#D2" }]);
+    assert.doesNotMatch(JSON.stringify(discovery), /hidden|private meeting|Pause distribution|Release quarantine/);
+  }
   const full = await recallCli(workspace, query, [...scoped, "--limit", "1"]);
   assert.deepEqual(full.governanceContext, []);
   assert.equal(full.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
@@ -411,8 +419,13 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   assert.equal((await read(2, after.headEventHash)).decision, null);
   assert.deepEqual((await recallCli(workspace, query, scoped)).governanceContext, []);
 
+  assert.equal((await recallCli(workspace, query, local)).governanceReview.reasonCode, "NO_TARGETED_DECISIONS");
+
   await recordMinutes(workspace, { ...base, occurredAt: at(14), externalKey: "GOV-4",
     decisions: ["One", "Two", "Three", "Four"], decisionMetadata: Array(4).fill(freeze) });
+  const pending = (await recallCli(workspace, query, local)).governanceReview;
+  assert.equal(pending.references.length, 3);
+  assert.equal(pending.reasonCode, "GOVERNANCE_INCOMPLETE");
   const overflow = await recallCli(workspace, "继续发布", [...scoped, "--limit", "8"]);
   assert.equal(overflow.governanceContext.length, 3);
   assert.equal(overflow.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
@@ -428,8 +441,31 @@ test("STORY-817 governance preserves local candidates and verifies one current t
         declarations: { supersedes: [], withdraws: [id + "#D99"], coexists: [] } } } }
       : event));
   const incomplete = await recallCli(workspace, query, scoped);
+  const review = (await recallCli(workspace, query, local)).governanceReview;
+  assert.equal(review.reasonCode, "GOVERNANCE_INCOMPLETE");
+  assert.deepEqual(review.references, []);
   assert.deepEqual(incomplete.context, (await recallCli(workspace, query, local)).context);
   assert.deepEqual(incomplete.governanceContext, []);
   assert.equal(incomplete.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
   assert.equal((await read(2, incomplete.headEventHash)).reasonCode, "GOVERNANCE_INCOMPLETE");
+});
+
+test("ordinary project discovery covers distinct sources without disclosing their text", async context => {
+  const workspace = await library(context);
+  const refs = [];
+  for (const key of ["BOARD", "REVIEW"]) {
+    const state = await createProject(workspace, { occurredAt: at(9), externalKey: key, name: key });
+    const sourceProjectId = state.projects.find(p => p.externalKey === key).id;
+    const projectId = state.projects.find(p => !["BOARD", "REVIEW"].includes(p.externalKey)).id;
+    const target = { libraryId: state.metadata.workspaceId, projectId };
+    const written = await recordMinutes(workspace, {
+      occurredAt: at(10), externalKey: key + "-1", projectId: sourceProjectId,
+      title: "private", summary: "private", decidedBy: [], linkedWorkIds: [],
+      decisions: ["sensitive"], decisionMetadata: [{ title: "private", tags: [], targetProjects: [target] }],
+    });
+    refs.push({ sourceProjectId, ref: written.minutes.find(m => m.externalKey === key + "-1").id + "#D1" });
+    const answer = await recallCli(workspace, "unrelated layout", ["--view", "candidates", "--project-id", projectId, "--limit", "1"]);
+    assert.deepEqual(new Set(answer.governanceReview.references), new Set(refs));
+    assert.doesNotMatch(JSON.stringify(answer.governanceReview), /sensitive|private/);
+  }
 });
