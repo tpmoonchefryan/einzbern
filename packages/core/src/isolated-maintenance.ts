@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, cp, lstat, mkdtemp, readdir, readFile, realpath, statfs, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { chmod, cp, lstat, mkdtemp, readdir, readFile, realpath, statfs, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { canonicalJson } from "../../protocol/src/index.js";
 import { readAllStreams, retireStreamDevice, streamDirectory } from "./akasha.js";
 import type { DeviceRetirement } from "./akasha.js";
+import { ATOMIC_TEMPORARY_PREFIX } from "./atomic-file.js";
 import { readDevice } from "./device-identity.js";
 import { openLibrary } from "./ether-library.js";
 
@@ -50,7 +51,7 @@ async function privateDirectory(path: string): Promise<string[]> {
 }
 
 // Only this session's exact additive receipts may differ from the cold snapshot.
-async function inventory(root: string, receipts = new Map<string, string>()): Promise<string> {
+async function inventory(root: string, receipts = new Map<string, Buffer>(), staged = new Map<string, string>()): Promise<string> {
   const entries: string[][] = [];
   const device = (await lstat(root)).dev;
   async function visit(path: string): Promise<void> {
@@ -61,9 +62,15 @@ async function inventory(root: string, receipts = new Map<string, string>()): Pr
       for (const name of (await readdir(path)).sort()) await visit(join(path, name));
     } else {
       requireIsolation(info.isFile() && info.nlink === 1);
-      const hash = digest(await readFile(path));
-      if (receipts.has(path)) requireIsolation(hash === receipts.get(path));
-      else entries.push([relative(root, path), hash]);
+      const bytes = await readFile(path);
+      const name = basename(path);
+      const temporary = name.startsWith(ATOMIC_TEMPORARY_PREFIX) && /-[a-f0-9]{12}$/u.test(name);
+      const target = temporary ? join(dirname(path), name.slice(ATOMIC_TEMPORARY_PREFIX.length, -13)) : path;
+      const expected = receipts.get(target);
+      if (expected) {
+        requireIsolation(bytes.equals(expected));
+        if (temporary) staged.set(path, target);
+      } else entries.push([relative(root, path), digest(bytes)]);
     }
   }
   await visit(root);
@@ -107,15 +114,16 @@ export async function openIsolatedMaintenance(root: string, home: string): Promi
   }
   const bytes = await evidence();
   const { scope, snapshot, nonce, at } = JSON.parse(bytes);
-  const receipts = new Map<string, string>();
-  async function verify(): Promise<void> {
+  const receipts = new Map<string, Buffer>();
+  async function verify(staged?: Map<string, string>): Promise<void> {
     requireIsolation(bytes === await evidence() && canonicalJson(await binding(root, home)) === canonicalJson(scope)
       && bytes === canonicalJson({ scope, snapshot, nonce, at }) && typeof nonce === "string" && nonce.length === 36);
-    requireIsolation(await inventory(root, receipts) === snapshot);
+    requireIsolation(await inventory(root, receipts, staged) === snapshot);
   }
   requireIsolation(canonicalJson(await binding(root, home)) === canonicalJson(scope));
   const library = await openLibrary(root);
   const { streams } = await readAllStreams(root);
+  const targets = (id: string) => [join(streamDirectory(root, id), "retirement.json"), join(root, `retired-${id}.json`)];
   const plans = streams.map(({ deviceId, manifest, events }) => {
     requireIsolation(manifest && deviceId !== scope.operator);
     const manifestDigest = digest(canonicalJson(manifest));
@@ -124,8 +132,8 @@ export async function openIsolatedMaintenance(root: string, home: string): Promi
       retiredAt: at, writeAccessRevoked: true,
       evidenceRef: "isolated-copy/" + digest(canonicalJson([bytes, deviceId, manifestDigest])),
     });
-    for (const target of [join(streamDirectory(root, deviceId), "retirement.json"), join(root, `retired-${deviceId}.json`)]) {
-      receipts.set(target, digest(canonicalJson(receipt)));
+    for (const target of targets(deviceId)) {
+      receipts.set(target, Buffer.from(canonicalJson(receipt)));
     }
     return Object.freeze({ deviceId, manifestDigest, events: events.length, missing: Object.freeze([] as string[]), receipt });
   });
@@ -143,6 +151,13 @@ export async function openIsolatedMaintenance(root: string, home: string): Promi
         await verify();
         return canonicalJson(proof) === canonicalJson(plan.receipt);
       }, { home });
+      // A staged file never counts as a committed receipt. Only discard this
+      // device's verified leftovers after Akasha has completed both writes.
+      const staged = new Map<string, string>();
+      await verify(staged);
+      const committed = targets(plan.deviceId);
+      for (const path of committed) requireIsolation((await readFile(path)).equals(Buffer.from(canonicalJson(plan.receipt))));
+      for (const [path, target] of staged) if (committed.includes(target)) await unlink(path);
     },
   });
 }

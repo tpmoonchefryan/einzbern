@@ -297,3 +297,12 @@ rehearsal receipts. To resume before upgrading, call
 private controls and the operator home for subsequent receipt validation.
 The `isolated-copy/` namespace binds receipts to that directory and device.
 Moving the copy invalidates them. Rehearse rollback from the untouched source.
+
+After interruption keep writers stopped and reopen at the same path. Match
+the new preview against the original receipt and retry that item, even if one
+or both final files exist. Preview is read-only. Its missing controls do not
+indicate commit progress. Only a single-link regular file beside its intended
+receipt named `.tmp-<receipt filename>-<12 lowercase hex digits>` with the
+exact planned bytes qualifies as staging. It cannot satisfy either commit.
+Retry verifies both final copies before removing that item's matching staging.
+Preserve unexpected files for investigation and stop on any mismatch.

@@ -2,7 +2,7 @@
 import "./helpers/device-home.mjs";
 import { verifyIsolatedReceipt } from "../dist/build/packages/core/src/isolated-maintenance.js";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { link, readFile, readdir, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -74,4 +74,82 @@ test("private recovery scope is checked again on every action", async context =>
   assert.deepEqual(await previewMaintenance(library.root), original);
   await writeFile(join(a.root, "changed"), "changed");
   await assert.rejects(resumed.retire(retry));
+});
+
+import { spawnSync } from "node:child_process";
+import { dirname } from "node:path";
+import { streamDirectory } from "../dist/build/packages/core/src/akasha.js";
+
+const maintenance = new URL("../dist/build/packages/core/src/isolated-maintenance.js", import.meta.url);
+const interrupt = `
+  import fs from "node:fs/promises";
+  import { syncBuiltinESMExports } from "node:module";
+  const [root, home, target, phase] = process.argv.slice(1);
+  const rename = fs.rename;
+  fs.rename = async (from, to) => {
+    if (to === target && phase === "before") process.exit(71);
+    await rename(from, to);
+    if (to === target) process.exit(72);
+  };
+  syncBuiltinESMExports();
+  const { openIsolatedMaintenance } = await import(${JSON.stringify(maintenance.href)});
+  const session = await openIsolatedMaintenance(root, home);
+  await session.retire((await session.preview())[1]);
+`;
+
+test("resume a partial batch on either side of both receipt renames", async context => {
+  const { base, library } = await twoDevices(context);
+  const home = join(base, "operator");
+  await writeDevice(home, { deviceId: "c".repeat(32), displayName: "operator" });
+  const history = await previewMaintenance(library.root);
+  for (const index of [0, 1]) for (const phase of ["before", "after"]) {
+    const session = await createIsolatedMaintenance(library.root, base, home);
+    const { root } = session;
+    const [first, second] = await session.preview();
+    await session.retire(first);
+    const paths = [join(streamDirectory(root, second.deviceId), "retirement.json"), join(root, `retired-${second.deviceId}.json`)];
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", interrupt, root, home, paths[index], phase], { encoding: "utf8" });
+    assert.equal(child.status, phase === "before" ? 71 : 72, child.stderr);
+    const bytes = canonicalJson(second.receipt);
+    for (const [i, path] of paths.entries()) {
+      if (i < index || (i === index && phase === "after")) assert.equal(await readFile(path, "utf8"), bytes);
+      else await assert.rejects(readFile(path), { code: "ENOENT" });
+    }
+    const dir = dirname(paths[index]);
+    const temps = async () => (await readdir(dir)).filter(name => name.startsWith(".tmp-"));
+    assert.equal((await temps()).length, phase === "before" ? 1 : 0);
+    if (phase === "before") {
+      const staged = join(dir, (await temps())[0]);
+      assert.equal(await readFile(staged, "utf8"), bytes);
+      const reject = async () => assert.rejects(openIsolatedMaintenance(root, home), /isolated maintenance evidence/);
+      await writeFile(staged, bytes + " ");
+      await reject();
+      assert.equal(await readFile(staged, "utf8"), bytes + " ");
+      await writeFile(staged, bytes);
+      const extra = staged + "x";
+      await writeFile(extra, bytes);
+      await reject();
+      await rm(extra);
+      const alias = join(base, "alias");
+      await link(staged, alias);
+      await reject();
+      await rm(alias);
+      const other = await createIsolatedMaintenance(library.root, base, home);
+      await writeFile(staged, canonicalJson((await other.preview())[1].receipt));
+      await reject();
+      await writeFile(staged, bytes);
+    }
+    const resumed = await openIsolatedMaintenance(root, home);
+    const [done, retry] = await resumed.preview();
+    assert.deepEqual(retry, second);
+    await resumed.retire(done);
+    assert.equal((await temps()).length, phase === "before" ? 1 : 0);
+    await resumed.retire(retry);
+    assert.deepEqual(await temps(), []);
+    for (const path of paths) assert.equal(await readFile(path, "utf8"), bytes);
+    const again = await openIsolatedMaintenance(root, home);
+    await again.retire((await again.preview())[1]);
+    assert.deepEqual(await previewMaintenance(root), history);
+  }
+  assert.deepEqual(await previewMaintenance(library.root), history);
 });

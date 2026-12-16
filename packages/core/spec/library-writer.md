@@ -18,3 +18,16 @@ binding with home equal to its own EINZBERN_HOME. Remove the enrollment option a
 the first successful append. Never copy device files. This explicit selection assumes
 a trusted invoking process and existing filesystem authorization. It does not confer
 filesystem permissions or independently establish the operator's authority.
+
+Explicitly bound appends check the target device and current manifest under
+the bound library lock. A direct append acquires that lock when needed.
+During enrollment a local .pending file beside the lock records the proposed
+first manifest digest before the stream directory is created. Keep that home,
+library, binding and all request inputs including timestamp and segment settings
+unchanged after interruption. Check for an already committed event first.
+If the manifest is absent, retry the identical command with enrollment enabled.
+Recovery verifies the proposed digest and existing segment and temporary manifest
+bytes before creating any missing segments. A changed clock or request, partial
+bytes, unknown files or either retirement marker require investigation. Preserve
+the evidence and stop. Never delete a stream or fabricate a pending file.
+After commit verify the event and remove the enrollment option.

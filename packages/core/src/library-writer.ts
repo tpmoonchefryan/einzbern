@@ -2,6 +2,7 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeviceId } from "../../protocol/src/index.js";
+import { hasPending, pendingPath } from "./first-write.js";
 import { deviceHome } from "./device-home.js";
 import { DeviceIdentityError, readDevice, readOrCreateDevice } from "./device-identity.js";
 import type { DeviceIdentity } from "./device-identity.js";
@@ -42,7 +43,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 export async function requireLibraryWriter(
-  root: string, libraryId: string, crestHeads: readonly { readonly deviceId: string }[] = [],
+  root: string, libraryId: string, crestHeads: readonly { readonly deviceId: string }[] = [], allowPending = false,
 ): Promise<DeviceIdentity> {
   const { home, device, enroll } = await libraryWriter(root, libraryId);
   const chain = await streams(join(root, "akasha"));
@@ -54,7 +55,7 @@ export async function requireLibraryWriter(
       if (!(await lstat(directory)).isDirectory()) refuse();
       const { readStreamManifest } = await import("./akasha.js");
       const manifest = await readStreamManifest(root, id);
-      if (!manifest) refuse();
+      if (!manifest && !(allowPending && enroll && await hasPending(await pendingPath(root, libraryId, home, id)))) refuse();
       return device;
     }
     if (enroll || crestHeads.some(head => head.deviceId === id)) return device;

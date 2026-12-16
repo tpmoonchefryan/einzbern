@@ -48,7 +48,9 @@ import {
 import type { EventRecord, JsonValue } from "../../protocol/src/index.js";
 import { writeFileAtomic, isAtomicTemporaryName } from "./atomic-file.js";
 import { ensureDeviceDirectory, lockPath } from "./device-home.js";
-import { libraryWriter } from "./library-writer.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { pendingPath, prepareFirstWrite } from "./first-write.js";
+import { libraryWriter, requireLibraryWriter } from "./library-writer.js";
 import { verifyIsolatedReceipt } from "./isolated-maintenance.js";
 import type { DeviceIdentity } from "./device-identity.js";
 import type { Library, LibraryManifest } from "./ether-library.js";
@@ -642,8 +644,14 @@ export async function withLibraryWriteLock<T>(library: Library, operation: () =>
   const { home } = await libraryWriter(library.root, library.manifest.libraryId, options.home);
   const path = lockPath(library.manifest.libraryId, home);
   await ensureDeviceDirectory(dirname(path));
-  return withFileLock(path, operation, options);
+  return withFileLock(path, async () => {
+    const held = { path, active: true };
+    try { return await heldLock.run(held, operation); }
+    finally { held.active = false; }
+  }, options);
 }
+
+const heldLock = new AsyncLocalStorage<{ path: string; active: boolean }>();
 
 export interface AppendOptions {
   readonly home?: string;
@@ -703,7 +711,7 @@ export function buildStreamEvents(manifest: StreamManifest, drafts: readonly Eve
   return events;
 }
 
-async function durableWrite(path: string, bytes: string, flags: "a" | "w"): Promise<void> {
+async function durableWrite(path: string, bytes: string, flags: "a" | "w" | "wx"): Promise<void> {
   const handle = await open(path, flags);
   try {
     await handle.writeFile(bytes, "utf8");
@@ -757,6 +765,22 @@ export async function appendStreamEventsWithFloor(
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
+  let intent: string | undefined;
+  if (process.env.EINZBERN_LIBRARY_WRITER !== undefined) {
+    library = await openLibrary(library.root);
+    const { root, manifest: { libraryId } } = library;
+    const { home, device, enroll } = await libraryWriter(root, libraryId);
+    if (!device || device.deviceId !== manifest.deviceId) fail("AKASHA_INPUT_INVALID", "bound writer differs from stream");
+    const held = heldLock.getStore();
+    if (!held?.active) return withLibraryWriteLock(library, () => appendStreamEventsWithFloor(library, manifest, events, options), options);
+    if (held.path !== lockPath(libraryId, home)) fail("AKASHA_INPUT_INVALID", "wrong library writer lock");
+    await requireLibraryWriter(root, libraryId, [], true);
+    const current = await readStreamManifest(root, device.deviceId);
+    if (canonicalJson(current ?? emptyStreamManifest(library, device)) !== canonicalJson(manifest)) {
+      fail("AKASHA_INPUT_INVALID", "stale or foreign stream manifest");
+    }
+    if (!current && enroll) intent = await pendingPath(root, libraryId, home, device.deviceId);
+  }
   if ((await retirementCopies(library.root, manifest.deviceId)).some(copy => copy !== null)) {
     fail("AKASHA_INPUT_INVALID", "retired device must reconnect with a new identity");
   }
@@ -784,10 +808,10 @@ export async function appendStreamEventsWithFloor(
     await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
     library = { ...library, manifest: upgraded };
   }
-  await mkdir(directory, { recursive: true });
+  if (!intent) await mkdir(directory, { recursive: true });
   if (library.manifest.formatVersion >= 4 && manifest.formatVersion < 4) {
     manifest = { ...manifest, formatVersion: library.manifest.formatVersion, engineVersion: FRAMEWORK_VERSION };
-    await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+    if (!intent) await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
   }
   const segments = [...manifest.segments];
   const last = segments.at(-1);
@@ -809,10 +833,24 @@ export async function appendStreamEventsWithFloor(
     active = { ...active, lastSequence: event.sequence, bytes: active.bytes + lineBytes };
     segments[segments.length - 1] = active;
   }
+  const head = events.at(-1) as EventRecord;
+  const nextManifest = (committed: StreamSegment[]): StreamManifest => Object.freeze({
+    ...manifest,
+    sequence: head.sequence,
+    headEventHash: head.eventHash,
+    clockHighWater: eventClock(head),
+    segments: Object.freeze(committed),
+    engineVersion: FRAMEWORK_VERSION,
+    formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
+  });
+  const first = intent ? await prepareFirstWrite(intent, directory, canonicalJson(nextManifest(
+    segments.map(segment => ({ ...segment, sha256: sha256(Buffer.from(appended.get(segment.name)!)) })),
+  )), appended) : undefined;
   // A fresh segment is written whole (replacing any uncommitted file of that name); the
   // active one is appended to.
   for (const [name, bytes] of appended) {
-    await durableWrite(join(directory, name), bytes, fresh.has(name) ? "w" : "a");
+    if (first?.complete.has(name)) continue;
+    await durableWrite(join(directory, name), bytes, first ? "wx" : fresh.has(name) ? "w" : "a");
   }
   const committed: StreamSegment[] = [];
   for (const segment of segments) {
@@ -827,17 +865,9 @@ export async function appendStreamEventsWithFloor(
   if (options.crashAt === "after-segment-write") {
     fail("AKASHA_WRITE_INTERRUPTED", "interrupted after the segment write, before the manifest", { deviceId: manifest.deviceId });
   }
-  const head = events.at(-1) as EventRecord;
-  const next: StreamManifest = Object.freeze({
-    ...manifest,
-    sequence: head.sequence,
-    headEventHash: head.eventHash,
-    clockHighWater: eventClock(head),
-    segments: Object.freeze(committed),
-    engineVersion: FRAMEWORK_VERSION,
-    formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
-  });
+  const next = nextManifest(committed);
   await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
+  await first?.finish();
   return { stream: next, minEngineVersion: library.manifest.minEngineVersion };
 }
 
