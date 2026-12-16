@@ -24,18 +24,30 @@ test("standalone DSH archive keeps native entry, transitive files and package-re
   const core = join(build, "packages/core/src");
   put(join(core, "dsh-session-work.js"), 'import { value } from "./child.js"; if (import.meta.main) console.log(value);');
   put(join(core, "child.js"), 'export const value = "native";');
-  put(join(core, "dsh-hooks.js"), 'export function maintainWebBridge(...args) { if (args[3]) throw Object.assign(new Error(), { code: "ENOENT" }); return JSON.stringify(args); }');
+  put(join(core, "dsh-hooks.js"), 'export function trustedWebHost(home, modules, action) { if (action !== "install" || process.env.REJECT) throw new Error("preflight rejected"); } export function maintainWebBridge(...args) { if (args[3]) throw Object.assign(new Error(), { code: "ENOENT" }); return JSON.stringify(args); }');
   put(join(build, "packages/core/data/dispatch-defaults.json"), "{}");
   await assert.rejects(packDsh(root, dir), /memory-executors/u);
   put(join(build, "scripts/lib/memory-executors.json"), "{}");
-  const archive = await packDsh(root, dir);
-  assert.equal((await packDsh(root, join(dir, "again"))).sha256, archive.sha256);
+  await assert.rejects(packDsh(root, dir), /--plugin/u);
+  const plugin = join(dir, "plugin");
+  put(join(plugin, "package.json"), '{"name":"dsh-mana-orchestrate","version":"0.2.0"}');
+  await assert.rejects(packDsh(root, dir, plugin), /version mismatch/u);
+  put(join(plugin, "package.json"), '{"name":"dsh-mana-orchestrate","version":"0.3.0"}');
+  await assert.rejects(packDsh(root, dir, plugin), /index.js/u);
+  const files = ["lib/index.js", "lib/client.js", "cordis.patch.yml"];
+  for (const file of files) put(join(plugin, file), file);
+  const archive = await packDsh(root, dir, plugin);
+  assert.equal((await packDsh(root, join(dir, "again"), plugin)).sha256, archive.sha256);
   rmSync(root, { recursive: true });
   execFileSync("tar", ["-xzf", archive.path, "-C", dir]);
   const installed = join(dir, "einzbern-dsh-1.2.3");
   const manifest = JSON.parse(readFileSync(join(installed, "manifest.json")));
   for (const file of manifest.files) {
     assert.equal(createHash("sha256").update(readFileSync(join(installed, file.path))).digest("hex"), file.sha256);
+  }
+  const lock = JSON.parse(readFileSync(join(installed, "plugin-lock.json")));
+  for (const file of ["package.json", ...files]) {
+    assert.equal(lock[file], createHash("sha256").update(readFileSync(join(plugin, file))).digest("hex"));
   }
   const env = { HOME: dir };
   const run = (key, ...args) => spawnSync(process.execPath, [join(installed, manifest.entries[key]), ...args], {
@@ -45,6 +57,10 @@ test("standalone DSH archive keeps native entry, transitive files and package-re
   for (const action of ["install", "remove"]) {
     assert.deepEqual(JSON.parse(run("maintenance", action).stdout), [action, dir, join(installed, "node_modules"), null]);
   }
+  env.REJECT = "yes";
+  assert.match(run("maintenance", "install").stderr, /preflight rejected/u);
+  assert.equal(run("maintenance", "remove").status, 0);
+  delete env.REJECT;
   env.EINZBERN_DSH_LOCAL_PORT = "4321";
   const missing = run("maintenance", "install");
   assert.equal(missing.status, 1);

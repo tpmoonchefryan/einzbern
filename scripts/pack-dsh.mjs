@@ -9,7 +9,7 @@ import { writeUstar } from "./lib/tar.mjs";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 
-export async function packDsh(root, out) {
+export async function packDsh(root, out, pluginDir) {
   const build = join(root, "dist/build");
   const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u.test(version)) throw new Error("Invalid engine version");
@@ -41,8 +41,22 @@ export async function packDsh(root, out) {
   for (const path of [entries.maintenance, "specs/dsh-install.md", "specs/dsh-session-work.md"]) {
     await include(root, path);
   }
-  const guide = "specs/dsh-session-work.md";
-  files.set(guide, Buffer.from(files.get(guide).toString().replaceAll("0.2.0", dependencies["dsh-mana-orchestrate"])));
+  if (!pluginDir) throw new Error("Expected --plugin verified-directory");
+  const lock = {};
+  for (const file of ["package.json", "lib/index.js", "lib/client.js", "cordis.patch.yml"]) {
+    const input = resolve(pluginDir, file);
+    if (await realpath(input) !== input) throw new Error("Unexpected plugin link");
+    const bytes = await readFile(input);
+    if (!bytes.length) throw new Error("Empty plugin file");
+    if (file === "package.json") {
+      const metadata = JSON.parse(bytes);
+      if (metadata.name !== "dsh-mana-orchestrate" || metadata.version !== dependencies[metadata.name]) {
+        throw new Error("Plugin version mismatch");
+      }
+    }
+    lock[file] = digest(bytes);
+  }
+  files.set("plugin-lock.json", json(lock));
   const engines = { node: "24.22.3" };
   files.set("package.json", json({ name: "einzbern-dsh", version, private: true, type: "module", engines, dependencies }));
   const records = [...files.keys()].sort().map((path) => ({ path, bytes: files.get(path) }));
@@ -60,6 +74,8 @@ export async function packDsh(root, out) {
 if (import.meta.main) {
   const root = resolve(import.meta.dirname, "..");
   const args = process.argv.slice(2);
-  if (args.length && (args.length !== 2 || args[0] !== "--out")) throw new Error("Expected [--out directory]");
-  console.log(JSON.stringify(await packDsh(root, resolve(args[1] ?? join(root, "dist/dsh")))));
+  if (args[0] !== "--plugin" || !args[1] || !(args.length === 2 || (args.length === 4 && args[2] === "--out"))) {
+    throw new Error("Expected --plugin verified-directory [--out directory]");
+  }
+  console.log(JSON.stringify(await packDsh(root, resolve(args[3] ?? join(root, "dist/dsh")), args[1])));
 }

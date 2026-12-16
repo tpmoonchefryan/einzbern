@@ -54,6 +54,9 @@ test("809: partial upgrade, repair, removal and rollback keep user patches and o
   assert.deepEqual(repaired.causes, []);
   assert.equal(repaired.profiles[0].version, "0.2.0");
   assert.deepEqual(await inspect(), repaired);
+  await active.declare("0.3.0");
+  await active.install("0.3.0");
+  assert.deepEqual((await inspect()).causes, []);
   await active.declare(undefined);
   await rm(active.bundle);
   const removed = await inspect();

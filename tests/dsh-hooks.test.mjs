@@ -97,7 +97,7 @@ test("dedicated web profile has one official bridge and a local stop switch", po
 
 test("web maintenance preserves originals and refuses unrelated edits", posix, async t => {
   const { maintainWebBridge } = await import("../packages/core/src/dsh-hooks.ts");
-  const { readFileSync, existsSync } = await import("node:fs");
+  const { readFileSync, existsSync, symlinkSync, unlinkSync } = await import("node:fs");
   const { deviceHome: home } = fixture(t);
   const profile = join(home, ".dsh/profiles/web");
   const patch = join(profile, "cordis.patch.yml");
@@ -108,6 +108,10 @@ test("web maintenance preserves originals and refuses unrelated edits", posix, a
   writeFileSync(join(home, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"), "");
   const change = action => maintainWebBridge(action, home, home);
   writeFileSync(patch, "[]\r\n");
+  symlinkSync(join(profile, "missing"), join(profile, "einzbern-hooks.json"));
+  assert.throws(() => change("install"), /clean dedicated/);
+  assert.equal(existsSync(join(profile, "einzbern-original.patch")), false);
+  unlinkSync(join(profile, "einzbern-hooks.json"));
   assert.equal(change("install"), "installed");
   const installed = readFileSync(patch);
   assert.equal(change("install"), "unchanged");
