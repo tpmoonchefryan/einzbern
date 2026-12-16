@@ -758,6 +758,137 @@ async function selectableTarget(base, coordinationLibraryId) {
   return { repo, library, reference: { libraryId, projectId } };
 }
 
+async function targetClosure(context) {
+  const fixture = await coordination(context);
+  const { base, library, story } = fixture;
+  const target = await selectableTarget(base, fixture.libraryId);
+  const involvedProjects = { state: "selected", targets: [target.reference] };
+  const selected = ["--involved-projects", JSON.stringify(involvedProjects)];
+  const configure = (args) => raw(["gates-config-set", "--workspace", target.library, "--project-id", target.reference.projectId, "--at", at(), "--name", "target-unit", ...args]);
+  const run = (...ids) => raw(["gates-run", "--workspace", library, "--release", "true", "--at", at(), "--work-id", ids.join(",")]);
+  const done = (id) => ["work-transition", "--workspace", library, "--at", at(), "--id", id, "--status", "done"];
+  const batch = async (...members) => {
+    const path = join(base, "closing-batch.json");
+    await writeFile(path, JSON.stringify({ schemaVersion: "tcrn.work-batch.v1", members }));
+    return ["work-batch", "--workspace", library, "--at", at(), "--from-file", path];
+  };
+  return { ...fixture, target, involvedProjects, selected, configure, run, done, batch, selectedStory: (key) => story(key, selected) };
+}
+
+test("involved gates: a green owner cannot close over a missing, red or stale target run", async (context) => {
+  const { library, projectId, target, story, selected, configure, gate, run, done, batch } = await targetClosure(context);
+  await gate("owner", [node, "-e", "process.exit(0)"]);
+  const id = await story("CO-CHECK", [...selected, "--gates", "owner"]);
+  const other = await story("CO-OTHER");
+  await configure(["--command", JSON.stringify([node, "-e", "process.exit(require('node:fs').existsSync('ready') ? 0 : 7)"])]);
+  const red = await run(id, other);
+  assert.equal(red.library[0].ok, true);
+  assert.equal(red.targets[0].run.gates[0].exitCode, 7);
+  const before = (await materializeWorkspace(library)).version;
+  for (const args of [done(id), await batch({ verb: "work-transition", id: other, status: "done" },
+    { verb: "work-annotate", id, involvedProjects: { state: "coordination-only", targets: [] } }, { verb: "work-transition", id, status: "done" })]) {
+    const error = await refusal(args);
+    assert.equal(error?.reasonCode, "WORK_DONE_GATES_RED");
+    assert.equal(error.details.projectId, target.reference.projectId);
+    assert.deepEqual(error.details.stories, [id]);
+    assert.deepEqual(error.details.reds, ["target-unit"]);
+  }
+  assert.equal((await materializeWorkspace(library)).version, before);
+  await put(target.repo, "ready");
+  assert.equal((await refusal(done(id)))?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  const first = await run(id);
+  assert.equal(first.ok, true);
+  await put(target.repo, "README.md", "edited after green");
+  assert.equal((await refusal(done(id)))?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  await run(id);
+  await configure(["--covers", "src/**"]);
+  assert.equal((await refusal(done(id)))?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  const green = await run(id);
+  const closed = await raw(done(id));
+  assert.deepEqual(closed.doneGates.targets.map(item => [item.projectId, item.runId]), [
+    [projectId, green.library[0].run.runId], [target.reference.projectId, green.targets[0].run.runId],
+  ]);
+});
+
+test("involved gates: a new or edited Story cannot close without its applicable target even with no owner gates", async (context) => {
+  const { library, projectId, target, story, selected, involvedProjects, selectedStory, batch, run } = await targetClosure(context);
+  const parentId = workId("CO-PROJECT-EPIC");
+  const birth = { verb: "work-create", externalKey: "CO-BIRTH", kind: "Story", projectId, parentId, status: "done", title: "At birth", goal: "Run the checks", acceptance: "The target passes", involvedProjects };
+  const id = await story("CO-EDIT");
+  const before = (await materializeWorkspace(library)).version;
+  for (const args of [
+    ["work-create", "--workspace", library, "--at", at(), "--project-id", projectId, "--kind", "Story", "--external-key", birth.externalKey, "--title", birth.title,
+      "--goal", birth.goal, "--acceptance", birth.acceptance, "--parent-id", parentId, "--status", "done", ...selected],
+    await batch(birth),
+  ]) assert.equal((await refusal(args))?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  const edit = await batch({ verb: "work-annotate", externalKey: "CO-EDIT", involvedProjects }, { verb: "work-transition", id, status: "validated" });
+  assert.equal((await refusal(edit))?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  assert.equal((await materializeWorkspace(library)).version, before);
+  const ids = [await selectedStory("CO-FIRST"), await selectedStory("CO-SECOND")];
+  const ran = await run(...ids);
+  const closed = await raw(await batch(...ids.map(work => ({ verb: "work-transition", id: work, status: "done" }))));
+  assert.equal(closed.doneGates.checked, true);
+  assert.equal(closed.doneGates.targets[0].reason, "no-gates");
+  assert.deepEqual(closed.doneGates.targets[1].workIds, ids);
+  assert.equal(closed.doneGates.targets[1].libraryId, target.reference.libraryId);
+  assert.deepEqual(closed.doneGates.targets[1].runIds, ran.targets.map(entry => entry.run.runId));
+});
+
+test("involved gates: unknown targets refuse, an optional path failure is visible without blocking closure", async (context) => {
+  const { story, target, selectedStory, configure, run, done, batch, library } = await targetClosure(context);
+  const missing = await story("CO-ABSENT", ["--involved-projects", JSON.stringify({ state: "selected", targets: [{ ...target.reference, projectId: deriveStableId("project", "ABSENT") }] })]);
+  const refused = await refusal(done(missing));
+  assert.equal(refused?.reasonCode, "WORK_DONE_GATES_NOT_COVERED");
+  assert.equal(refused.details.reason, "unregistered");
+  await configure(["--command", JSON.stringify([node, "-e", "process.exit(5)"]), "--required", "false", "--covers", "**"]);
+  const id = await selectedStory("CO-OPTIONAL");
+  const ran = await run(id);
+  assert.equal(ran.ok, false);
+  assert.equal(ran.targets[0].run.gates[0].exitCode, 5);
+  const before = (await materializeWorkspace(library)).version;
+  const named = await batch({ verb: "work-annotate", externalKey: "CO-PROJECT-EPIC", gates: ["target-unit"] }, { verb: "work-transition", id, status: "done" });
+  assert.equal((await refusal(named))?.reasonCode, "WORK_DONE_GATES_NOT_COVERED");
+  assert.equal((await materializeWorkspace(library)).version, before);
+  const closed = await raw(done(id));
+  assert.equal(closed.doneGates.targets[1].reason, "no-applicable-gates");
+  assert.equal(closed.doneGates.targets[1].checked, false);
+});
+
+test("involved gates: a green checkout cannot cover a red sibling with the same tree", async (context) => {
+  const { base, target, selectedStory, configure, run, done } = await targetClosure(context);
+  const copy = join(base, "target-copy");
+  git(base, ["clone", "--quiet", target.repo, copy]);
+  await raw(["library-register", "--project", copy, "--library", target.library, "--at", at(), "--project-id", target.reference.projectId]);
+  await configure(["--command", JSON.stringify([node, "-e", "process.exit(process.cwd().endsWith('target') ? 7 : 0)"])]);
+  const id = await selectedStory("CO-CHECKOUT");
+  const ran = await run(id);
+  assert.equal(ran.targets.length, 2);
+  assert.equal(ran.targets[0].run.treeDigest, ran.targets[1].run.treeDigest);
+  assert.notEqual(ran.targets[0].run.involvedScope, ran.targets[1].run.involvedScope);
+  const refused = await refusal(done(id));
+  assert.equal(refused?.reasonCode, "WORK_DONE_GATES_RED");
+  assert.equal(refused.details.runId, ran.targets.find(entry => !entry.ok).run.runId);
+});
+
+test("involved gates: identical Story keys from different coordination libraries cannot share a run", async (context) => {
+  const { base, involvedProjects, selectedStory, run } = await targetClosure(context);
+  const id = await selectedStory("CO-SAME");
+  assert.equal((await run(id)).ok, true);
+  const library = join(base, "other.ether");
+  await raw(["init", "--workspace", library, "--at", at()]);
+  const libraryId = (await materializeWorkspace(library)).metadata.workspaceId;
+  await raw(["chain-declare", "--workspace", library, "--at", at(), "--role", "coordination", "--coordination-library-id", libraryId]);
+  const projectId = (await raw(["project-create", "--workspace", library, "--at", at(), "--external-key", "CO-PROJECT", "--name", "Other"])).record.id;
+  const create = (kind, key, flags) => ["work-create", "--workspace", library, "--at", at(), "--project-id", projectId, "--kind", kind, "--external-key", key, "--title", key, ...flags];
+  await raw(create("Initiative", "CO-PROJECT-INIT", []));
+  await raw(create("Epic", "CO-PROJECT-EPIC", ["--status", "active", "--parent-id", workId("CO-PROJECT-INIT")]));
+  const born = await raw(create("Story", "CO-SAME", ["--parent-id", workId("CO-PROJECT-EPIC"), "--status", "active", "--goal", "Check the right library",
+    "--acceptance", "Its target passes", "--involved-projects", JSON.stringify(involvedProjects)]));
+  assert.equal(born.record.id, id);
+  const error = await refusal(["work-transition", "--workspace", library, "--at", at(), "--id", id, "--status", "done"]);
+  assert.equal(error?.reasonCode, "WORK_DONE_GATES_NOT_RUN");
+});
+
 const gateRunFiles = (recordPath) => readdirSync(dirname(recordPath)).filter((name) => name.endsWith(".json")).sort();
 
 test("gate preparation: work-target results return before single-project preparation for both verbs", async (context) => {

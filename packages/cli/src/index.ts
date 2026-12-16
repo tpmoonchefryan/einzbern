@@ -39,8 +39,9 @@ import type { SetupExecutionTarget } from "../../core/src/dot-agents.js";
 import { resolveEngineExecutionPolicy, engineModelPolicyCatalogFromSnapshot, genericEngineConcurrencyFromValues } from "../../core/src/engine-model-policy.js";
 import { setConfigRecord, removeConfigRecord } from "../../core/src/config-records.js";
 import { coordinationCatalogRows } from "../../core/src/project-scope.js";
-import { chainIdentity, declareChainIdentity, resolveProjectTarget, workProjectContexts, effectiveProjectState, ensureProjectCoordination, settingsCatalogState, markUnresolvedCommonDefault } from "../../core/src/project-chain.js";
-import { normalizeInvolvedProjects, involvedProjectsOf, projectReference, hasInvolvedProject } from "../../core/src/involved-projects.js";
+import { chainIdentity, declareChainIdentity, registeredProjectSnapshot, resolveProjectTarget, workProjectContexts, effectiveProjectState, ensureProjectCoordination, settingsCatalogState, markUnresolvedCommonDefault } from "../../core/src/project-chain.js";
+import { normalizeInvolvedProjects, involvedProjectsOf, projectReference, projectReferenceKey, hasInvolvedProject } from "../../core/src/involved-projects.js";
+import { GatesDoneError } from "../../core/src/gates-done.js";
 import { normalizedWorkGates } from "../../core/src/work-gates.js";
 import { declarationsFromInput, minutesReader, standBesideWarnings } from "../../core/src/minutes.js";
 import type { MinutesDecisionMetadata } from "../../core/src/minutes.js";
@@ -245,13 +246,13 @@ import { cp, lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
+import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, compareCanonicalText, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
 import { compareWorkOrder } from "../../protocol/src/work-order.js";
 import { closureReady } from "../../core/src/workspace.js";
 import { isWorkflowStatus, workflowStatus } from "../../core/src/work-validation.js";
 import type { WorkflowStatus } from "../../core/src/work-validation.js";
 import { isWorkStatus } from "../../protocol/src/index.js";
-import type { JsonValue, WorkKind, WorkRecord, WorkStatus } from "../../protocol/src/index.js";
+import type { InvolvedProjects, JsonValue, ProjectReference, WorkKind, WorkRecord, WorkStatus } from "../../protocol/src/index.js";
 // ProjectRecord is a core type, not a protocol one. The protocol package never exported
 // it, so this import resolved to nothing; import elision hid the mistake from every
 // runtime check the repo had.
@@ -1057,6 +1058,11 @@ async function knowledgeHints(
   return targets.map((target) => knowledgeHintFor(state, cards, target));
 }
 
+function batchGateMemberId(entry: Readonly<Record<string, unknown>>): string | null {
+  if (entry.verb !== "work-create" && typeof entry.id === "string" && entry.id.length > 0) return entry.id;
+  return typeof entry.externalKey === "string" && entry.externalKey.length > 0 ? deriveStableId("work", canonicalExternalKey(entry.externalKey)) : null;
+}
+
 // The records a work-batch document takes to done: transition-to-done targets and Stories born
 // directly done, by id or by the id their external key derives, each once, in member order.
 function batchDoneWorkIds(document: unknown): readonly string[] {
@@ -1067,13 +1073,7 @@ function batchDoneWorkIds(document: unknown): readonly string[] {
     if (member === null || typeof member !== "object") continue;
     const entry = member as Readonly<Record<string, unknown>>;
     if ((entry.status !== "done" && entry.status !== "validated") || (entry.verb !== "work-transition" && entry.verb !== "work-create")) continue;
-    const id = entry.verb === "work-create" && typeof entry.externalKey === "string" && entry.externalKey.length > 0
-      ? deriveStableId("work", canonicalExternalKey(entry.externalKey))
-      : typeof entry.id === "string" && entry.id.length > 0
-        ? entry.id
-        : typeof entry.externalKey === "string" && entry.externalKey.length > 0
-          ? deriveStableId("work", canonicalExternalKey(entry.externalKey))
-          : null;
+    const id = batchGateMemberId(entry);
     if (id !== null && !ids.includes(id)) ids.push(id);
   }
   return ids;
@@ -1315,6 +1315,16 @@ async function libraryGateResult(state: Awaited<ReturnType<typeof materializeWor
   }
 }
 
+function runsInvolvedGates(state: GatesLibrary): boolean {
+  return ["coordination", "shared"].includes(chainIdentity(state)?.role ?? "");
+}
+
+// Work ids derive from external keys and can coincide across libraries. A target with unbound
+// roots also runs once per registered checkout. Keep both facts in the local evidence identity.
+function involvedGateScope(state: GatesLibrary, repositoryBound: boolean, projectRoot: string): string {
+  return canonicalSha256({ workLibraryId: state.metadata.workspaceId, projectRoot: repositoryBound ? null : projectRoot });
+}
+
 /** Apply a Cross Project work relation through the existing gate consumer. Each
  * target has its own native state, root, declaration set and cache identity.
  * A relation is never a writable-root grant; actual filesystem/host refusals are
@@ -1322,7 +1332,7 @@ async function libraryGateResult(state: Awaited<ReturnType<typeof materializeWor
  * Work this library's own gates cover runs here as well (TCRN-CROSS-STORY-519),
  * listed apart under `library`; such work needs no target and no decided relation. */
 async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorkspace>>, values: Record<string, string | undefined>, execute: boolean, executeRun: typeof runGates): Promise<Record<string, unknown> | null> {
-  if (!["coordination", "shared"].includes(chainIdentity(state)?.role ?? "") || values["work-id"] === undefined) return null;
+  if (!runsInvolvedGates(state) || values["work-id"] === undefined) return null;
   const workIds = listValue(values["work-id"]);
   const covered = libraryCoveredWork(state, workIds, values["project-id"], booleanValue(values.release, "release"));
   const results: Record<string, unknown>[] = [];
@@ -1413,7 +1423,7 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
             // repository and root the gates run in. No global first-target setting applies.
             const handoff = { ...(context.handoff as Record<string, unknown>), repository: repository.binding, projectRoot };
             if (execute) {
-              const { run, recordPath } = await executeRun(plan, { libraryId: reference.libraryId, projectId: reference.projectId, at: values.at!, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) } });
+              const { run, recordPath } = await executeRun(plan, { libraryId: reference.libraryId, projectId: reference.projectId, involvedScope: involvedGateScope(state, repositoryBound, projectRoot), at: values.at!, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) } });
               results.push({ ...binding, projectRoot, ok: run.reds.length === 0, handoff, run, recordPath });
             } else results.push({ ...binding, projectRoot, ok: true, handoff, plan, ...await verificationPlanFields(plan, {
               libraryId: reference.libraryId, projectId: reference.projectId, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) },
@@ -1557,6 +1567,55 @@ interface CreatedWork {
   readonly projectId?: string;
   readonly parentId?: string | null;
   readonly gates?: readonly string[];
+  readonly involvedProjects?: InvolvedProjects;
+}
+
+type DoneTarget = DoneGatesVerdict & { readonly projectId: string | null; readonly libraryId?: string; readonly workIds?: readonly string[] };
+
+async function involvedDoneGates(state: GatesLibrary, work: readonly WorkRecord[], stories: readonly WorkRecord[]): Promise<DoneTarget[]> {
+  const groups = new Map<string, { reference: ProjectReference; workIds: string[] }>();
+  for (const story of stories) {
+    for (const reference of involvedProjectsOf(story).targets) {
+      if (reference.libraryId === state.metadata.workspaceId && reference.projectId === story.projectId) continue;
+      const key = projectReferenceKey(reference);
+      const group = groups.get(key) ?? { reference, workIds: [] };
+      group.workIds.push(story.id);
+      groups.set(key, group);
+    }
+  }
+  const verdicts: DoneTarget[] = [];
+  for (const { reference, workIds } of groups.values()) {
+    const registered = await registeredProjectSnapshot(reference, { current: state });
+    const target = registered.reference;
+    const refuse = (reason: string) => new GatesDoneError("WORK_DONE_GATES_NOT_COVERED", "cannot verify the selected project's gate obligations", {
+      ...target, stories: workIds, reason,
+      remedy: "Check the selected project and its registered roots with project-context --reference. Run gates-run --work-id <Story id> from the work library.",
+    });
+    if (registered.state === undefined) throw refuse(registered.status);
+    const role = chainIdentity(registered.state, target.projectId)?.role;
+    if (role === undefined) throw refuse("chain-role-unclassified");
+    const view = scopedWorkspaceState(registered.state, target.projectId);
+    const gates = listGates(view).filter(gate => gate.enabled);
+    const repositoryBound = gates.every(gate => gate.repository !== undefined);
+    const roots = repositoryBound ? [process.cwd()] : [...new Set(registered.entries.map(entry => entry.projectPath))];
+    for (const root of roots) {
+      try {
+        const verdict = await assertDoneGates({
+          projectRoot: async () => {
+            if (role !== "project") throw refuse("coordination-is-not-development");
+            return gatesProjectRoot(target.libraryId, repositoryBound ? undefined : root, target.projectId, registered.state);
+          },
+          library: { ...view, work }, workIds, configurationProjectId: target.projectId,
+          involvedScope: involvedGateScope(state, repositoryBound, root),
+        });
+        verdicts.push({ ...verdict, ...target, workIds });
+      } catch (error) {
+        if (error instanceof GatesDoneError) throw new GatesDoneError(error.reasonCode, error.message, { ...target, ...error.details });
+        throw error;
+      }
+    }
+  }
+  return verdicts;
 }
 
 async function doneGates(
@@ -1564,20 +1623,22 @@ async function doneGates(
   workIds: readonly string[],
   created: readonly CreatedWork[],
   project: string | undefined,
-): Promise<DoneGatesVerdict & { readonly targets?: readonly (DoneGatesVerdict & { readonly projectId: string | null })[] }> {
+  batch?: unknown,
+): Promise<DoneGatesVerdict & { readonly targets?: readonly DoneTarget[] }> {
   const known = new Set(state.work.map((record) => record.id));
   const createdRecords = created.filter((entry) => !known.has(entry.id)).map((entry) => {
     const gates = normalizedWorkGates(entry.gates ?? []) ?? [];
     return {
       id: entry.id, externalKey: entry.externalKey, kind: entry.kind, projectId: entry.projectId, parentId: entry.parentId ?? null, tombstone: false,
+      involvedProjects: entry.involvedProjects,
       extensions: gates.length === 0 ? {} : { [WORK_GATES_KEY]: { required: false, value: gates } },
     };
   }) as unknown as readonly WorkRecord[];
-  const work = [...state.work, ...createdRecords];
+  const work = batchGateBindings([...state.work, ...createdRecords], batch);
   const stories = workIds.map((id) => work.find((record) => record.id === id)).filter((record): record is WorkRecord => record?.kind === "Story");
   if (stories.length === 0) return { checked: false, reason: "no-story", runId: null, treeDigest: null };
   const targets = [...new Set(stories.map((record) => record.projectId))];
-  const verdicts: (DoneGatesVerdict & { readonly projectId: string | null })[] = [];
+  const verdicts: DoneTarget[] = [];
   for (const projectId of targets) {
     const view = scopedWorkspaceState(state, projectId);
     const ids = stories.filter((record) => record.projectId === projectId).map((record) => record.id);
@@ -1589,7 +1650,33 @@ async function doneGates(
     });
     verdicts.push({ ...verdict, projectId: projectId ?? null });
   }
-  return { ...verdicts[0]!, targets: verdicts };
+  if (runsInvolvedGates(state)) verdicts.push(...await involvedDoneGates(state, work, stories));
+  return { ...(verdicts.find(entry => entry.checked) ?? verdicts[0]!), targets: verdicts };
+}
+
+// A closing batch can also annotate a Story or an ancestor. Check the union, so neither adding
+// nor dropping a binding in the same write can skip a due gate. Never mutate the input records.
+function batchGateBindings(work: readonly WorkRecord[], batch: unknown): readonly WorkRecord[] {
+  const members = (batch as { readonly members?: unknown } | null)?.members;
+  if (!Array.isArray(members)) return work;
+  let byId: Map<string, WorkRecord> | undefined;
+  for (const member of members as readonly unknown[]) {
+    if (member === null || typeof member !== "object") continue;
+    const entry = member as Readonly<Record<string, unknown>>;
+    if (entry.verb !== "work-annotate" || (entry.gates === undefined && entry.involvedProjects === undefined)) continue;
+    byId ??= new Map(work.map(record => [record.id, record]));
+    const record = byId.get(batchGateMemberId(entry) ?? "");
+    if (!record) continue;
+    const added = entry.involvedProjects === undefined ? [] : normalizeInvolvedProjects(entry.involvedProjects).targets;
+    const targets = new Map([...involvedProjectsOf(record).targets, ...added].map(ref => [projectReferenceKey(ref), ref]));
+    const gates = [...new Set([...workGates(record), ...(normalizedWorkGates(entry.gates) ?? [])])].sort(compareCanonicalText);
+    byId.set(record.id, {
+      ...record,
+      ...(targets.size === 0 ? {} : { involvedProjects: { state: "selected", targets: [...targets.values()] } }),
+      ...(gates.length === 0 ? {} : { extensions: { ...record.extensions, [WORK_GATES_KEY]: { required: false, value: gates } } }),
+    });
+  }
+  return byId ? [...byId.values()] : work;
 }
 
 // The records a work-batch document creates, with their kinds, parents and gates fields, by the id
@@ -1609,6 +1696,7 @@ function batchCreatedKinds(document: unknown): readonly CreatedWork[] {
     created.push({
       id: deriveStableId("work", externalKey), externalKey, kind: entry.kind, parentId,
       ...(typeof entry.projectId === "string" ? { projectId: entry.projectId } : {}),
+      ...(entry.involvedProjects === undefined ? {} : { involvedProjects: normalizeInvolvedProjects(entry.involvedProjects) }),
       ...(Array.isArray(entry.gates) && entry.gates.every((name) => typeof name === "string") ? { gates: entry.gates as readonly string[] } : {}),
     });
   }
@@ -4620,8 +4708,9 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const id = deriveStableId("work", canonicalExternalKey(values["external-key"] ?? ""));
     const { state, gates } = await withWriteLock(workspace, at, async () => {
       const before = await materializeWorkspace(workspace);
-      const verdict: DoneGatesVerdict | null = values.kind === "Story" && values.status === "done"
-        ? await doneGates(before, [id], [{ id, externalKey: canonicalExternalKey(values["external-key"] ?? ""), kind: "Story", projectId: values["project-id"] ?? "", parentId: nullableValue(values["parent-id"]), ...gatesInput(values) }], undefined)
+      const involved = values["involved-projects"] === undefined ? {} : { involvedProjects: normalizeInvolvedProjects(jsonValue(values["involved-projects"], "involved-projects")) };
+      const verdict: DoneGatesVerdict | null = values.kind === "Story" && (values.status === "done" || values.status === "validated")
+        ? await doneGates(before, [id], [{ id, externalKey: canonicalExternalKey(values["external-key"] ?? ""), kind: "Story", projectId: values["project-id"] ?? "", parentId: nullableValue(values["parent-id"]), ...gatesInput(values), ...involved }], undefined)
         : null;
       return {
         state: await createWork(workspace, {
@@ -4636,7 +4725,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
           ...gatesInput(values),
           ...(values["decided-by"] !== undefined ? { decidedBy: listValue(values["decided-by"]) } : {}),
           ...relationsInput(values),
-          ...(values["involved-projects"] === undefined ? {} : { involvedProjects: normalizeInvolvedProjects(jsonValue(values["involved-projects"], "involved-projects")) }),
+          ...involved,
           ...(values.title !== undefined ? { title: values.title } : {}),
           ...(values.summary !== undefined ? { summary: values.summary } : {}),
           ...(values.labels !== undefined ? { labels: listValue(values.labels) } : {}),
@@ -4687,7 +4776,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       if (before !== null && doneIds.length > 0) assertWorkGatesClear(before, doneIds);
       const verdict: DoneGatesVerdict | null = before === null || doneIds.length === 0
         ? null
-        : await doneGates(before, doneIds, batchCreatedKinds(document), values.project);
+        : await doneGates(before, doneIds, batchCreatedKinds(document), values.project, document);
       return {
         state: await applyWorkBatch(workspace, document, {
           occurredAt: at,

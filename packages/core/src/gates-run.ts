@@ -168,6 +168,8 @@ export interface GateRun {
   readonly runId: string;
   readonly libraryId: string;
   readonly projectId?: string;
+  // For a selected target, bind the source library and any registration-specific checkout.
+  readonly involvedScope?: string;
   readonly at: string;
   readonly release: boolean;
   readonly evidenceOnly?: true;
@@ -501,6 +503,7 @@ interface RunGatesAdmission {
 
 interface RunGatesOptions {
   readonly libraryId: string;
+  readonly involvedScope?: string;
   readonly projectId?: string;
   readonly at: string;
   readonly deviceHome?: string;
@@ -572,6 +575,7 @@ export async function runGates(plan: GatesPlan, options: RunGatesOptions): Promi
     schemaVersion: GATE_RUN_SCHEMA_VERSION,
     runId,
     libraryId: options.libraryId,
+    ...(options.involvedScope === undefined ? {} : { involvedScope: options.involvedScope }),
     ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
     at: options.at,
     release: plan.release,

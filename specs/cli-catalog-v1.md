@@ -316,6 +316,20 @@ development target. `--project-id`, when given, must name the project of every
 such item, or the operation refuses with `GATES_PROJECT_MISMATCH` before
 anything runs; left out, each item's own project applies.
 
+On coordination and shared chains, the Story check reads both the owning
+project and every other explicitly selected project. Each applies its own
+enabled declarations. The owner still validates named gates. An unresolved
+selection refuses with `WORK_DONE_GATES_NOT_COVERED`. A registered project
+with no applicable gate appears as unchecked in `doneGates.targets`. The
+execution summary still reports every refusal and failed command.
+
+Involved runs carry a local `involvedScope` digest binding the source library
+and, for roots without repository bindings, the registered checkout. An older
+target run without that binding needs a fresh run from the work library.
+The existing owner runs and stored work records are unchanged. Creating or
+moving a Story to `validated` or `done` checks these obligations before any
+write, including both previous and added bindings in a closing batch.
+
 The gate root of a project in a coordination library, for these runs, for
 `gates-plan` / `gates-run` with `--project-id` and for the done check of its
 Stories, is the directory this device registered for the library. When no entry

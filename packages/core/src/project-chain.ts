@@ -88,7 +88,24 @@ export async function resolveProjectTarget(referenceInput: ProjectReference, hom
   return resolveProjectTargetFromSnapshot(referenceInput, home, visited);
 }
 
-async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference, home: string | undefined, visited: Set<string>, execution?: ReturnType<typeof projectExecutionConfiguration> | Awaited<ReturnType<typeof dotProjectExecutionConfiguration>>): Promise<Record<string, unknown>> {
+type RegisteredProjectSnapshot =
+  | { readonly state?: never; readonly reference: ProjectReference; readonly status: string; readonly [key: string]: unknown }
+  | {
+    readonly reference: ProjectReference;
+    readonly state: WorkspaceState;
+    readonly project: WorkspaceState["projects"][number];
+    readonly entries: readonly RegistryEntry[];
+    readonly root: string;
+    readonly seen: Set<string>;
+  };
+
+/** Resolve the registered identity once, without loading execution policy or granting write access. */
+export async function registeredProjectSnapshot(referenceInput: ProjectReference, options: {
+  readonly current?: WorkspaceState;
+  readonly home?: string | undefined;
+  readonly visited?: ReadonlySet<string>;
+}): Promise<RegisteredProjectSnapshot> {
+  const { current, home, visited = new Set<string>() } = options;
   let reference = projectReference(referenceInput);
   const registry = await readRegistry(home);
   if (!registry.entries.some(entry => entry.libraryId === reference.libraryId)) for (const path of new Set(registry.entries.map(entry => entry.libraryPath))) {
@@ -103,7 +120,7 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
   const key = projectReferenceKey(reference);
   if (visited.has(key)) return { ...base, status: "conflicting", reason: "common-default-cycle" };
   const seen = new Set(visited).add(key);
-  const entries = (await readRegistry(home)).entries.filter(entry => entry.libraryId === reference.libraryId && entry.projectId === reference.projectId);
+  const entries = registry.entries.filter(entry => entry.libraryId === reference.libraryId && entry.projectId === reference.projectId);
   if (!entries.length) return { ...base, status: "unregistered" };
   const paths = new Set<string>();
   for (const entry of entries) { try { paths.add(await realpath(entry.libraryPath)); } catch { return { ...base, status: "unavailable", location: entry.libraryPath }; } }
@@ -116,11 +133,23 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
     if (tombstone !== null) return { ...base, status: "invalid-chain", reason: "LIBRARY_TOMBSTONED", tombstone };
     const library = await openLibrary(root);
     if (library.manifest.libraryId !== reference.libraryId) return { ...base, status: "invalid-chain", reason: "identity-mismatch" };
-    state = await materializeWorkspace(root);
+    // A work write already holds this library's lock and has materialized the current state.
+    if (current?.metadata.workspaceId === reference.libraryId && current.library !== undefined) {
+      if (await realpath(current.library.libraryRoot) !== root) return { ...base, status: "invalid-chain", reason: "location-mismatch" };
+      state = current;
+    } else state = await materializeWorkspace(root);
   } catch (error) { return { ...base, status: "invalid-chain", reason: String(error) }; }
   const project = state.projects.find(entry => entry.id === reference.projectId);
   if (!project) return { ...base, status: "project-absent" };
   if (project.tombstone) return { ...base, status: "project-deleted" };
+  return { reference, seen, entries, root, state, project };
+}
+
+async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference, home: string | undefined, visited: Set<string>, execution?: ReturnType<typeof projectExecutionConfiguration> | Awaited<ReturnType<typeof dotProjectExecutionConfiguration>>): Promise<Record<string, unknown>> {
+  const registered = await registeredProjectSnapshot(referenceInput, { home, visited });
+  if (registered.state === undefined) return registered;
+  const { reference, seen, entries, root, state, project } = registered;
+  const base = { reference, writeAuthority: "not-granted" };
   try {
     const identity = chainIdentity(state, project.id);
     if (identity?.role !== "project") return {
