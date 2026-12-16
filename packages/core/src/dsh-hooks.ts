@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -216,6 +218,40 @@ function verifyPlugin(modules: string, profile: string): void {
   }
 }
 
+// Only for a previously authenticated release in a dedicated HOME. Probe
+// without submitting an event or opening the user's registered libraries.
+export function verifyWebEngine(home: string, modules: string): void {
+  const device = join(home, ".einzbern");
+  const engine = join(device, "engine");
+  const version = metadata(join(modules, "../manifest.json")).version;
+  assert(typeof version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version));
+  assert.equal(metadata(join(modules, "../package.json")).version, version);
+  const current = metadata(join(engine, "current"));
+  assert.equal(current.schemaVersion, "einzbern.engine-current.v1");
+  assert.equal(current.version, version);
+  const cwd = join(engine, version);
+  const launcher = join(engine, "hook.mjs");
+  assert.equal(digest(launcher), digest(join(cwd, "launchers/hook.mjs")));
+  const hook = join(cwd, "scripts/einzbern-hook.mjs");
+  const cli = join(cwd, "scripts/einzbern.mjs");
+  assert(regular(hook) && regular(cli));
+  const probe = (args: string[]) => execFileSync(process.execPath, args, {
+    cwd, env: { HOME: home, EINZBERN_HOME: device }, encoding: "utf8", timeout: 10000, stdio: "pipe",
+  });
+  const answer = JSON.parse(probe([cli, "engine-list"]));
+  assert.equal(answer.reasonCode, "ENGINE_LIST_READY");
+  assert.equal(answer.engineVersion, version);
+  assert.equal(answer.current?.version, version);
+  const check = `
+    const { hookEntryUrl } = await import(process.argv[1]);
+    const url = hookEntryUrl(process.argv[2], process.argv[3]);
+    if (url !== process.argv[4] || typeof (await import(url)).runHookEvent !== "function") process.exit(1);
+    console.log("ready");
+  `;
+  assert.equal(probe(["--input-type=module", "-e", check, pathToFileURL(launcher).href,
+    engine, version, pathToFileURL(hook).href]).trim(), "ready");
+}
+
 // The maintenance entry calls this before its first write. Removal remains
 // available after the sidebar has gone away, subject to the original byte checks.
 export function trustedWebHost(
@@ -258,9 +294,9 @@ export function trustedWebHost(
     }
     failure = "unsupported official bridge build";
     const official = host("@deepseek-ai/dsh-hooks-claude-code", "lib/index.js", "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
-    failure = "hook launcher missing or invalid";
     const device = join(home, ".einzbern");
-    bytes(join(device, "engine/hook.mjs"));
+    failure = "hook launcher or matching engine missing or invalid";
+    verifyWebEngine(home, modules);
     failure = "official settings or web patch rejected";
     const expected = webBridge(device, profile, official, port);
     if (mode === "install" && !present(backup)) {

@@ -13,3 +13,5 @@ node "$ROOT/scripts/dsh-maintain.mjs" remove
 ```
 
 缺少文件先核对依赖和 profile。发现外部修改时保留备份，人工核对，勿强制覆盖。首次安装输出 installed，原样重复输出 unchanged。撤销输出 removed 后核对原补丁字节及设置、备份移除，再移除独立配套目录。跨文件更新可能中断。撤销失败时保留现场，在独立副本恢复完整备份，使用原路径、依赖、导航和端口复核旧入口。
+
+安装、重装和组合启动前，先核验可信主包及扩展摘要。专用 HOME 下的 `.einzbern/engine/current` 必须指向扩展同版目录。稳定 hook.mjs 应与该目录的 launchers/hook.mjs 一致。预检运行版本目录下的 `scripts/einzbern.mjs engine-list` 核对实际版本，再通过启动器解析并加载 `scripts/einzbern-hook.mjs`，检查 runHookEvent 导出，不触发召回。缺件或错版时拒绝写入及组合启动。停止宿主后可先按上文 remove 撤销，再从已核验备份恢复整套引擎并重试。预检不替代安装物摘要核验。
