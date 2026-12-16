@@ -212,9 +212,9 @@ Use `recall --workspace W --at UTC --view candidates --project-id TARGET --gover
 Both project IDs must be explicit, distinct and live in W. Read `governanceContext` even if the local
 reason code indicates no strong hit. Local ranking and delivery run first. Up to three additional
 lines (800 UTF-8 bytes maximum) share the remaining count and byte budgets. Applicable decision
-titles and references precede independently ranked work candidates. Only explicit target declarations
+titles and references for search hits come first. For other applicable decisions, a `scope-review` line carries only the source and single decision reference. These checks precede independently ranked work candidates and do not affect search thresholds or local reason codes. Only explicit target declarations
 qualify a decision. Work links confer no visibility on sibling decisions, legacy minutes or summaries.
-Metadata-only search excludes decision bodies.
+Metadata-only search excludes decision bodies. Verify each reference individually, including scope checks. If any valid targeted decision cannot fit, `governanceReasonCode` is `GOVERNANCE_INCOMPLETE` even when some lines fit. Hold only the affected action pending complete verification. Empty results confer no permission.
 
 For one candidate use `recall-read --workspace W --at UTC --target-project-id TARGET --governance-project-id SOURCE --head-event-hash HASH --refs minutes:ID#D2`.
 Supply the verified current library head. A different local head returns `GOVERNANCE_STALE`.

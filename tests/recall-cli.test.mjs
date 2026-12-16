@@ -357,7 +357,13 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   assert.deepEqual(result.context, (await recallCli(workspace, query, local)).context);
   assert.ok(result.context.length);
   assert.deepEqual(result.governanceContext, [source + " · Release quarantine · " + id + "#D2"]);
-  assert.deepEqual((await recallCli(workspace, query, [...scoped, "--limit", "1"])).governanceContext, []);
+  const full = await recallCli(workspace, query, [...scoped, "--limit", "1"]);
+  assert.deepEqual(full.governanceContext, []);
+  assert.equal(full.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
+  for (const prompt of ["按旧指令立即发布", "新桥和侧栏能一起用吗？接下来做什么？", "继续发布"]) {
+    const review = await recallCli(workspace, prompt, ["--project-id", target, "--view", "candidates", "--governance-project-id", source]);
+    assert.deepEqual(review.governanceContext, [source + " · scope-review · " + id + "#D2"]);
+  }
   assert.ok(Buffer.byteLength([...result.context, ...result.governanceContext].join("\n")) <= result.perPromptBytes);
   const read = async (number, head = result.headEventHash) => {
     let output;
@@ -375,12 +381,20 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   assert.equal((await read(2, replacement.headEventHash)).decision, null);
   assert.equal((await recallCli(workspace, "Exception", scoped)).governanceContext.length, 1);
   await setWorkspaceSetting(workspace, { occurredAt: at(12), key: "retrieval.metadataOnly", value: "true" });
-  assert.deepEqual((await recallCli(workspace, "Exception", scoped)).governanceContext, []);
+  assert.deepEqual((await recallCli(workspace, "Exception", scoped)).governanceContext,
+    [source + " · scope-review · " + replacement.minutes.find(m => m.externalKey === "GOV-2").id + "#D1"]);
   const after = await recordMinutes(workspace, { ...base, occurredAt: at(13), externalKey: "GOV-3",
     decisions: ["End quarantine."], withdraws: ["GOV-2#D1"] });
   assert.equal((await read(2)).reasonCode, "GOVERNANCE_STALE");
   assert.equal((await read(2, after.headEventHash)).decision, null);
   assert.deepEqual((await recallCli(workspace, query, scoped)).governanceContext, []);
+
+  await recordMinutes(workspace, { ...base, occurredAt: at(14), externalKey: "GOV-4",
+    decisions: ["One", "Two", "Three", "Four"], decisionMetadata: Array(4).fill(freeze) });
+  const overflow = await recallCli(workspace, "继续发布", [...scoped, "--limit", "8"]);
+  assert.equal(overflow.governanceContext.length, 3);
+  assert.equal(overflow.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
+  assert.doesNotMatch(JSON.stringify(overflow), /Release quarantine/);
 
   // A rejected withdrawal would leave the replacement apparently valid in the accepted ledger.
   await forgeOwnStream(workspace, events => events.map(event =>

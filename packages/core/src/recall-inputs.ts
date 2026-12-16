@@ -887,12 +887,15 @@ export function governanceDecisions(state: WorkspaceState, source: ProjectRefere
 }
 
 export function governanceCandidates(state: WorkspaceState, sourceId: string, targetId: string, query: string,
-  limit: number, bytes: number, tau: number): readonly string[] {
+  limit: number, bytes: number, tau: number): { governanceContext: string[]; governanceReasonCode?: "GOVERNANCE_INCOMPLETE" } {
   const libraryId = state.metadata.workspaceId;
   const source = { libraryId, projectId: sourceId }, target = { libraryId, projectId: targetId };
   const metadataOnly = recallMetadataOnly(state.settings);
   const decisions = governanceDecisions(state, source, target);
-  if (governanceIncomplete(state) || limit <= 0 || bytes <= 0) return [];
+  if (governanceIncomplete(state)) return { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" };
+  if (limit <= 0 || bytes <= 0) return decisions.length
+    ? { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" }
+    : { governanceContext: [] };
   const { records } = recall({
     cacheKey: JSON.stringify(["governance-decisions", libraryId, sourceId, targetId, metadataOnly]),
     checkpoint: state.headEventHash!, query, limit, tau,
@@ -901,12 +904,22 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
       body: metadataOnly ? "" : text, summary: "", tags: "", expansions: "", parentChain: [], lead: "",
     })),
   });
-  const lines = records.map(hit => [sourceId, hit.title.replace(/\s+/gu, " ").trim(), hit.id].join(" · "));
-  const selected = lines.filter(line => {
+  const governanceContext: string[] = [];
+  const shown = new Set<string>();
+  function append(ref: string, label: string): void {
+    const line = [sourceId, label, ref].join(" · ");
     const size = Buffer.byteLength(line) + 1;
-    if (size > bytes) return false;
+    if (size > bytes || governanceContext.length >= limit) return;
     bytes -= size;
-    return true;
-  });
-  return [...selected, ...governanceWorkCandidates(state, source, target, query, limit - selected.length, bytes, tau)];
+    governanceContext.push(line);
+    shown.add(ref);
+  }
+  for (const hit of records) append(hit.id, hit.title.replace(/\s+/gu, " ").trim());
+  // Scope is evidence for review only. Keep unmatched titles and bodies private.
+  for (const { ref } of decisions) {
+    if (governanceContext.length >= limit) break;
+    if (!shown.has(ref)) append(ref, "scope-review");
+  }
+  governanceContext.push(...governanceWorkCandidates(state, source, target, query, limit - governanceContext.length, bytes, tau));
+  return shown.size < decisions.length ? { governanceContext, governanceReasonCode: "GOVERNANCE_INCOMPLETE" } : { governanceContext };
 }

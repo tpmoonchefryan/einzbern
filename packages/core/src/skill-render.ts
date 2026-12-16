@@ -166,7 +166,7 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     "For a known governance source and a distinct target in the same library (specs/context-v1.md), check `governanceContext` even without local hits.",
     "`e recall --workspace W --at UTC --view candidates --project-id TARGET --governance-project-id SOURCE --query Q`",
     "",
-    "Verify one decision against the confirmed current library head.",
+    "Verify each decision one at a time against the confirmed current library head, including `scope-review` references (target only, no search match required). `GOVERNANCE_INCOMPLETE` means hold the affected action pending full review.",
     "`e recall-read --workspace W --at UTC --target-project-id TARGET --governance-project-id SOURCE --head-event-hash HASH --refs minutes:ID#D2`",
     "",
     "Check exceptions with the original restriction. Without verified `GOVERNANCE_READY`, hold only the affected action. Declare `targetProjects` per applicable decision in `--decisions-file` (specs/minutes-v1.md). Neither targeting nor lifting a restriction grants permission.",
