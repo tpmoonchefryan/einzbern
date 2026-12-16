@@ -23,7 +23,9 @@ test("standalone DSH archive keeps native entry, transitive files and package-re
   }
   const core = join(build, "packages/core/src");
   put(join(core, "dsh-session-work.js"), 'import { value } from "./child.js"; if (import.meta.main) console.log(value);');
-  put(join(core, "child.js"), 'export const value = "native";');
+  const policy = "scripts/policy/knowledge-provenance.json";
+  put(join(root, policy), '{"policy":true}');
+  put(join(core, "child.js"), 'export const value = "native"; new URL("../../../../../scripts/policy/knowledge-provenance.json", import.meta.url);');
   put(join(core, "dsh-hooks.js"), 'export function trustedWebHost(home, modules, action) { if (action !== "install" || process.env.REJECT) throw new Error("preflight rejected"); } export function maintainWebBridge(...args) { if (args[3]) throw Object.assign(new Error(), { code: "ENOENT" }); return JSON.stringify(args); }');
   put(join(build, "packages/core/data/dispatch-defaults.json"), "{}");
   await assert.rejects(packDsh(root, dir), /memory-executors/u);
@@ -41,6 +43,7 @@ test("standalone DSH archive keeps native entry, transitive files and package-re
   rmSync(root, { recursive: true });
   execFileSync("tar", ["-xzf", archive.path, "-C", dir]);
   const installed = join(dir, "einzbern-dsh-1.2.3");
+  assert.equal(readFileSync(join(installed, policy), "utf8"), '{"policy":true}');
   const manifest = JSON.parse(readFileSync(join(installed, "manifest.json")));
   for (const file of manifest.files) {
     assert.equal(createHash("sha256").update(readFileSync(join(installed, file.path))).digest("hex"), file.sha256);

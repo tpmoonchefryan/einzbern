@@ -30,15 +30,19 @@ export async function packDsh(root, out, pluginDir) {
     if (path.startsWith("../") || await realpath(file) !== file) throw new Error("Unexpected input " + path);
     files.set(path, await readFile(file));
   }
+  const policy = "scripts/policy/knowledge-provenance.json";
   // Use the release graph only for discovery. Preserve native ESM entry and resource URLs.
   for (const entry of [entries.controller, entries.bridge]) {
     const { sources } = await bundleEntry(join(build, entry));
-    for (const file of sources) await include(build, relative(build, file).split(sep).join("/"));
+    for (const file of sources) {
+      // knowledge-core also probes the source tree when running from dist/build.
+      if (file !== join(root, policy)) await include(build, relative(build, file).split(sep).join("/"));
+    }
   }
   for (const path of ["packages/core/data/dispatch-defaults.json", "scripts/lib/memory-executors.json"]) {
     await include(build, path);
   }
-  for (const path of [entries.maintenance, "specs/dsh-install.md", "specs/dsh-session-work.md"]) {
+  for (const path of [policy, entries.maintenance, "specs/dsh-install.md", "specs/dsh-session-work.md"]) {
     await include(root, path);
   }
   if (!pluginDir) throw new Error("Expected --plugin verified-directory");
