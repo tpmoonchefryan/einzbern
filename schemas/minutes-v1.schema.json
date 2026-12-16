@@ -63,6 +63,14 @@
             "type": "string",
             "minLength": 1
           },
+          "targetProjects": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "https://tcrn.dev/schemas/work-model-v1.schema.json#/$defs/projectReference"
+            }
+          },
           "tags": {
             "type": "array",
             "uniqueItems": true,

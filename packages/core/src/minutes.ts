@@ -32,6 +32,8 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // the external key of a work record this library holds.
 
 import { assertProtocolId, canonicalExternalKey, canonicalSha256, compareCanonicalText, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
+import type { ProjectReference } from "../../protocol/src/index.js";
+import { projectReference, projectReferenceKey } from "./involved-projects.js";
 import type { ConferenceMinutes } from "./conference.js";
 import { recallTextTokens } from "./recall.js";
 import { familiesApart, referenceFamilies } from "./work-family.js";
@@ -95,6 +97,7 @@ export interface MinutesDeclarations {
 }
 
 export interface MinutesDecisionMetadata {
+  readonly targetProjects?: readonly ProjectReference[];
   readonly title: string;
   readonly tags: readonly string[];
 }
@@ -182,6 +185,7 @@ export interface MinutesDecisionSuccessor {
  * declared it obsolete (`declaredIn`).
  */
 export interface MinutesDecision {
+  readonly targetProjects?: readonly ProjectReference[];
   readonly number: number;
   readonly text: string;
   readonly title?: string;
@@ -289,19 +293,50 @@ function decisionNumbers(value: unknown, label: string): readonly string[] {
   return [...(value as readonly string[])];
 }
 
+function decisionTargets(value: unknown): readonly ProjectReference[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MINUTES_LIST_LIMIT) {
+    fail("MINUTES_RECORD_INVALID", "targetProjects must be a non-empty bounded list");
+  }
+  let targets: ProjectReference[];
+  try {
+    targets = value.map(projectReference);
+  } catch {
+    fail("MINUTES_RECORD_INVALID", "targetProjects requires stable libraryId and projectId pairs");
+  }
+  if (new Set(targets.map(projectReferenceKey)).size !== targets.length) {
+    fail("MINUTES_RECORD_INVALID", "targetProjects must be unique");
+  }
+  return targets;
+}
+
+export function assertDecisionTargets(record: MinutesRecord, libraryId: string, live: (projectId: string) => boolean): void {
+  for (const metadata of record.decisionMetadata ?? []) {
+    for (const target of metadata.targetProjects ?? []) {
+      if (target.libraryId !== libraryId || target.projectId === record.projectId || !live(target.projectId)) {
+        fail("MINUTES_RECORD_INVALID", "each target must be another live project in this library");
+      }
+    }
+  }
+}
+
 function validateDecisionMetadata(value: unknown, decisionCount: number, requireTags: boolean): readonly MinutesDecisionMetadata[] {
   if (!Array.isArray(value) || value.length !== decisionCount) {
     fail("MINUTES_RECORD_INVALID", "decisionMetadata must have one entry per decision in decision order");
   }
   return value.map((entry: unknown, index) => {
     const label = `decision D${String(index + 1)}`;
-    const metadata = exactFields(entry, ["title", "tags"], `${label} metadata`);
+    // Supplements can annotate history but cannot change its audience.
+    const targeted = !requireTags && typeof entry === "object" && entry !== null && Object.hasOwn(entry, "targetProjects");
+    const metadata = exactFields(entry, targeted ? ["title", "tags", "targetProjects"] : ["title", "tags"], `${label} metadata`);
     if (!Array.isArray(metadata.tags) || metadata.tags.length > MINUTES_LIST_LIMIT || (requireTags && metadata.tags.length === 0)) {
       fail("MINUTES_RECORD_INVALID", `${label} tags must be a ${requireTags ? "non-empty " : ""}list`);
     }
     const tags = metadata.tags.map((tag: unknown) => text(tag, `${label} tag`, MINUTES_TITLE_BYTES));
     if (new Set(tags).size !== tags.length) fail("MINUTES_RECORD_INVALID", `${label} tags must be unique`);
-    return { title: text(metadata.title, `${label} title`, MINUTES_TITLE_BYTES), tags };
+    return {
+      title: text(metadata.title, `${label} title`, MINUTES_TITLE_BYTES), tags,
+      ...(targeted ? { targetProjects: decisionTargets(metadata.targetProjects) } : {}),
+    };
   });
 }
 

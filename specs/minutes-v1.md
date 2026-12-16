@@ -237,3 +237,45 @@ the first refusal. Review the supplementation before enabling metadata-only reca
 | `MINUTES_DECISION_OBSOLETE` | a declaration makes an obsolete decision obsolete again, or names one as a successor or to stand beside |
 | `MINUTES_POSSIBLE_CONFLICT` | a decision is close in topic to a valid decision the declarations do not settle, and the two share an INIT family or either side's family is not known; a close decision of another family refuses nothing: the record is written beside it and the `minutes-record` answer names it under `warnings` with this code (see Topic comparison) |
 | `KNOWLEDGE_ALREADY_RECORDED` | a card repeats a work record or a valid decision |
+
+## Cross-project decisions (STORY-818)
+
+For a decision that applies outside its source project, put `targetProjects` on
+that decision's structured entry in `--decisions-file`. The event stores it in
+the matching `decisionMetadata` entry. For example, the second decision below
+remains local.
+
+```json
+[
+  {"text":"Freeze publishing until review.","title":"Freeze","tags":[],"targetProjects":[{"libraryId":"library:0123456789abcdef01234567","projectId":"project:abcdef0123456789abcdef01"}]},
+  {"text":"Review on Friday.","title":"Meeting","tags":[]}
+]
+```
+
+Use a nonempty list of distinct references to other live projects in this
+library. The source keeps the only record. No linked work is required.
+Historical supplements cannot add targets. Missing targets declare no
+cross-project scope, even on a successor. Check the source and current decision
+status before use. Targets identify applicability only and grant no permission.
+
+To release one project, supersede the original decision and explicitly list
+the remaining projects on its replacement. Record a one-use exception separately
+with its own target and limits, then withdraw it when consumed. Neither an
+exception nor its withdrawal changes the freeze. Consumption is recorded by
+the writer. The ledger does not enforce a use counter.
+
+### Compatibility and rollback
+
+Before enabling target writes, isolate older devices, back up the entire library
+and verify the backup by replay. Require a library minimum engine version that
+excludes all readers lacking target support before returning to shared operation.
+The development candidate shares the previous version number and therefore
+requires isolation. A pre-support reader can reject the entire event and still
+append conflicting records. Never write through that partial view.
+
+After upgrading, replay from genesis and check rejected events and decision
+addresses. For rollback, stop writers and retain the complete newer streams.
+Use the verified pre-change backup in isolation with the earlier engine.
+Reconcile later writes with a supporting engine before resuming shared work.
+Withdrawing a decision leaves its event in history and cannot restore old
+reader compatibility.

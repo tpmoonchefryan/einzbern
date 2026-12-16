@@ -26,7 +26,7 @@ import {
 } from "../dist/build/packages/core/src/index.js";
 // The reads and the writer are in the barrel since the CLI unit (TCRN-CROSS-SUB-307); the key
 // numbering and the record check stay inside the module.
-import { nextMinutesExternalKey, validateMinutesRecord } from "../dist/build/packages/core/src/minutes.js";
+import { assertDecisionTargets, nextMinutesExternalKey, validateMinutesRecord } from "../dist/build/packages/core/src/minutes.js";
 import { deriveStableId } from "../dist/build/packages/protocol/src/index.js";
 import { forgeOwnStream } from "./helpers/library-forge.mjs";
 import { restoreLegacyFixture } from "./helpers/legacy-fixture.mjs";
@@ -150,4 +150,47 @@ test("STORY-475 R1: replay refuses a minutes record whose id is not the one its 
   assert.equal(state.library.rejectedEvents[0].reasonCode, "WORKSPACE_EVENT_CORRUPT");
   assert.match(state.library.rejectedEvents[0].detail, /duplicate minutes/u);
   assert.deepEqual(state.minutes.map((entry) => entry.externalKey), ["TEST-MIN-1"]);
+});
+
+test("STORY-818: only a named decision applies to its targets, including after partial release and withdrawal", async (context) => {
+  const { workspace, projectId, record } = await library(context);
+  await record({ externalKey: "HISTORY-1" });
+  await createProject(workspace, { occurredAt: at(4), externalKey: "ALPHA", name: "Alpha" });
+  const state = await createProject(workspace, { occurredAt: at(5), externalKey: "BETA", name: "Beta" });
+  const libraryId = state.metadata.workspaceId;
+  const targets = state.projects.filter(p => p.id !== projectId).map(p => ({ libraryId, projectId: p.id }));
+  const local = { title: "Local", tags: [] };
+  const freeze = { title: "Freeze", tags: [], targetProjects: targets };
+  const first = await record({
+    externalKey: "FREEZE-1", decisions: ["Pause publishing.", "Change meeting time."], decisionMetadata: [freeze, local],
+  }, 6);
+  const original = first.minutes.find(m => m.externalKey === "FREEZE-1");
+  assert.deepEqual(original.linkedWorkIds, []);
+  const read = (snapshot, key) => minutesById(snapshot, key).decisions[0];
+  assert.deepEqual(read(first, "FREEZE-1#D1").targetProjects, targets);
+  assert.equal(read(first, "FREEZE-1#D2").targetProjects, undefined);
+  assert.equal(read(first, "HISTORY-1#D1").targetProjects, undefined);
+  const live = id => targets.some(target => target.projectId === id);
+  const check = targetProjects => assertDecisionTargets(validateMinutesRecord({
+    ...original, decisionMetadata: [{ ...freeze, targetProjects }, local],
+  }), libraryId, live);
+  check(targets);
+  for (const invalid of [null, [], [targets[0], targets[0]], [{}], [{ libraryId, projectId }],
+    [{ ...targets[0], libraryId: deriveStableId("workspace", "FOREIGN") }],
+    [{ libraryId, projectId: deriveStableId("project", "UNKNOWN") }]]) {
+    assert.throws(() => check(invalid), { reasonCode: "MINUTES_RECORD_INVALID" });
+  }
+  const next = await record({
+    externalKey: "FREEZE-2", decisions: ["Keep pause on one project.", "Permit one review only."],
+    decisionMetadata: [{ ...freeze, targetProjects: targets.slice(1) }, { ...local, targetProjects: targets.slice(0, 1) }],
+    supersedes: [{ decision: "FREEZE-1#D1", by: "D1" }],
+  }, 7);
+  assert.equal(read(next, "FREEZE-1#D1").status, "obsolete");
+  assert.deepEqual(read(next, "FREEZE-2#D1").targetProjects, targets.slice(1));
+  await record({ externalKey: "END-1", decisions: ["Exception used."], withdraws: ["FREEZE-2#D2"] }, 8);
+  const replay = await materializeWorkspaceFromGenesis(workspace);
+  assert.deepEqual(replay, await materializeWorkspace(workspace));
+  assert.equal(read(replay, "FREEZE-2#D2").supersededBy, null);
+  assert.equal(read(replay, "FREEZE-2#D1").status, "valid");
+  assert.equal(read(replay, "FREEZE-1#D2").status, "valid");
 });
