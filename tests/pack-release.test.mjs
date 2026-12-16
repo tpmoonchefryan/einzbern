@@ -365,6 +365,15 @@ test("481-R2, MIN-235 D14: two packs are byte-identical and the .sha256 covers t
   assert.equal(first.archive[9], 0xff);
 });
 
+test("876: the unpacked rehearsal module exposes only copy-scoped maintenance and inspection", async () => {
+  const { tree } = await packedRelease();
+  const api = await import(pathToFileURL(join(tree, "scripts/isolated-maintenance.mjs")).href);
+  assert.deepEqual(Object.keys(api).sort(), ["createIsolatedMaintenance", "openIsolatedMaintenance", "previewMaintenance"]);
+  const missing = join(base, "missing-session");
+  await assert.rejects(api.openIsolatedMaintenance(missing, base));
+  assert.deepEqual(await api.previewMaintenance(base), []);
+});
+
 test("481-R2: the archive is one einzbern-<version>/ directory in the release layout, with modes by content", async () => {
   const { entries, archive } = await packedRelease();
   assert.ok(entries.every((entry) => entry.path.startsWith(`${RELEASE}/`)), "every entry lies in the version directory");
@@ -373,7 +382,7 @@ test("481-R2: the archive is one einzbern-<version>/ directory in the release la
   const template = await filesUnder(join(repositoryRoot, "skill/mana-orchestrate"));
   const atelierAssets = await filesUnder(join(repositoryRoot, "portal/atelier"));
   const expected = [
-    "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/library-catalog-worker.mjs", "launchers/einzbern.mjs", "launchers/hook.mjs",
+    "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/isolated-maintenance.mjs", "scripts/library-catalog-worker.mjs", "launchers/einzbern.mjs", "launchers/hook.mjs",
     "scripts/source-attestor-host.mjs", "scripts/build-source-lease.mjs", "native/linux-source-lease.c", "docs/design/continuous-source-attestor.md",
     "atelier/portal.mjs", "atelier/index.html", ...atelierAssets.map((path) => `atelier/atelier/${path}`),
     "skill/mana-orchestrate/SKILL.md", ...template.map((path) => `skill/mana-orchestrate/${path}`),
@@ -697,7 +706,7 @@ test("R45 U11: a registry-lock bridge whose lock or device-home re-export is not
     }
     await writeFile(join(copy, "scripts/lib/registry-lock.mjs"), mutated);
     await linkFixtureSource(join(repositoryRoot, "scripts/policy"), join(copy, "scripts/policy"));
-    for (const path of ["scripts/render-readme.mjs", "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/einzbern-launcher.mjs", "scripts/einzbern-hook-launcher.mjs", "scripts/task.mjs", "scripts/build-source-lease.mjs", "native", "scripts/verify-portal.mjs", "scripts/portal-tests.mjs", "scripts/release.mjs", "scripts/test-controller-bootstrap.mjs", "scripts/test-controller-child-policy.mjs", "portal/portal.mjs", "dist", "packages", "package.json", "skill", "node_modules"]) {
+    for (const path of ["scripts/render-readme.mjs", "scripts/einzbern.mjs", "scripts/einzbern-hook.mjs", "scripts/isolated-maintenance.mjs", "scripts/einzbern-launcher.mjs", "scripts/einzbern-hook-launcher.mjs", "scripts/task.mjs", "scripts/build-source-lease.mjs", "native", "scripts/verify-portal.mjs", "scripts/portal-tests.mjs", "scripts/release.mjs", "scripts/test-controller-bootstrap.mjs", "scripts/test-controller-child-policy.mjs", "portal/portal.mjs", "dist", "packages", "package.json", "skill", "node_modules"]) {
       await linkFixtureSource(join(repositoryRoot, path), join(copy, path));
     }
     const out = join(copy, "out");

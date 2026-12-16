@@ -14,6 +14,7 @@
 // engine/<version>/ of the device directory (packages/core/src/engine-home.ts):
 //
 //   scripts/einzbern.mjs        the CLI entry and every module it reaches, as one file (scripts/lib/bundle.mjs)
+//   scripts/isolated-maintenance.mjs   offline copy rehearsal API
 //   scripts/einzbern-hook.mjs   the hook entry as one file, which the stable hook launcher imports
 //   scripts/library-catalog-worker.mjs  the CLI catalog adapter and its Node-only closure as one file
 //   launchers/einzbern.mjs      scripts/einzbern-launcher.mjs as it is; installed as engine/einzbern.mjs
@@ -247,6 +248,7 @@ async function packRelease({ version: requested, out }) {
     const tree = join(stage, name);
     await writeStaged(tree, "scripts/einzbern.mjs", (await bundleEntry(join(repositoryRoot, "scripts", "einzbern.mjs"))).code);
     await writeStaged(tree, "scripts/einzbern-hook.mjs", (await bundleEntry(join(repositoryRoot, "scripts", "einzbern-hook.mjs"))).code);
+    await writeStaged(tree, "scripts/isolated-maintenance.mjs", (await bundleEntry(join(repositoryRoot, "scripts", "isolated-maintenance.mjs"))).code);
     // Portable release: optional native source/tooling, no architecture-specific
     // binary, install hook or source lease service is implicitly enabled.
     await copyStaged(tree, "scripts/source-attestor-host.mjs", join(repositoryRoot, "dist/build/packages/core/src/source-attestor-host.mjs"));
