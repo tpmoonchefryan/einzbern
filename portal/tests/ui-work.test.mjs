@@ -63,7 +63,7 @@ test("Atelier keeps shared references visible and saves an explicit development 
 }, async t => {
   const fixture = await browserScratch(t, "involved-picker-", "OWNER");
   const { workspace, deviceEnv, projectId, second } = fixture;
-  const { declareChainIdentity } = await import("../../dist/build/packages/core/src/index.js");
+  const { declareChainIdentity } = await import("../../tests/helpers/registry-control.mjs");
   const libraryId = (await cli(["status", "--workspace", workspace], deviceEnv)).workspaceId;
   const secondId = (await cli(["status", "--workspace", second.library], deviceEnv)).workspaceId;
   const at = "2026-12-03T10:00:00Z";

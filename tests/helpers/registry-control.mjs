@@ -6,4 +6,4 @@
 // audit keeps the portal tree itself free of engine package paths. Each export is the defining module's
 // build, the U03 precedent.
 export { unregisterLibrary } from "../../dist/build/packages/core/src/registry.js";
-export { ensureProjectCoordination } from "../../dist/build/packages/core/src/project-chain.js";
+export { declareChainIdentity, ensureProjectCoordination } from "../../dist/build/packages/core/src/project-chain.js";
