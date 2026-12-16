@@ -18,7 +18,7 @@ corrected by a new decision.
 
 | Field | Meaning |
 | --- | --- |
-| `schemaVersion` | `einzbern.minutes.v1` |
+| `schemaVersion` | `einzbern.minutes.v1` for ordinary records or `einzbern.minutes.v2` for targeted records |
 | `externalKey` | the record's key, canonical (upper case), such as `TCRN-CROSS-MIN-233` |
 | `id` | `deriveStableId("minutes", externalKey)`; replay refuses any other value |
 | `projectId` | a live project |
@@ -239,6 +239,16 @@ the first refusal. Review the supplementation before enabling metadata-only reca
 | `KNOWLEDGE_ALREADY_RECORDED` | a card repeats a work record or a valid decision |
 
 ## Cross-project decisions (STORY-818)
+
+A record with any targeted decision uses `einzbern.minutes.v2` and
+`schemas/minutes-v2.schema.json`. The identifier covers the entire record,
+including any local decisions in it. Decision numbering and stable IDs stay
+the same. Ordinary records retain the original v1 schema. Readers must reject
+an unsupported version before interpreting any decision. Removing targets
+would change which projects apply the decision. Never strip them for export.
+Development snapshots that used v1 for targeted records require separate
+review before replay. Preserve the original streams and use the matching
+development reader in isolation.
 
 For a decision that applies outside its source project, put `targetProjects` on
 that decision's structured entry in `--decisions-file`. The event stores it in

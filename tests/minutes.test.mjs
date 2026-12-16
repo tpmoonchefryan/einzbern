@@ -174,6 +174,9 @@ test("STORY-818: only a named decision applies to its targets, including after p
     externalKey: "FREEZE-1", decisions: ["Pause publishing.", "Change meeting time."], decisionMetadata: [freeze, local],
   }, 6);
   const original = first.minutes.find(m => m.externalKey === "FREEZE-1");
+  assert.equal(original.schemaVersion, "einzbern.minutes.v2");
+  assert.throws(() => validateMinutesRecord({ ...original, schemaVersion: "einzbern.minutes.v1" }), { reasonCode: "MINUTES_RECORD_INVALID" });
+  assert.throws(() => validateMinutesRecord({ ...original, decisionMetadata: [local, local] }), { reasonCode: "MINUTES_RECORD_INVALID" });
   assert.deepEqual(original.linkedWorkIds, []);
   const read = (snapshot, key) => minutesById(snapshot, key).decisions[0];
   assert.deepEqual(read(first, "FREEZE-1#D1").targetProjects, targets);

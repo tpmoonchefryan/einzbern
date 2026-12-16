@@ -9,7 +9,7 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 //
 // The minutes a conference close wrote stay exactly as they were and are read beside the new
 // ones: minutesView merges both into one read-only list, a historical record titled by its
-// conference. Their records keep the tcrn.* schema; a new one is einzbern.minutes.v1.
+// conference. Their records keep the tcrn.* schema; ordinary minutes use v1 and targeted minutes use v2.
 //
 // TCRN-CROSS-SUB-426 (MIN-239 D3, D5, D6): a decision is valid or obsolete, one decision at a time.
 // Its number is minutes:<id>#D<n>, the historical minutes' decisions included. A decision becomes
@@ -40,6 +40,7 @@ import { familiesApart, referenceFamilies } from "./work-family.js";
 import type { WorkFamilyState } from "./work-family.js";
 import type { WorkspaceState } from "./workspace.js";
 
+export const TARGETED_MINUTES_VERSION = "einzbern.minutes.v2" as const;
 export const MINUTES_RECORD_VERSION = "einzbern.minutes.v1" as const;
 export const MINUTES_RECORDED_OPERATION = "minutes.recorded" as const;
 export const MINUTES_SUPPLEMENT_VERSION = "einzbern.minutes-supplement.v1" as const;
@@ -146,7 +147,7 @@ export function minutesSupplementContentDigest(source: MinutesSupplementSource):
 }
 
 export interface MinutesRecord {
-  readonly schemaVersion: typeof MINUTES_RECORD_VERSION;
+  readonly schemaVersion: typeof MINUTES_RECORD_VERSION | typeof TARGETED_MINUTES_VERSION;
   readonly id: string;
   readonly externalKey: string;
   readonly projectId: string;
@@ -411,7 +412,7 @@ export function validateMinutesRecord(value: unknown): MinutesRecord {
   if (keys.length !== fields.length || !fields.every((field) => keys.includes(field))) {
     fail("MINUTES_RECORD_INVALID", `a minutes record has exactly the fields ${RECORD_FIELDS.join(", ")}, with optional declarations and decisionMetadata`);
   }
-  if (document.schemaVersion !== MINUTES_RECORD_VERSION) fail("MINUTES_RECORD_INVALID", `schemaVersion must be ${MINUTES_RECORD_VERSION}`);
+  if (document.schemaVersion !== MINUTES_RECORD_VERSION && document.schemaVersion !== TARGETED_MINUTES_VERSION) fail("MINUTES_RECORD_INVALID", "unsupported minutes schemaVersion");
   let externalKey: string;
   try {
     externalKey = canonicalExternalKey(document.externalKey);
@@ -433,6 +434,10 @@ export function validateMinutesRecord(value: unknown): MinutesRecord {
   if (Object.hasOwn(document, "decisionMetadata")) {
     decisionMetadata = validateDecisionMetadata(document.decisionMetadata, decisions.length, false);
   }
+  const targeted = decisionMetadata?.some(entry => entry.targetProjects !== undefined) ?? false;
+  if (targeted !== (document.schemaVersion === TARGETED_MINUTES_VERSION)) {
+    fail("MINUTES_RECORD_INVALID", "only targeted minutes use einzbern.minutes.v2");
+  }
   try {
     parseStrictInstant(document.recordedAt);
   } catch {
@@ -441,7 +446,7 @@ export function validateMinutesRecord(value: unknown): MinutesRecord {
   if (document.revision !== 1 || document.tombstone !== false) fail("MINUTES_RECORD_INVALID", "a minutes record is written once: revision 1, not a tombstone");
   const declarations = Object.hasOwn(document, "declarations") ? validateDeclarations(document.declarations, document.id as string, decisions.length) : null;
   return {
-    schemaVersion: MINUTES_RECORD_VERSION,
+    schemaVersion: document.schemaVersion,
     id: document.id as string,
     externalKey,
     projectId: document.projectId as string,

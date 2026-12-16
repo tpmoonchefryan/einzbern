@@ -106,6 +106,7 @@ import { AssignmentGateError, validateGateRecord } from "./assignment-gate.js";
 import {
   MINUTES_RECORDED_OPERATION,
   MINUTES_RECORD_VERSION,
+  TARGETED_MINUTES_VERSION,
   MINUTES_SUPPLEMENTED_OPERATION,
   MINUTES_SUPPLEMENT_VERSION,
   MinutesError,
@@ -5362,7 +5363,7 @@ export function recordMinutesDelta(input: RecordMinutesInput & { readonly occurr
     }
     const declarations = declarationsFromInput(input, id);
     const record = validateMinutesRecord({
-      schemaVersion: MINUTES_RECORD_VERSION,
+      schemaVersion: input.decisionMetadata?.some(entry => entry?.targetProjects !== undefined) ? TARGETED_MINUTES_VERSION : MINUTES_RECORD_VERSION,
       id,
       externalKey,
       projectId: input.projectId,
