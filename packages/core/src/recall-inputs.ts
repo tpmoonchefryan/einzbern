@@ -827,11 +827,12 @@ export function recallContextEntries(hits: readonly RecallHit[], perPromptBytes:
 // An explicit source is supplied by the caller. Never widen the local recall index,
 // inherit a parent's targets, or follow a link from work to an entire minutes record.
 export function governanceWorkInputs(
-  state: Pick<WorkspaceState, "metadata" | "projects" | "work">,
+  state: Pick<WorkspaceState, "metadata" | "projects" | "work" | "library">,
   source: ProjectReference,
   target: ProjectReference,
 ): readonly RecallWorkInput[] {
   assertGovernanceScope(state, source, target);
+  if (ambiguousProjects(state, source, target)) return [];
   return state.work.filter(record =>
     !record.tombstone && record.projectId === source.projectId &&
     (RECALL_INDEXED_WORK_KINDS as readonly string[]).includes(record.kind) &&
@@ -844,7 +845,7 @@ export function governanceWorkInputs(
 
 /** Append only within the caller's remaining budget. Each line identifies its source. */
 export function governanceWorkCandidates(
-  state: Pick<WorkspaceState, "metadata" | "projects" | "work">,
+  state: Pick<WorkspaceState, "metadata" | "projects" | "work" | "library">,
   source: ProjectReference,
   target: ProjectReference,
   query: string,
@@ -869,8 +870,16 @@ function assertGovernanceScope(state: Pick<WorkspaceState, "metadata" | "project
   }
 }
 
-export function governanceIncomplete(state: WorkspaceState): boolean {
-  return !state.headEventHash || (state.library?.rejectedEvents.some(event =>
+// Stream redirects cannot disambiguate nested project references from other streams.
+function ambiguousProjects(state: Pick<WorkspaceState, "library">, source: ProjectReference, target: ProjectReference): boolean {
+  const ids = [source.projectId, target.projectId];
+  return state.library?.aliases.some(alias =>
+    alias.kind === "project" && (ids.includes(alias.id) || ids.includes(alias.aliasId))
+  ) ?? false;
+}
+
+export function governanceIncomplete(state: WorkspaceState, source: ProjectReference, target: ProjectReference): boolean {
+  return ambiguousProjects(state, source, target) || !state.headEventHash || (state.library?.rejectedEvents.some(event =>
     event.operation === null || event.operation.includes("minutes") || event.recordId?.startsWith("minutes:")
   ) ?? false);
 }
@@ -878,7 +887,7 @@ export function governanceIncomplete(state: WorkspaceState): boolean {
 // Resolve lifecycle declarations against the entire validated library before selecting a target.
 export function governanceDecisions(state: WorkspaceState, source: ProjectReference, target: ProjectReference): readonly { ref: string; title: string; text: string; status: "valid" }[] {
   assertGovernanceScope(state, source, target);
-  if (governanceIncomplete(state)) return [];
+  if (governanceIncomplete(state, source, target)) return [];
   return [...decisionLedger(state).decisions.values()].flatMap(entry =>
     entry.status === "valid" && entry.projectId === source.projectId &&
     entry.metadata?.targetProjects?.some(ref => ref.libraryId === target.libraryId && ref.projectId === target.projectId)
@@ -892,7 +901,7 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
   const source = { libraryId, projectId: sourceId }, target = { libraryId, projectId: targetId };
   const metadataOnly = recallMetadataOnly(state.settings);
   const decisions = governanceDecisions(state, source, target);
-  if (governanceIncomplete(state)) return { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" };
+  if (governanceIncomplete(state, source, target)) return { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" };
   if (limit <= 0 || bytes <= 0) return decisions.length
     ? { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" }
     : { governanceContext: [] };
@@ -908,7 +917,7 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
   const shown = new Set<string>();
   function append(ref: string, label: string): void {
     const line = [sourceId, label, ref].join(" · ");
-    const size = Buffer.byteLength(line) + 1;
+    const size = Buffer.byteLength(line) + (governanceContext.length ? 1 : 0);
     if (size > bytes || governanceContext.length >= limit) return;
     bytes -= size;
     governanceContext.push(line);
@@ -916,9 +925,10 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
   }
   for (const hit of records) append(hit.id, hit.title.replace(/\s+/gu, " ").trim());
 
-  const work = governanceWorkCandidates(state, source, target, query, limit - governanceContext.length, bytes, tau);
+  const separator = governanceContext.length ? 1 : 0;
+  const work = governanceWorkCandidates(state, source, target, query, limit - governanceContext.length, bytes - separator, tau);
   governanceContext.push(...work);
-  if (work.length) bytes -= Buffer.byteLength(work.join("\n")) + 1;
+  if (work.length) bytes -= Buffer.byteLength(work.join("\n")) + separator;
   // Scope is evidence for review only. Keep unmatched titles and bodies private.
   for (const { ref } of decisions) {
     if (governanceContext.length >= limit) break;

@@ -5090,7 +5090,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       const current = state.headEventHash === values["head-event-hash"];
       const decision = current ? governanceDecisions(state, source, target).find(entry => entry.ref === ref) ?? null : null;
       io.write(canonicalJson({ schemaVersion: "tcrn.governance-read.v1", source, target, headEventHash: state.headEventHash,
-        reasonCode: governanceIncomplete(state) ? "GOVERNANCE_INCOMPLETE" : !current ? "GOVERNANCE_STALE" : decision ? "GOVERNANCE_READY" : "GOVERNANCE_UNAVAILABLE", decision }));
+        reasonCode: governanceIncomplete(state, source, target) ? "GOVERNANCE_INCOMPLETE" : !current ? "GOVERNANCE_STALE" : decision ? "GOVERNANCE_READY" : "GOVERNANCE_UNAVAILABLE", decision }));
       return;
     }
     const result = await readRecallReferences(values.workspace!, at, references, booleanValue(values.full, "full"));

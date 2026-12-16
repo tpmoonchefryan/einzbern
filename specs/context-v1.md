@@ -223,4 +223,5 @@ Only `GOVERNANCE_READY` provides the decision text. An unavailable result, an in
 an unconfirmed replica leaves the affected action pending verification. Matching a locally observed
 head alone cannot establish synchronization with another device. Check exceptions alongside the
 original restriction. Lifting a restriction grants no additional authority to publish.
+If either project is the original or renamed ID of a project key collision, both verification and recall report `GOVERNANCE_INCOMPLETE` without governance content. Unrelated project pairs remain eligible.
 A rejected minutes event or an unclassified rejection yields `GOVERNANCE_INCOMPLETE` and no governance lines. Local candidates remain available.

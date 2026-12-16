@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { governanceCandidates, governanceDecisions, governanceWorkCandidates, governanceWorkInputs } from "../dist/build/packages/core/src/recall-inputs.js";
 import { COMMAND_CATALOG, runCli } from "../dist/build/packages/cli/src/index.js";
 import { HOST_HOOK_EVENTS } from "../dist/build/packages/core/src/host-hooks.js";
 import {
@@ -342,6 +343,27 @@ test("STORY-817 governance preserves local candidates and verifies one current t
     decisionMetadata: [{ title: "hidden topic", tags: [] }, freeze],
   });
   const id = recorded.minutes.find(m => m.externalKey === "GOV-1").id;
+  const [from, to] = [source, target].map(projectId => ({ libraryId: state.metadata.workspaceId, projectId }));
+  const candidates = (snapshot, query, bytes) => governanceCandidates(snapshot, source, target, query, 3, bytes, 0);
+  for (const query of ["Release quarantine Quokka handoff", "Quokka handoff"]) {
+    const lines = candidates(recorded, query, 800).governanceContext;
+    assert.equal(lines.length, 2);
+    const size = Buffer.byteLength(lines.join("\n"));
+    assert.deepEqual(candidates(recorded, query, size).governanceContext, lines);
+    assert.deepEqual(candidates(recorded, query, size - 1).governanceContext, lines.slice(0, 1));
+  }
+  const alias = { kind: "project", externalKey: "PRODUCT", aliasExternalKey: "PRODUCT-2",
+    id: "project:unrelated", aliasId: "project:renamed", deviceId: "b".repeat(32), streamId: "stream:other", sequence: 1 };
+  const snapshot = entry => ({ ...recorded, library: { ...recorded.library, aliases: [entry] } });
+  assert.equal(governanceDecisions(snapshot(alias), from, to).length, 1);
+  assert.equal(governanceWorkInputs(snapshot(alias), from, to).length, 1);
+  for (const project of [source, target]) for (const field of ["id", "aliasId"]) {
+    const merged = snapshot({ ...alias, [field]: project });
+    assert.deepEqual(governanceWorkInputs(merged, from, to), []);
+    assert.deepEqual(governanceWorkCandidates(merged, from, to, "Quokka", 3, 800), []);
+    assert.deepEqual(governanceDecisions(merged, from, to), []);
+    assert.deepEqual(candidates(merged, "Quokka", 800), { governanceContext: [], governanceReasonCode: "GOVERNANCE_INCOMPLETE" });
+  }
   const local = ["--project-id", target, "--view", "candidates", "--tau", "0"];
   const scoped = [...local, "--governance-project-id", source];
   const query = "Release quarantine 召回命中行";
