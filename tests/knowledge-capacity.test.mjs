@@ -52,6 +52,7 @@ const SUBJECTS = [
 async function fixture(t, externalKey) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "einzbern-sub310-")));
   t.after(() => rm(base, { recursive: true, force: true }));
+  ownDeviceHome(t, base);
   const workspace = join(base, "workspace");
   await initializeLibrary({ root: workspace, createdAt: "2026-01-01T00:00:00Z" });
   const project = await createProject(workspace, { occurredAt: "2026-01-01T00:00:01Z", externalKey: `${externalKey}-PROJECT`, name: "SUB-310 fixture" });
@@ -61,11 +62,10 @@ async function fixture(t, externalKey) {
 
 // A user crest of the test's own, in a device directory beside its library, so no other test's user
 // cards are in it; the test process's device is put back afterwards.
-function ownDeviceHome(t, fx) {
+function ownDeviceHome(t, base) {
   const previous = process.env.EINZBERN_HOME;
-  process.env.EINZBERN_HOME = join(fx.base, "device");
+  process.env.EINZBERN_HOME = join(base, "device");
   t.after(() => { process.env.EINZBERN_HOME = previous; resetRecallCache(); });
-  return process.env.EINZBERN_HOME;
 }
 
 function card(externalKey, subject, body, overrides = {}) {
@@ -176,7 +176,6 @@ test("R17 (MIN-238 D1): a library crest holding more than the old 131,072-byte d
 
 test("INC-399: complete bodies, summaries and snippets cross their former ceilings in both crests", async (t) => {
   const fx = await fixture(t, "FIXTURE-SUB-310-CARD-LIMITS");
-  ownDeviceHome(t, fx);
   const fields = [["body", "x".repeat(8_193)], ["summary", "s".repeat(2_049)], ["snippet", "n".repeat(513)]];
   let ordinal = 0;
   for (const scope of ["role", "user"]) {
