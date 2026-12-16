@@ -21,13 +21,15 @@ filesystem permissions or independently establish the operator's authority.
 
 Explicitly bound appends check the target device and current manifest under
 the bound library lock. A direct append acquires that lock when needed.
-During enrollment a local .pending file beside the lock records the proposed
-first manifest digest before the stream directory is created. Keep that home,
+During explicit enrollment or the first workspace append to an empty library,
+a local .pending file beside the lock records the proposed
+first manifest digest and admission mode before any format upgrade or stream creation. Keep that home,
 library, binding and all request inputs including timestamp and segment settings
 unchanged after interruption. Check for an already committed event first.
-If the manifest is absent, retry the identical command with enrollment enabled.
+If the manifest is absent, retry the identical command with the original enrollment setting.
 Recovery verifies the proposed digest and existing segment and temporary manifest
-bytes before creating any missing segments. A changed clock or request, partial
+bytes before upgrading or creating any missing segments. An interrupted targeted
+first write checks the prospective format and all version gates before publication. A changed clock or request, partial
 bytes, unknown files or either retirement marker require investigation. Preserve
 the evidence and stop. Never delete a stream or fabricate a pending file.
 After commit verify the event and remove the enrollment option.

@@ -4800,6 +4800,7 @@ interface LibraryCrestStream {
 }
 
 async function libraryCrestStream(scan: KnowledgeStoreScan): Promise<LibraryCrestStream> {
+  const device = await requireLibraryWriter(scan.workspaceRoot, scan.workspace.metadata.workspaceId, scan.eventHeads);
   const eventsPath = resolve(scan.storeRoot, CREST_EVENTS_DIRECTORY);
   try {
     await mkdir(eventsPath, { mode: 0o700 });
@@ -4807,7 +4808,6 @@ async function libraryCrestStream(scan: KnowledgeStoreScan): Promise<LibraryCres
     if ((error as { code?: string }).code !== "EEXIST") fail("KNOWLEDGE_PATH_INVALID", `${eventsPath}:${String(error)}`);
   }
   const eventsRoot = await boundDirectory(eventsPath, scan.storeRoot);
-  const device = await requireLibraryWriter(scan.workspaceRoot, scan.workspace.metadata.workspaceId, scan.eventHeads);
   const streamPath = resolve(eventsRoot, device.deviceId);
   try {
     await mkdir(streamPath, { mode: 0o700 });

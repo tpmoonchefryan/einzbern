@@ -46,7 +46,9 @@ export async function requireLibraryWriter(
   root: string, libraryId: string, crestHeads: readonly { readonly deviceId: string }[] = [], allowPending = false,
 ): Promise<DeviceIdentity> {
   const { home, device, enroll } = await libraryWriter(root, libraryId);
-  const chain = await streams(join(root, "akasha"));
+  const parent = join(root, "akasha");
+  if (await exists(parent) && !(await lstat(parent)).isDirectory()) refuse();
+  const chain = await streams(parent);
   if (device) {
     const id = device.deviceId;
     const directory = join(root, "akasha", id);
@@ -55,9 +57,13 @@ export async function requireLibraryWriter(
       if (!(await lstat(directory)).isDirectory()) refuse();
       const { readStreamManifest } = await import("./akasha.js");
       const manifest = await readStreamManifest(root, id);
-      if (!manifest && !(allowPending && enroll && await hasPending(await pendingPath(root, libraryId, home, id)))) refuse();
+      if (!manifest) {
+        if (!allowPending || !await hasPending(await pendingPath(root, libraryId, home, id))) refuse();
+        if (!enroll && (chain.length !== 1 || (await streams(join(root, "crest", "events"))).length)) refuse();
+      }
       return device;
     }
+    if (!allowPending && await hasPending(await pendingPath(root, libraryId, home, id))) refuse();
     if (enroll || crestHeads.some(head => head.deviceId === id)) return device;
   }
   if (chain.length || (await streams(join(root, "crest", "events"))).length) refuse();

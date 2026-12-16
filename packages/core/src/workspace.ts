@@ -4217,7 +4217,7 @@ async function commitAppend(prepared: PreparedAppend, options: WorkspaceMutation
   const { library, deviceId, state, own, appended, current } = prepared;
   if ((await requireLibraryWriter(library.root, library.manifest.libraryId, [], true)).deviceId !== deviceId) throw new Error("Library writer changed before commit");
   crash("before-write", options.crashAt);
-  const { stream: committed, minEngineVersion } = await appendStreamEventsWithFloor(library, own, appended, { segmentBytes: segmentBytesForState(current) });
+  const { stream: committed, minEngineVersion } = await appendStreamEventsWithFloor(library, own, appended, { workspaceWriter: true, segmentBytes: segmentBytesForState(current) });
   crash("after-event-commit", options.crashAt);
   appendRecorder.getStore()?.push(...appended);
   const streams = [...(state.library?.streams ?? []).filter((stream) => stream.deviceId !== deviceId), streamHead(committed)]

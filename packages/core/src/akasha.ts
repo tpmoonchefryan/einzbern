@@ -654,6 +654,8 @@ export async function withLibraryWriteLock<T>(library: Library, operation: () =>
 const heldLock = new AsyncLocalStorage<{ path: string; active: boolean }>();
 
 export interface AppendOptions {
+  // Workspace writes use local identity even without an isolated binding.
+  readonly workspaceWriter?: boolean;
   readonly home?: string;
   // storage.segmentBytes: a segment that would grow past this is closed and a new one begun.
   readonly segmentBytes?: number;
@@ -765,8 +767,8 @@ export async function appendStreamEventsWithFloor(
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
-  let intent: string | undefined;
-  if (process.env.EINZBERN_LIBRARY_WRITER !== undefined) {
+  let intent: { path: string; enroll: boolean } | undefined;
+  if (options.workspaceWriter || process.env.EINZBERN_LIBRARY_WRITER !== undefined) {
     library = await openLibrary(library.root);
     const { root, manifest: { libraryId } } = library;
     const { home, device, enroll } = await libraryWriter(root, libraryId);
@@ -779,7 +781,7 @@ export async function appendStreamEventsWithFloor(
     if (canonicalJson(current ?? emptyStreamManifest(library, device)) !== canonicalJson(manifest)) {
       fail("AKASHA_INPUT_INVALID", "stale or foreign stream manifest");
     }
-    if (!current && enroll) intent = await pendingPath(root, libraryId, home, device.deviceId);
+    if (!current) intent = { path: await pendingPath(root, libraryId, home, device.deviceId), enroll };
   }
   if ((await retirementCopies(library.root, manifest.deviceId)).some(copy => copy !== null)) {
     fail("AKASHA_INPUT_INVALID", "retired device must reconnect with a new identity");
@@ -802,23 +804,22 @@ export async function appendStreamEventsWithFloor(
   // A 5.10.0 reader skips targeted decisions. Fence both a fresh open and a writer
   // holding an old Library handle before touching segment bytes. Interrupted upgrades
   // leave the old event head readable by this engine and can be retried under the lock.
-  if (library.manifest.formatVersion < 4 && targeted) {
+  const upgrade = library.manifest.formatVersion < 4 && targeted;
+  if (upgrade) {
     assertUpgradeReady(await libraryUpgradeReadiness(library, options));
     const upgraded = { ...library.manifest, formatVersion: LIBRARY_FORMAT_VERSION, minEngineVersion: FRAMEWORK_VERSION };
-    await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
     library = { ...library, manifest: upgraded };
   }
-  if (!intent) await mkdir(directory, { recursive: true });
-  if (library.manifest.formatVersion >= 4 && manifest.formatVersion < 4) {
+  const raiseStream = library.manifest.formatVersion >= 4 && manifest.formatVersion < 4;
+  if (raiseStream) {
     manifest = { ...manifest, formatVersion: library.manifest.formatVersion, engineVersion: FRAMEWORK_VERSION };
-    if (!intent) await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
   }
   const segments = [...manifest.segments];
   const last = segments.at(-1);
   // The active segment: the last one, if it is NDJSON and has room; otherwise a new one. Bytes a
   // crashed writer left after the committed length are cut off before anything is appended.
   let active: StreamSegment | null = last !== undefined && last.name.endsWith(".ndjson") && last.bytes < segmentBytes ? last : null;
-  if (active !== null) await truncateTo(join(directory, active.name), active.bytes);
+  const tail = active;
   const appended = new Map<string, string>();
   const fresh = new Set<string>();
   for (const event of events) {
@@ -843,9 +844,14 @@ export async function appendStreamEventsWithFloor(
     engineVersion: FRAMEWORK_VERSION,
     formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
   });
-  const first = intent ? await prepareFirstWrite(intent, directory, canonicalJson(nextManifest(
+  const first = intent ? await prepareFirstWrite(intent.path, directory, intent.enroll, canonicalJson(nextManifest(
     segments.map(segment => ({ ...segment, sha256: sha256(Buffer.from(appended.get(segment.name)!)) })),
   )), appended) : undefined;
+  // Only publish the prospective floor after matching all first-write evidence.
+  if (upgrade) await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(library.manifest));
+  await mkdir(directory, { recursive: true });
+  if (raiseStream && !first) await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+  if (tail !== null) await truncateTo(join(directory, tail.name), tail.bytes);
   // A fresh segment is written whole (replacing any uncommitted file of that name); the
   // active one is appended to.
   for (const [name, bytes] of appended) {
