@@ -574,6 +574,44 @@ test("548-AC4: a profile without the plugin is a hint, and hooks-present stays g
   assert.deepEqual([dsh.causes, dsh.hints], [[], ["DSH_PLUGIN_MISSING"]]);
 });
 
+test("809: enabling the same DSH entry retains its launcher until config is replaced", async context => {
+  const fixture = await healthy(context);
+  const insert = "- insert:\n    - id: mana-orchestrate\n      name: dsh-mana-orchestrate\n      config:\n        deviceHome: ~/other-engine\n";
+  const profile = await dshProfile(fixture, "active", { version: "0.2.0" });
+  const name = "name: dsh-mana-orchestrate\n  ";
+  for (const [override, directory] of [
+    ["disabled: false", "other-engine"],
+    ["config:\n    timeoutMs: 4000", null],
+    [name + "disabled: false", "other-engine"],
+    [name + "config:\n    deviceHome: ~/third-engine", "third-engine"],
+    [name + "config:\n    timeoutMs: 4000", null],
+  ]) {
+    const matches = directory === null;
+    await writeFile(join(profile, "cordis.patch.yml"), insert + `- id: mana-orchestrate\n  ${override}\n`);
+    const before = await treeSnapshot(profile);
+    const results = await doctor(fixture);
+    assert.deepEqual(await treeSnapshot(profile), before);
+    if (matches) assert.equal(byCheck(results, "hooks-present").ok, true);
+    else assertOnlyRed(results, "hooks-present", "DSH_PLUGIN_HOOK_PATH_MISMATCH");
+    const entry = dshEntry(results);
+    assert.deepEqual(entry.hints, []);
+    assert.equal(entry.profiles[0].hookPathMatches, matches);
+    const home = matches ? fixture.deviceHome : join(fixture.home, directory);
+    assert.equal(entry.profiles[0].hookPath, join(home, "engine", "hook.mjs"));
+  }
+});
+
+test("809: doctor surfaces partial installs and conflicts without guessing the active launcher", async context => {
+  const fixture = await healthy(context);
+  const profile = await dshProfile(fixture, "partial", { patch: "- id: mana-orchestrate\n  name: my-plugin\n" });
+  await rm(join(profile, "node_modules"), { recursive: true });
+  const before = await treeSnapshot(profile);
+  const entry = dshEntry(await doctor(fixture));
+  assert.deepEqual(entry.hints, ["DSH_PLUGIN_PATCH_CONFLICT", "DSH_PLUGIN_PACKAGE_UNREADABLE"]);
+  assert.equal(entry.profiles[0].hookPathMatches, null);
+  assert.deepEqual(await treeSnapshot(profile), before);
+});
+
 test("548-AC4: a plugin that runs another launcher makes hooks-present red with DSH_PLUGIN_HOOK_PATH_MISMATCH", async (context) => {
   const fixture = await healthy(context);
   const elsewhere = join(fixture.base, "elsewhere-device");

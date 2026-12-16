@@ -10,14 +10,11 @@
 //   installed     the profile's package.json lists dsh-mana-orchestrate in its dependencies
 //   version       <profile>/node_modules/dsh-mana-orchestrate/package.json's version, or null
 //   hookPath      <deviceHome>/engine/hook.mjs, deviceHome being the plugin entry's deviceHome in
-//                 <profile>/cordis.patch.yml; empty or unreadable is the plugin's default, which is
-//                 EINZBERN_HOME or ~/.einzbern
+//                 <profile>/cordis.patch.yml. Missing overrides use EINZBERN_HOME or ~/.einzbern.
+//                 An unreadable or ambiguous patch leaves the launcher unknown.
 //
-// The engine has no YAML reader, so cordis.patch.yml is read line by line, only as far as the
-// plugin entry's deviceHome; whatever that reading cannot find is the plugin's default. Causes:
-// DSH_PLUGIN_MISSING (a profile without the plugin), DSH_PLUGIN_HOOK_PATH_MISMATCH (the plugin would
-// run another launcher than this device directory's) and DSH_PROFILE_UNREADABLE (a profile whose
-// package.json cannot be read).
+// TCRN-CROSS-STORY-809: keep dependency declarations separate from local package evidence.
+// An interrupted install or retained patch warrants review. No repair or deletion is implied.
 
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -29,6 +26,11 @@ export const DSH_PLUGIN_PACKAGE = "dsh-mana-orchestrate" as const;
 export const DSH_PLUGIN_ENTRY_ID = "mana-orchestrate" as const;
 export const DSH_PLUGIN_REASON_CODES = Object.freeze([
   "DSH_PLUGIN_MISSING",
+  "DSH_PLUGIN_PACKAGE_UNREADABLE",
+  "DSH_PLUGIN_VERSION_UNVERIFIED",
+  "DSH_PLUGIN_VERSION_MISMATCH",
+  "DSH_PLUGIN_PATCH_CONFLICT",
+  "DSH_PLUGIN_PATCH_RETAINED",
   "DSH_PLUGIN_HOOK_PATH_MISMATCH",
   "DSH_PROFILE_UNREADABLE",
 ] as const);
@@ -48,9 +50,9 @@ export interface DshProfileInspection {
   readonly name: string;
   readonly installed: boolean;
   readonly version: string | null;
-  // The launcher the plugin would run; null when the profile does not carry the plugin.
+  // The configured launcher, when identifiable. This does not establish activation.
   readonly hookPath: string | null;
-  // null when the profile does not carry the plugin.
+  // null if no launcher could be identified.
   readonly hookPathMatches: boolean | null;
   readonly causes: readonly DshPluginReasonCode[];
 }
@@ -81,37 +83,86 @@ async function readJson(path: string): Promise<unknown> {
 }
 
 function unquote(value: string): string {
-  const trimmed = value.replace(/\s+#.*$/u, "").trim();
-  const quoted = /^(["'])(.*)\1$/u.exec(trimmed);
-  return quoted === null ? trimmed : quoted[2] ?? "";
+  // Only consume one scalar. Quotes inside a trailing comment have no meaning.
+  const single = /^'(?:[^']|'')*'(?=\s+#|\s*$)/u.exec(value);
+  if (single) return single[0].slice(1, -1).replaceAll("''", "'");
+  const double = /^"(?:[^"\\]|\\.)*"(?=\s+#|\s*$)/u.exec(value);
+  if (double) {
+    try {
+      return JSON.parse(double[0]) as string;
+    } catch {
+      // Keep unsupported YAML escapes literal.
+      return double[0].slice(1, -1);
+    }
+  }
+  return value.replace(/(?:^|\s)#.*$/u, "").trim();
 }
 
-/**
- * The deviceHome the plugin entry of a cordis.patch.yml names, or "" when it names none or the
- * text cannot be read this far. An entry starts at a list item; it is the plugin's when it has
- * `id: mana-orchestrate` or `name: dsh-mana-orchestrate`.
- */
-export function dshPatchDeviceHome(text: string): string {
-  const entries: string[][] = [];
+// A package supplies its own insertion. A profile may contain only an id-based
+// override. Keep nested lists and following sibling patches out of its config.
+// This is a diagnostic for block mappings, not an interpreter for arbitrary YAML.
+function inspectPatch(text: string): { present: boolean; conflict: boolean; configured: string } {
+  type Entry = { nested: boolean; id?: string; name?: string; deviceHome?: string };
+  const entries: Entry[] = [];
+  let entry: Entry | undefined;
+  let rootDepth: number | undefined;
+  let insertDepth: number | undefined;
+  let indent = 0;
+  let configIndent: number | undefined;
   for (const line of text.split(/\r?\n/u)) {
-    if (/^\s*-\s+\S/u.test(line) && /^\s*-\s+(id|name):/u.test(line)) entries.push([]);
-    entries.at(-1)?.push(line.replace(/^(\s*)-\s+/u, "$1  "));
-  }
-  for (const entry of entries) {
-    const ours = entry.some((line) => {
-      const match = /^\s*(id|name):\s*(.*)$/u.exec(line);
-      if (match === null) return false;
-      const value = unquote(match[2] ?? "");
-      return (match[1] === "id" && value === DSH_PLUGIN_ENTRY_ID) || (match[1] === "name" && value === DSH_PLUGIN_PACKAGE);
-    });
-    if (!ours) continue;
-    for (const line of entry) {
-      const match = /^\s*deviceHome:\s*(.*)$/u.exec(line);
-      if (match !== null) return unquote(match[1] ?? "");
+    if (/^\s*(?:#|$)/u.test(line)) continue;
+    const item = /^ *- +/u.exec(line);
+    if (item) {
+      const depth = line.length - line.trimStart().length;
+      rootDepth ??= depth;
+      // Only the root list and direct children of a root insert are patches.
+      // A sequence can start in the same column as its mapping key.
+      if (depth === rootDepth) insertDepth = undefined;
+      else if (insertDepth === undefined || (insertDepth !== 0 && depth !== insertDepth)) {
+        if (configIndent === 0) configIndent = undefined;
+        continue;
+      } else insertDepth = depth;
+      indent = item[0].length;
+      entry = { nested: depth > rootDepth };
+      entries.push(entry);
+      configIndent = undefined;
     }
-    return "";
+    if (!entry) continue;
+    const field = item ? line.slice(indent) : line.trimStart();
+    const depth = line.length - field.length;
+    if (depth < indent) {
+      insertDepth = undefined;
+      entry = undefined;
+      continue;
+    }
+    const match = /^(id|name|insert|config|deviceHome):\s*(.*)$/u.exec(field);
+    const key = match?.[1];
+    if (depth === indent) {
+      if (!entry.nested) insertDepth = key === "insert" ? 0 : undefined;
+      configIndent = key === "config" ? 0 : undefined;
+      // DSH replaces config as a whole. An omitted config preserves the previous path.
+      if (key === "config") entry.deviceHome = "";
+    } else if (configIndent === 0) configIndent = depth;
+    if ((depth === indent && (key === "id" || key === "name")) ||
+        (depth === configIndent && key === "deviceHome")) {
+      entry[key] = unquote(match?.[2] ?? "");
+    }
   }
-  return "";
+  const ours = entries.filter(row => row.id === DSH_PLUGIN_ENTRY_ID || row.name === DSH_PLUGIN_PACKAGE);
+  let configured = "";
+  for (const [index, row] of ours.entries()) {
+    // Only subsequent top-level patches targeting the same id can amend an entry.
+    if ((row.name !== undefined && row.name !== DSH_PLUGIN_PACKAGE) ||
+        (index > 0 && (row.nested || !row.id || ours[0]?.id !== row.id))) {
+      return { present: true, conflict: true, configured: "" };
+    }
+    configured = row.deviceHome ?? configured;
+  }
+  return { present: ours.length > 0, conflict: false, configured };
+}
+
+export function dshPatchDeviceHome(text: string): string {
+  return inspectPatch(text).configured;
 }
 
 function pluginDeviceHome(configured: string, input: DshPluginInput): string {
@@ -130,31 +181,53 @@ async function inspectProfile(root: string, name: string, input: DshPluginInput,
   } catch {
     return { name, installed: false, version: null, hookPath: null, hookPathMatches: null, causes: ["DSH_PROFILE_UNREADABLE"] };
   }
-  const dependencies = isObject(manifest) && isObject(manifest["dependencies"]) ? manifest["dependencies"] : {};
-  if (!Object.hasOwn(dependencies, DSH_PLUGIN_PACKAGE)) {
-    return { name, installed: false, version: null, hookPath: null, hookPathMatches: null, causes: ["DSH_PLUGIN_MISSING"] };
+  if (!isObject(manifest) || (manifest["dependencies"] !== undefined && !isObject(manifest["dependencies"]))) {
+    return { name, installed: false, version: null, hookPath: null, hookPathMatches: null, causes: ["DSH_PROFILE_UNREADABLE"] };
   }
+  const dependencies = manifest["dependencies"] ?? {};
+  const causes: DshPluginReasonCode[] = [];
+  let patch = inspectPatch("");
+  try {
+    patch = inspectPatch(await readFile(join(directory, "cordis.patch.yml"), "utf8"));
+  } catch (error) {
+    if (!isObject(error) || error["code"] !== "ENOENT") causes.push("DSH_PROFILE_UNREADABLE");
+  }
+  if (patch.conflict) causes.push("DSH_PLUGIN_PATCH_CONFLICT");
+  if (!Object.hasOwn(dependencies, DSH_PLUGIN_PACKAGE)) {
+    causes.push("DSH_PLUGIN_MISSING");
+    if (patch.present) causes.push("DSH_PLUGIN_PATCH_RETAINED");
+    return { name, installed: false, version: null, hookPath: null, hookPathMatches: null, causes };
+  }
+  const requested = dependencies[DSH_PLUGIN_PACKAGE];
+  if (typeof requested !== "string" || requested.trim() === "") causes.push("DSH_PROFILE_UNREADABLE");
   let version: string | null = null;
   try {
     const installed = await readJson(join(directory, "node_modules", DSH_PLUGIN_PACKAGE, "package.json"));
-    if (isObject(installed) && typeof installed["version"] === "string") version = installed["version"];
+    if (isObject(installed) && (installed["name"] === undefined || installed["name"] === DSH_PLUGIN_PACKAGE) && typeof installed["version"] === "string") {
+      version = installed["version"];
+    }
   } catch {
-    version = null;
+    // A declared dependency can be missing after an interrupted install.
   }
-  let configured = "";
-  try {
-    configured = dshPatchDeviceHome(await readFile(join(directory, "cordis.patch.yml"), "utf8"));
-  } catch {
-    configured = "";
+  if (!version) causes.push("DSH_PLUGIN_PACKAGE_UNREADABLE");
+  // The diagnostic recognizes the historic shell and the launcher bundle. Neither
+  // recognition nor a matching path establishes that DSH loaded a compatible plugin.
+  else if (version !== "0.1.0" && version !== "0.2.0") causes.push("DSH_PLUGIN_VERSION_UNVERIFIED");
+  if (version && typeof requested === "string" && /^\d+\.\d+\.\d+$/u.test(requested) && requested !== version) {
+    causes.push("DSH_PLUGIN_VERSION_MISMATCH");
+  }
+  if (patch.conflict || causes.includes("DSH_PROFILE_UNREADABLE")) {
+    return { name, installed: true, version, hookPath: null, hookPathMatches: null, causes };
   }
   let hookPath: string | null = null;
   try {
-    hookPath = hookLauncherPath(pluginDeviceHome(configured, input), input.platform ?? process.platform);
+    hookPath = hookLauncherPath(pluginDeviceHome(patch.configured, input), input.platform ?? process.platform);
   } catch {
     hookPath = null;
   }
   const hookPathMatches = hookPath !== null && hookPath === expected;
-  return { name, installed: true, version, hookPath, hookPathMatches, causes: hookPathMatches ? [] : ["DSH_PLUGIN_HOOK_PATH_MISMATCH"] };
+  if (!hookPathMatches) causes.push("DSH_PLUGIN_HOOK_PATH_MISMATCH");
+  return { name, installed: true, version, hookPath, hookPathMatches, causes };
 }
 
 /** Each DSH profile on this device and what it says about the plugin. Reads; writes nothing. */
