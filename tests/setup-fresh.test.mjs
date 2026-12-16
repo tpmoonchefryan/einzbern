@@ -543,6 +543,10 @@ test("548-AC4: the fresh plan lists what the DSH profiles say about the plugin, 
   assert.equal(planned.dshPlugin.detected, true);
   assert.deepEqual(planned.dshPlugin.profiles.map((entry) => [entry.name, entry.installed, entry.version, entry.hookPathMatches]), [["p1", true, "0.1.0", true]]);
   assert.deepEqual(planned.writes.filter((entry) => entry.path.startsWith(join(f.home, ".dsh"))), [], "no step writes a DSH profile");
+  await rm(join(profile, "node_modules"), { recursive: true });
+  const partial = await plan(f);
+  assert.deepEqual(partial.dshPlugin.causes, ["DSH_PLUGIN_PACKAGE_UNREADABLE"]);
+  assert.equal(partial.writes.some(entry => entry.path.startsWith(join(f.home, ".dsh"))), false);
 });
 
 
