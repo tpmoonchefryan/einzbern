@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // TCRN-CROSS-STORY-539 GWT2, GWT3 (MIN-256 D6 C5, MIN-258 D1; TCRN-CROSS-SUB-504): the reads are split by
 // INIT family as the write guards are (TCRN-CROSS-SUB-485, TCRN-CROSS-SUB-503). A pair of cards two
 // devices wrote without seeing each other is no unresolved conflict when the two are of families apart,
@@ -139,7 +140,7 @@ test("654 / historical SUB-504: same-domain contradictory pairs remain unresolve
   const heronA = await as(fx.homeA, () => capture(fx, "Heron wading pool depth", ["RF-STORY-A2"]));
   const otterA = await as(fx.homeA, () => capture(fx, "Otter slide angle", ["docs/otters.md"]));
   await fx.hold(fx.homeA);
-  const gullB = await as(fx.homeB, () => capture(fx, "Gull nesting cliff census", ["RF-STORY-B1"]));
+  const gullB = await enrollWriter(fx.workspace, fx.homeB, () => capture(fx, "Gull nesting cliff census", ["RF-STORY-B1"]));
   const heronB = await as(fx.homeB, () => card(fx, "RF-HERON-B", "Heron wading pool depth check", { linkedWorkIds: [work("RF-STORY-A1")] }));
   const otterB = await as(fx.homeB, () => capture(fx, "Otter slide angle measure", ["RF-STORY-B2"]));
   for (const written of [gullB, heronB, otterB]) assert.equal(Object.hasOwn(written, "conflicts"), false, "B saw none of A's cards");

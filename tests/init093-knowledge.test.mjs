@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -185,7 +186,7 @@ for (const sample of independent.cases) {
     const stream = join(f.workspace, "crest", "events", f.devices[0]);
     await rename(stream, join(f.root, "delayed"));
     process.env.EINZBERN_HOME = f.homes[1];
-    const second = await f.write("SYNTHETIC-SECOND", sample.summaries[1]);
+    const second = await enrollWriter(f.workspace, f.homes[1], () => f.write("SYNTHETIC-SECOND", sample.summaries[1]));
     await rename(join(f.root, "delayed"), stream);
     const { answer, raw } = await f.cli(["knowledge-list", "--workspace", f.workspace, "--at", at, "--project-id", projectId]);
     const ids = [first.id, second.id].sort();
@@ -241,7 +242,7 @@ test("653/655: global contradiction remains withheld when its peer is outside th
   const stream = join(f.workspace, "crest", "events", f.devices[0]);
   await rename(stream, join(f.root, "delayed"));
   process.env.EINZBERN_HOME = f.homes[1];
-  const local = await f.write("LOCAL", "Disable cache", { projectId: f.ids[1] });
+  const local = await enrollWriter(f.workspace, f.homes[1], () => f.write("LOCAL", "Disable cache", { projectId: f.ids[1] }));
   await rename(join(f.root, "delayed"), stream);
   let source;
   for (const [projectId, count] of [[undefined, 2], [f.ids[0], 1], [f.ids[1], 2]]) {
@@ -267,7 +268,8 @@ test("655/656: 146 affected IDs have bounded summaries, same-snapshot counts and
   await rename(streamA, join(f.root, "held"));
   process.env.EINZBERN_HOME = f.homes[1];
   for (let n = 0; n < 73; n += 1) {
-    const opposite = await f.write(`DISABLED-${n}`, `Disable channel-${n}`, { subject: `Channel-${n} policy`, projectId: f.ids[n % 2] });
+    const write = () => f.write(`DISABLED-${n}`, `Disable channel-${n}`, { subject: `Channel-${n} policy`, projectId: f.ids[n % 2] });
+    const opposite = await (n === 0 ? enrollWriter(f.workspace, f.homes[1], write) : write());
     expectedIds.push(positive[n].id, opposite.id);
     expectedPairs.push([positive[n].id, opposite.id].sort());
   }
@@ -384,7 +386,11 @@ test("656: two-store empty Recall bounds duplicate-version diagnostics without l
   const streams = [join(f.workspace, "crest", "events", f.devices[0]), join(crest, "events", f.devices[0])];
   for (const [i, stream] of streams.entries()) await rename(stream, join(f.root, `held-${i}`));
   process.env.EINZBERN_HOME = f.homes[1];
-  for (const scope of scopes) await f.write(`DUPLICATE-${scope}`, "Beta measurement", { scope, projectId: scope === "user" ? null : f.ids[0], subject: "Synthetic measurement position near river" });
+  for (const scope of scopes) {
+    const write = () => f.write(`DUPLICATE-${scope}`, "Beta measurement", { scope, projectId: scope === "user" ? null : f.ids[0], subject: "Synthetic measurement position near river" });
+    if (scope === "project") await enrollWriter(f.workspace, f.homes[1], write);
+    else await write();
+  }
   for (const scope of scopes) await f.write(`PAIR-B-${scope}`, "Disable cache", { scope, projectId: scope === "user" ? null : f.ids[0] });
   for (const [i, stream] of streams.entries()) await rename(join(f.root, `held-${i}`), stream);
   const { raw, answer } = await f.cli(["recall", "--workspace", f.workspace, "--at", at, "--query", "zzzzunmatched"]);

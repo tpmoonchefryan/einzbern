@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // TCRN-CROSS-SUB-426 (TCRN-CROSS-STORY-514 AC4, AC5, AC7; MIN-239 D3, D5, D6): a decision is valid or
 // obsolete, one decision at a time, numbered minutes:<id>#D<n> -- the historical minutes' decisions
 // too. minutes-record declares in the same write what it supersedes (and by which decision), what it
@@ -678,7 +679,7 @@ test("SUB-426 (V+7): two devices that supersede one decision apart leave one sup
   const supersede = (home, root, key, second) => as(home, () => cli(["minutes-record", "--workspace", root, "--at", at(second), "--project-id", projectId,
     "--external-key", key, "--title", key, "--summary", "s", "--decisions", WEST, "--supersedes", "DL-MIN-1#D1=D1"]));
   await supersede(homeA, workspace, "DL-MIN-2", 3);
-  await supersede(homeB, copy, "DL-MIN-3", 4);
+  await enrollWriter(copy, homeB, () => supersede(homeB, copy, "DL-MIN-3", 4));
   // Device B's stream reaches the shared library, as a sync would bring it.
   const streamsB = await readdir(join(copy, "akasha"));
   for (const stream of streamsB.filter((name) => name === "b".repeat(32))) await cp(join(copy, "akasha", stream), join(workspace, "akasha", stream), { recursive: true });

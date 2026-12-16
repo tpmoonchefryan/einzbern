@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 // Projection regressions use the real core's metadata answers, never a running Portal or device.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -58,7 +60,8 @@ test("Portal preserves native same-id versions and diagnostics within and across
   // Copy before either independent write, then deliver only the second writer's crest stream.
   await cp(libraryA, libraryB, { recursive: true });
   const first = await asDevice(homes[0], () => createKnowledgeUnit(libraryA, card("PAGINATION-SHARED", "Kestrel hover timing", "Kestrel morning observation")));
-  const second = await asDevice(homes[1], () => createKnowledgeUnit(libraryB, card("PAGINATION-SHARED", "Kestrel hover timing", "Kestrel evening observation")));
+  await readOrCreateDevice({ home: homes[1] });
+  const second = await enrollWriter(libraryB, homes[1], () => createKnowledgeUnit(libraryB, card("PAGINATION-SHARED", "Kestrel hover timing", "Kestrel evening observation")));
   assert.equal(first.id, second.id);
   await cp(join(libraryB, DIRECTORY.knowledge, "events", devices[1]), join(libraryA, DIRECTORY.knowledge, "events", devices[1]), { recursive: true });
   const native = await asDevice(homes[0], () => listKnowledgeMetadata(libraryA, { at: AT, selection: "all", limit: 100 }));

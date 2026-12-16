@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 import { storeRecordPath } from "../dist/build/packages/core/src/store-backend.js";
 //
 // TCRN-CROSS-SUB-425 R18 (follow-up to TCRN-CROSS-STORY-341; TCRN-CROSS-STORY-514 R4): the
@@ -347,7 +348,7 @@ test("R18: --clear-removed runs only where the library's writes are this device'
   ]) {
     const fx = await olderEngineLibrary(context, `shared-${label}`);
     await as(fx.homeA, () => migrateKnowledgeBodies(fx.workspace, 4096));
-    await write(fx);
+    await enrollWriter(fx.workspace, fx.homeB, () => write(fx));
     const before = await tree(fx.workspace);
     const refusal = await as(fx.homeA, () => refusalOf(() => migrateKnowledgeBodies(fx.workspace, 4096, { clearRemoved: true, at: CLEAR_AT })));
     assert.equal(refusal?.reasonCode, "KNOWLEDGE_SOLE_WRITER_REQUIRED", label);

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 import "./helpers/device-home.mjs";
 import { standInForAtelier } from "./helpers/workspace-fixture.mjs";
 import { spawnSync } from "node:child_process";
@@ -129,7 +131,8 @@ test("F649-1: a new device can read all settings and repair only its missing art
     assert.equal(row.deviceStatus, "unconfigured");
     assert.equal(row.deviceReasonCode, "PATH_BINDING_UNCONFIGURED");
     await assert.rejects(cli(["artifact-list", ...args]), { reasonCode: "PATH_BINDING_UNCONFIGURED" });
-    const repaired = await set(targets[1]);
+    await readOrCreateDevice({ home: process.env.EINZBERN_HOME });
+    const repaired = await enrollWriter(workspace, process.env.EINZBERN_HOME, () => set(targets[1]));
     assert.equal(repaired.deviceValue, targets[1]);
     assert.equal(repaired.deviceStatus, "ready");
     assert.equal(repaired.setting.value, first.setting.value);

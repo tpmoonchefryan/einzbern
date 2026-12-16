@@ -77,7 +77,7 @@ import type { CacheSnapshot, CacheViewStamp } from "./library-cache.js";
 import { writeConfigProjection } from "./library-config.js";
 import { LIBRARY_ID_PATTERN, createLibrary, hasLibraryManifest, openLibrary, realLibraryPath } from "./ether-library.js";
 import type { Library } from "./ether-library.js";
-import { readOrCreateDevice } from "./device-identity.js";
+import { requireLibraryWriter } from "./library-writer.js";
 import { legacyControlDirectory, openLegacyWorkspace, replayLegacyWorkspace } from "./legacy-workspace.js";
 import { LEGACY_CONTROL_DIRECTORY } from "./names.js";
 // TCRN-CROSS-STORY-489 R4: used only inside functions; registry.ts imports nothing from this module.
@@ -4128,7 +4128,7 @@ async function buildAppend(
 ): Promise<PreparedAppend> {
   {
     const { library, read, state } = source;
-    const { device } = await readOrCreateDevice();
+    const device = await requireLibraryWriter(library.root, library.manifest.libraryId);
     const own = read.streams.find((stream) => stream.deviceId === device.deviceId)?.manifest ?? emptyStreamManifest(library, device);
     const clockBase = Math.max(own.clockHighWater, ...read.streams.map((stream) => stream.manifest?.clockHighWater ?? 0));
     const appended: EventRecord[] = [];
@@ -4215,6 +4215,7 @@ async function buildAppend(
 // exactly the records it wrote.
 async function commitAppend(prepared: PreparedAppend, options: WorkspaceMutationOptions): Promise<WorkspaceState> {
   const { library, deviceId, state, own, appended, current } = prepared;
+  if ((await requireLibraryWriter(library.root, library.manifest.libraryId)).deviceId !== deviceId) throw new Error("Library writer changed before commit");
   crash("before-write", options.crashAt);
   const { stream: committed, minEngineVersion } = await appendStreamEventsWithFloor(library, own, appended, { segmentBytes: segmentBytesForState(current) });
   crash("after-event-commit", options.crashAt);

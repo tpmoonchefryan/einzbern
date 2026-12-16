@@ -48,7 +48,8 @@ import {
 import type { EventRecord, JsonValue } from "../../protocol/src/index.js";
 import { writeFileAtomic, isAtomicTemporaryName } from "./atomic-file.js";
 import { ensureDeviceDirectory, lockPath } from "./device-home.js";
-import { readDevice } from "./device-identity.js";
+import { libraryWriter } from "./library-writer.js";
+import { verifyIsolatedReceipt } from "./isolated-maintenance.js";
 import type { DeviceIdentity } from "./device-identity.js";
 import type { Library, LibraryManifest } from "./ether-library.js";
 import { LIBRARY_FILES, LIBRARY_FORMAT_VERSION, hasLibraryManifest, openLibrary } from "./ether-library.js";
@@ -553,12 +554,13 @@ export async function retireStreamDevice(
     const current = await openLibrary(library.root);
     const manifest = await readStreamManifest(current.root, deviceId);
     validateRetirement(current, deviceId, manifest, proof);
-    if (!manifest || (await readDevice(options.home))?.deviceId === deviceId) invalidRetirement();
+    if (!manifest || (await libraryWriter(current.root, current.manifest.libraryId, options.home)).device?.deviceId === deviceId) invalidRetirement();
     await readStreamEvents(current.root, manifest);
     const bytes = canonicalJson(proof);
     const copies = await retirementCopies(current.root, deviceId);
     if (copies.some(copy => copy !== null && copy !== bytes) || await verifyRevocation(proof) !== true) invalidRetirement();
     validateRetirement(current, deviceId, await readStreamManifest(current.root, deviceId), proof);
+    if (proof.evidenceRef.startsWith("isolated-copy/") && !await verifyIsolatedReceipt(current.root, proof)) invalidRetirement();
     for (const [index, path] of retirementPaths(current.root, deviceId).entries()) {
       if (copies[index] === null) await writeFileAtomic(path, bytes);
     }
@@ -580,6 +582,7 @@ async function activeWriters(library: Library, self: string | null): Promise<Dev
     const proof = assertCanonicalJson(marker) as unknown as DeviceRetirement;
     const manifest = await readStreamManifest(library.root, deviceId);
     validateRetirement(library, deviceId, manifest, proof);
+    if (proof.evidenceRef.startsWith("isolated-copy/") && !await verifyIsolatedReceipt(library.root, proof)) invalidRetirement();
     if (!manifest) invalidRetirement();
     await readStreamEvents(library.root, manifest);
     pending.delete(`retired-${deviceId}.json`);
@@ -608,7 +611,7 @@ export async function readStreamDevices(libraryRoot: string, options: StreamRead
  * library's format calls this and assertUpgradeReady before it writes (TCRN-CROSS-STORY-471 R4).
  */
 export async function libraryUpgradeReadiness(library: Library, options: { readonly targetFormat?: number; readonly home?: string } = {}): Promise<UpgradeReadiness> {
-  const self = options.home === undefined ? await readDevice() : await readDevice(options.home);
+  const { device: self } = await libraryWriter(library.root, library.manifest.libraryId, options.home);
   return upgradeReadiness({
     formatVersion: library.manifest.formatVersion,
     minEngineVersion: library.manifest.minEngineVersion,
@@ -636,7 +639,8 @@ export async function clockHighWater(libraryRoot: string, options: StreamReadOpt
  * lock file records the holder runs.
  */
 export async function withLibraryWriteLock<T>(library: Library, operation: () => Promise<T>, options: FileLockOptions & { readonly home?: string } = {}): Promise<T> {
-  const path = options.home === undefined ? lockPath(library.manifest.libraryId) : lockPath(library.manifest.libraryId, options.home);
+  const { home } = await libraryWriter(library.root, library.manifest.libraryId, options.home);
+  const path = lockPath(library.manifest.libraryId, home);
   await ensureDeviceDirectory(dirname(path));
   return withFileLock(path, operation, options);
 }

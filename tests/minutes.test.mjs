@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // TCRN-CROSS-STORY-475 R1-R3 at the core (TCRN-CROSS-SUB-305): minutes are recorded in one write
 // and read back with their decisions numbered D1..Dn; the minutes a conference close wrote are
 // read beside them, unchanged; keys are the writer's or the next free number; replay, the cached
@@ -228,8 +229,10 @@ test("STORY-827: a format-3 library stays compatible until a decision targets an
   const deviceA = await readDevice();
   const entries = () => readdir(join(root, "akasha"));
   const before = await entries();
-  await asPinnedDevice(async () => {
-    await assert.rejects(recordMinutes(root, freeze), { reasonCode: "LIBRARY_UPGRADE_NOT_READY" });
+  await asPinnedDevice(async homeB => {
+    await assert.rejects(recordMinutes(root, freeze), { reasonCode: "DEVICE_FILE_INVALID" });
+    assert.deepEqual(await entries(), before);
+    await assert.rejects(enrollWriter(root, homeB, () => recordMinutes(root, freeze)), { reasonCode: "LIBRARY_UPGRADE_NOT_READY" });
     assert.deepEqual(await entries(), before);
   });
   const copy = root + "-explicit";
@@ -254,7 +257,7 @@ test("STORY-827: a format-3 library stays compatible until a decision targets an
       process.env.EINZBERN_HOME = homeB;
     }
     await appendToOwnStream(library, deviceA, drafts, { home: homeA });
-    await recordMinutes(root, { ...freeze, externalKey: "FOLLOW", occurredAt: at(4) });
+    await enrollWriter(root, homeB, () => recordMinutes(root, { ...freeze, externalKey: "FOLLOW", occurredAt: at(4) }));
   });
   assert.equal((await materializeWorkspaceFromGenesis(copy)).minutes.length, 1);
   assert.equal((await materializeWorkspaceFromGenesis(root)).minutes.length, 2);
