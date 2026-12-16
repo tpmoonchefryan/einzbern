@@ -51,6 +51,15 @@ versions. Removing project references can change where a restriction applies.
 The unpublished 5.10.1 development build used v1 for targeted decisions.
 Keep such trial streams isolated for review with their matching reader.
 
+### Optional DeepSeek Harness integration
+
+The default installation works without DSH. The optional trusted Linux
+x86-64 Web combination pairs a read-only work sidebar and official command
+bridge with the matching engine, runtime and plugin. Verify each archive.
+Keep the previous profile separate and grant access only to authorized
+projects and sessions. Stop the Web host before removing the combination.
+Disabling the bridge does not erase earlier conversation context.
+
 ### Recovery
 
 Stop writers and synchronization. Retain the entire current library and
