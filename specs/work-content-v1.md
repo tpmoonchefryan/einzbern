@@ -18,9 +18,33 @@ their actual scope, responsibility and current state.
 
 | Type | Purpose | When to open |
 | --- | --- | --- |
-| INIT (`Initiative`) | Own a distinct delivery outcome, its scope and overall acceptance. | The outcome needs independent acceptance and no existing Initiative can own it. Record the authorization, scope and observable completion criteria. |
-| EPIC (`Epic`) | Own a bounded group of work within an Initiative, including integration across its parts. | There is a distinct delivery responsibility with identifiable deliverables, interfaces and dependencies. An existing Epic cannot own that responsibility. |
-| STORY (`Story`) | Deliver an independently verifiable behavior or defect fix within an Epic. | There is a concrete expected result, a bounded implementation and a way to verify it. Extend a matching live Story when it can deliver and verify the change. |
+| INIT (`Initiative`) | One goal per Initiative. It owns the outcome, scope and overall acceptance. | The outcome needs independent acceptance and no existing Initiative can own it. Record the authorization, scope and observable completion criteria. |
+| EPIC (`Epic`) | One group of related tasks that advances the Initiative's goal. | The group has distinct deliverables, interfaces and dependencies that no existing Epic covers. |
+| STORY (`Story`) | One small, independently verifiable task within an Epic. | Identify a concrete result, a bounded change or investigation and a way to verify it. Extend a matching live Story when it can deliver that result. |
+
+Split work when one result can pass while another still needs a separate
+fix or decision. Keep checks of the same behavior together. Story counts,
+worker counts and dispatch rounds need not match.
+
+### Planning parallel work
+
+When splitting work, record four things in the existing work items.
+
+| Planning question | What to record |
+| --- | --- |
+| What must be available first? | Link genuine predecessors with `blockedBy`. Name the specific output and the evidence that makes it usable. |
+| What can proceed together? | Suggest independent tasks, including tasks in other Epics. Treat groups and order as scheduling advice. |
+| What could conflict? | Identify shared files, generated outputs, test environments or scarce resources. Indicate which operations need isolation or serialization. |
+| When can results be combined? | Identify the inputs and checks required to integrate the work, who merges it and what the merger must retest. |
+
+At [dispatch](batch-execution-v1.md#batch-processing-principle-v3), form Packs
+across Epic boundaries as the work permits. Recheck authorization, current
+revisions, inputs, actual write scope and capacity. Dispatch independent work
+as slots open. Start dependent work as soon as its required outputs are
+verified and usable. Neither a suggested group nor an Epic creates a waiting
+point. A predecessor may supply a usable candidate before reaching `done`.
+The merger tests the combined result. Independent acceptance stays with the
+Initiative once all its Epics are implementation-ready.
 
 Complete development repairs in the originating Initiative, including defects
 found during integration or acceptance. Record the finding, affected behavior,
