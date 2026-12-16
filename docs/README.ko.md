@@ -342,4 +342,4 @@ Codex 네이티브 위임을 확인하려면 해당 App Server가 최근 5분 �
 
 ---
 
-[5.11.0 · 업그레이드 및 복구](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · 공개 버전](/docs/wiki/Release-Notes-5.10.0.md) · [변경 기록 v5.10.1](/CHANGELOG.md) · [설치 마법사](/docs/wiki/Install-Wizard.md) · [명령 참조](/docs/wiki/CLI-Reference.md) · [문제 해결](/SUPPORT.md) · [기여](/CONTRIBUTING.md) · [보안 신고](/SECURITY.md) · [Apache-2.0](/LICENSE)
+[5.11.0 · 업그레이드 및 복구](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · 공개 버전](/docs/wiki/Release-Notes-5.10.0.md) · [변경 기록 v5.11.0](/CHANGELOG.md) · [설치 마법사](/docs/wiki/Install-Wizard.md) · [명령 참조](/docs/wiki/CLI-Reference.md) · [문제 해결](/SUPPORT.md) · [기여](/CONTRIBUTING.md) · [보안 신고](/SECURITY.md) · [Apache-2.0](/LICENSE)

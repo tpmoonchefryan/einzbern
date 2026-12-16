@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.11.0
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.11.0.
+
 Einzbern and Mana Orchestrate advance together. Work lists distinguish
 completed work from work eligible for closure. Governance queries can
 select a source, target and event head. A decision may apply to selected

@@ -342,4 +342,4 @@ La bibliothèque s’appelle **Ether**, d’après l’éther qui retient la mag
 
 ---
 
-[5.11.0 · Mise à niveau et restauration](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · Lancement public](/docs/wiki/Release-Notes-5.10.0.md) · [Historique v5.10.1](/CHANGELOG.md) · [Assistant d’installation](/docs/wiki/Install-Wizard.md) · [Commandes](/docs/wiki/CLI-Reference.md) · [Dépannage](/SUPPORT.md) · [Contribuer](/CONTRIBUTING.md) · [Signaler une faille](/SECURITY.md) · [Apache-2.0](/LICENSE)
+[5.11.0 · Mise à niveau et restauration](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · Lancement public](/docs/wiki/Release-Notes-5.10.0.md) · [Historique v5.11.0](/CHANGELOG.md) · [Assistant d’installation](/docs/wiki/Install-Wizard.md) · [Commandes](/docs/wiki/CLI-Reference.md) · [Dépannage](/SUPPORT.md) · [Contribuer](/CONTRIBUTING.md) · [Signaler une faille](/SECURITY.md) · [Apache-2.0](/LICENSE)
