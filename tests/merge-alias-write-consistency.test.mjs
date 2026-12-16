@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // Ordinary sequential offline copies: new writes must not silently follow an old stream alias.
 import { asPinnedDevice } from "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
@@ -150,10 +151,10 @@ test("rejected offline colliding create still guards its unpublished stream redi
     await create(desk.root, retainedProject, "KEYS-500");
     await deleteProject(desk.root, { id: retiredProject, occurredAt: at() });
   }, A.deviceId);
-  await asPinnedDevice(async () => {
+  await asPinnedDevice(async home => {
     // Both intervening writes are valid offline and place the colliding create after the
     // other device's project deletion in deterministic merge order, without any races.
-    await create(laptop.root, retainedProject, "FILLER-1");
+    await enrollWriter(laptop.root, home, () => create(laptop.root, retainedProject, "FILLER-1"));
     await create(laptop.root, retainedProject, "FILLER-2");
     await create(laptop.root, retiredProject, "KEYS-500");
   }, B.deviceId);

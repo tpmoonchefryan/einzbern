@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 //
 // TCRN-CROSS-SUB-425 (TCRN-CROSS-STORY-514 R1, R3, R4; MIN-239 D3, D4, D6): a knowledge card is valid or
 // removed. A removal names its reason -- superseded, invalid, or duplicate (it repeats a work item or a
@@ -327,7 +328,7 @@ test("SUB-425 AC1: removed as a duplicate of a work item, in the user crest, the
 test("SUB-425 AC2: a removal one device records reaches the other with the crest, which reads the same removal and clears its own body at its next write; every event file stays", async (context) => {
   const fx = await sharedLibrary(context, "ac2");
   const curlew = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-425-CURLEW", "Curlew nest on the saltmarsh edge")));
-  const godwit = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-GODWIT", "Godwit tide timing at the estuary", { occurredAt: instant(6) })));
+  const godwit = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-GODWIT", "Godwit tide timing at the estuary", { occurredAt: instant(6) })));
   // B removes A's card before the removal reaches A.
   const beforeB = await fx.entries(fx.homeB);
   const removed = await as(fx.homeB, () => removeKnowledgeUnit(fx.workspace, { occurredAt: instant(7), id: curlew.id, reason: "invalid", basis: "the saltmarsh edge flooded; no nest was found", actor: ACTOR }));
@@ -383,7 +384,7 @@ test("SUB-425 AC3: a card written with --supersedes removes the card it supersed
     assert.equal((await as(home, () => readKnowledgeBody(fx.workspace, replacement.id, { at: AT }))).body, "Count by drone at midday.");
   }
   // knowledge-remove can record the same reason, naming a valid card that supersedes the one removed.
-  const lapwing = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-LAPWING", "Lapwing meadow nesting survey", { occurredAt: instant(7) })));
+  const lapwing = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-LAPWING", "Lapwing meadow nesting survey", { occurredAt: instant(7) })));
   const refusals = [
     [{ reason: "superseded" }, "KNOWLEDGE_INPUT_INVALID"],
     [{ reason: "invalid", supersededBy: replacement.id }, "KNOWLEDGE_INPUT_INVALID"],
@@ -404,7 +405,7 @@ test("SUB-425: a removal combined with an unresolved duplicate, a lost project a
   const beforeA = await fx.entries(fx.homeA);
   const onA = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-425-SHARED", "Oystercatcher feeding on the mussel beds")));
   const deliverA = await fx.holdNew(fx.homeA, beforeA);
-  await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-SHARED", "Oystercatcher feeding on the cockle beds", { occurredAt: instant(6) })));
+  await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-SHARED", "Oystercatcher feeding on the cockle beds", { occurredAt: instant(6) })));
   // Two cards about one thing, one on each device: an unresolved pair (SUB-310).
   const beforeB = await fx.entries(fx.homeB);
   const pairB = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-425-PAIR-B", "Redshank alarm call near the sluice gate", { occurredAt: instant(7), summary: "Redshank alarm must use only whistle" })));
@@ -449,7 +450,7 @@ test("SUB-425: a removal combined with an unresolved duplicate, a lost project a
 test("SUB-425: a removal delivered before the card it removes waits for it, and two devices that each removed one card read the earlier removal", async (context) => {
   const fx = await sharedLibrary(context, "pending");
   const sanderling = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-425-SANDERLING", "Sanderling chase the waves")));
-  await as(fx.homeB, () => removeKnowledgeUnit(fx.workspace, { occurredAt: instant(7), id: sanderling.id, reason: "invalid", basis: "B found it wrong", actor: ACTOR }));
+  await enrollWriter(fx.workspace, fx.homeB, () => removeKnowledgeUnit(fx.workspace, { occurredAt: instant(7), id: sanderling.id, reason: "invalid", basis: "B found it wrong", actor: ACTOR }));
   // C has B's stream but not yet A's: the removal names a card C does not hold, and C reads on.
   const deliver = await fx.holdStream(fx.homeA);
   const waiting = await as(fx.homeC, () => listKnowledgeMetadata(fx.workspace, { at: AT, status: "all" }));

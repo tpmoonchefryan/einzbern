@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { runHookEvent } from "../../scripts/einzbern-hook.mjs";
 import { canonicalDocumentBytes } from "../../scripts/lib/canonical-json.mjs";
 // Tests in this file run sequentially; Node isolates each file in a process.
-import { LARGE_STORIES, TEST_ACTOR, appendHistoricalAttestationEnable, assert, cli, join, largeLibrary, mkdir, pageOf, pagedWork, portalRoot, readBoot, readFile, readOptions, request, rm, scratch, startPortal, test, unordered, workPagesHarness, writeFile, writeOptions } from "./portal-support.mjs";
+import { LARGE_STORIES, TEST_ACTOR, appendHistoricalAttestationEnable, asDevice, assert, cli, join, largeLibrary, mkdir, pageOf, pagedWork, portalRoot, readBoot, readFile, readOptions, request, rm, scratch, startPortal, test, unordered, workPagesHarness, writeFile, writeOptions } from "./portal-support.mjs";
 
 
 
@@ -600,7 +600,7 @@ test("STORY-030: minutes search respects the live metadata-only retrieval settin
 
 test("INIT-004 Stories044/046: filtered work and durable personal activity retain the selected records", async t => {
   const fixture = await scratch("init004-memory-integrity-", "INIT004-MEMORY-INTEGRITY");
-  await appendHistoricalAttestationEnable(fixture.workspace, { occurredAt: "2026-08-11T15:00:03Z", actorId: "owner:archive-admin" });
+  await asDevice(fixture, () => appendHistoricalAttestationEnable(fixture.workspace, { occurredAt: "2026-08-11T15:00:03Z", actorId: "owner:archive-admin" }));
   const decisionWords = ["albatross", "badger", "crane", "dolphin", "egret", "falcon", "gecko", "heron", "ibis", "jackal", "kingfisher", "lemur", "manatee", "newt", "ocelot", "puffin", "quokka", "raven", "salamander", "tapir", "urchin", "vulture", "walrus", "xerus", "yak", "zebra"];
   for (let index = 0; index < 26; index += 1) {
     await cli(["minutes-record", "--workspace", fixture.workspace, "--at", `2026-12-01T00:${String(index).padStart(2, "0")}:00Z`,

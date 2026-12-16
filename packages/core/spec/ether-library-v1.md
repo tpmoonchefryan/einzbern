@@ -80,8 +80,13 @@ pass the answer to `assertUpgradeReady`, which refuses with `LIBRARY_UPGRADE_NOT
 hint as its message, `required`) while another device is behind; a write that keeps the format
 is never refused this way. In 5.10.1 the first decision with project targets raises a
 format 3 library to format 4 after this check. The engine commits the library floor, then
-the writing stream floor, before appending those events. After interruption, replay and
-check whether the decision committed before retrying. `status` reports the same
+the writing stream floor, before appending those events. For a new stream whose first
+append contains targets, the writer publishes a format 4 manifest at sequence zero
+before writing any segment, even when the library already uses format 4. A reader that
+has received the stream before the root thus sees the format requirement. Sequence
+zero commits no event. After interruption, replay and check whether the decision
+committed before retrying. See [first-write recovery](library-writer.md).
+`status` reports the same
 judgement for the newest format this engine writes as `multiDevice`: `devices` (each with its
 `engineVersion`, `self` and `ready`), `ready` and `hint`.
 
@@ -277,3 +282,32 @@ leaves the previous file and a `.tmp-*` sibling, which every reader skips.
 
 Paths inside a library are short, relative and lowercase; segment names are lowercase
 hexadecimal; text is LF only; nothing depends on permission bits.
+
+### Local retirement rehearsal
+
+`previewMaintenance(root)` checks stream history read-only and reports the missing
+write controls. For a cold, unretired snapshot only, use
+`createIsolatedMaintenance(sourceRoot, privateParent, home)` with a dedicated
+offline local Linux directory and a fresh synthetic operator home, both 0700.
+The operator must have no stream in the snapshot. Keep the entire session off
+sync and under a trusted UID with no other writers. Directory permissions do
+not exclude another process running as that UID. The copy has no shared writer
+access by construction. This says nothing about live devices or their grants.
+
+Inspect `await session.preview()`, select an exact returned object and pass it
+to `await session.retire(plan)`. The existing retirement lock and two receipt
+locations apply. Each action rechecks the cold tree, allowing only exact
+rehearsal receipts. To resume before upgrading, call
+`openIsolatedMaintenance(session.root, home)` and preview again. Preserve both
+private controls and the operator home for subsequent receipt validation.
+The `isolated-copy/` namespace binds receipts to that directory and device.
+Moving the copy invalidates them. Rehearse rollback from the untouched source.
+
+After interruption keep writers stopped and reopen at the same path. Match
+the new preview against the original receipt and retry that item, even if one
+or both final files exist. Preview is read-only. Its missing controls do not
+indicate commit progress. Only a single-link regular file beside its intended
+receipt named `.tmp-<receipt filename>-<12 lowercase hex digits>` with the
+exact planned bytes qualifies as staging. It cannot satisfy either commit.
+Retry verifies both final copies before removing that item's matching staging.
+Preserve unexpected files for investigation and stop on any mismatch.

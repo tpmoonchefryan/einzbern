@@ -1,4 +1,6 @@
 import { fileSymlinksAvailable } from "./helpers/filesystem-fixture.mjs";
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 // SPDX-License-Identifier: Apache-2.0
 // TCRN-CROSS-STORY-480 R1, R2, R5, R6, AC1, AC2 (TCRN-CROSS-SUB-323): setup --mode fresh. A plan
 // lists every file it would write and writes none; the apply with the default answers leaves the
@@ -625,7 +627,8 @@ test("restoring a shared Ether on another device retains its chosen location and
   process.env.EINZBERN_HOME = b.deviceHome; process.env.HOME = b.home; process.env.USERPROFILE = b.home;
   const tree = join(f.base, "trees", FRAMEWORK_VERSION);
   await cli(["engine-update", "--from", tree, "--sha256", (await computeInstallTreeDigest(tree)).sha256, "--version", FRAMEWORK_VERSION, "--at", at()]);
-  const restored = await applySetup(await planSetup({ mode: "restore", projectRoot: b.project, home: b.home, deviceHome: b.deviceHome, at: at(), restore: library, answers: { cloud: false, navigation: true } }));
+  await readOrCreateDevice({ home: b.deviceHome });
+  const restored = await enrollWriter(library, b.deviceHome, async () => applySetup(await planSetup({ mode: "restore", projectRoot: b.project, home: b.home, deviceHome: b.deviceHome, at: at(), restore: library, answers: { cloud: false, navigation: true } })));
   assertSelfCheckGreen(restored);
   assert.equal(readStorageLocation(b.deviceHome).library, library);
   assert.notEqual(readStorageLocation(b.deviceHome).runtime, readStorageLocation(f.deviceHome).runtime);
@@ -761,6 +764,7 @@ test("fresh installation is portable: no device paths persist and a moved instal
     return JSON.parse(invoked.stdout).hookSpecificOutput.additionalContext;
   }
   assert.equal(invokeHook(), "");
+  process.env.EINZBERN_HOME = device;
   await setWorkspaceSetting(atMoved(installed.library.path), { key: "agents.sharedNavigation", value: "declined", occurredAt: at() });
   assert.equal(invokeHook(), NAVIGATION_LINES.join("\n"));
 });

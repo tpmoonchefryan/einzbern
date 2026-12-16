@@ -14,6 +14,7 @@ import { FRAMEWORK_VERSION, initializeLibrary, materializeWorkspace } from "../.
 import { compareSemver, parseEngineVersion } from "../../dist/build/packages/core/src/format-version.js";
 import { ATELIER_SURFACE, SURFACE_ENVIRONMENT_VARIABLE } from "../../dist/build/packages/cli/src/index.js";
 import { registerLibrary } from "../../dist/build/packages/core/src/registry.js";
+import { readOrCreateDevice } from "../../dist/build/packages/core/src/device-identity.js";
 import { setGate } from "../../dist/build/packages/core/src/gates-config.js";
 import { privateHeavyEnvironment } from "./heavy-slots.mjs";
 
@@ -164,6 +165,12 @@ export function commitRelease(fixture, receipt) {
 // SUB-544: configuration scope is independent of the registered filesystem root. These
 // fixtures use native project creation, scoped declarations and the actual built CLI.
 export async function scopedReleaseProject(fixture, key, { required = true, helperRequired = true, enabled = true, rootOverride, covers = ["**"], red = false } = {}) {
+  // Native declarations and the isolated CLI share one writer, even for an initially empty library.
+  const root = await realpath(fixture.workspace);
+  const home = await realpath(process.env.EINZBERN_HOME);
+  const { libraryId } = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+  const { deviceId } = (await readOrCreateDevice({ home })).device;
+  fixture.environment.EINZBERN_LIBRARY_WRITER = JSON.stringify({ root, home, libraryId, deviceId });
   if (!fixture.coordinationReady) {
     const cli = join(fixture.engineRoot, "scripts/einzbern.mjs");
     const libraryId = (await materializeWorkspace(fixture.workspace)).metadata.workspaceId;

@@ -1,4 +1,6 @@
 import { pathToFileURL } from "node:url";
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 // SPDX-License-Identifier: Apache-2.0
 // TCRN-CROSS-STORY-469 (the engine switch), STORY-468 R4, AC2, AC3 (through the CLI), STORY-466
 // R3, AC4 (old layout read-only) and STORY-467 AC3 (a changed akasha segment): every verb goes
@@ -189,7 +191,8 @@ test("468-R4: two devices write one library, each to its own stream, and status 
   const library = join(base, ".ether");
   await as(desk, ["init", "--workspace", library, "--at", at()]);
   const { projectId } = await seed(desk, library, "SHARED");
-  await as(laptop, ["work-create", "--workspace", library, "--at", at(), "--project-id", projectId, "--external-key", "SHARED-LAPTOP-1", "--kind", "Initiative", "--title", "From the laptop"]);
+  await readOrCreateDevice({ home: laptop });
+  await enrollWriter(library, laptop, () => as(laptop, ["work-create", "--workspace", library, "--at", at(), "--project-id", projectId, "--external-key", "SHARED-LAPTOP-1", "--kind", "Initiative", "--title", "From the laptop"]));
   const [deskId, laptopId] = [await deviceIdOf(desk), await deviceIdOf(laptop)];
   assert.notEqual(deskId, laptopId);
   const status = await as(desk, ["status", "--workspace", library]);
@@ -217,8 +220,9 @@ test("468-AC2, AC3 (CLI): a lost race is a rejected event on work-show, and a ta
   // Apart: the desk finishes the Story; the laptop writes once more first, then finishes it too.
   await runStoryGate(desk, deskLibrary, deskProject, story.id);
   await as(desk, ["work-transition", "--workspace", deskLibrary, "--at", at(), "--id", story.id, "--status", "done", "--summary", "done on the desk", "--project", deskProject]);
-  await as(laptop, ["work-create", "--workspace", laptopLibrary, "--at", at(), "--project-id", projectId, "--parent-id", epic.id,
-    "--external-key", "RACE-STORY-500", "--kind", "Story", "--title", "Laptop 500", "--scope", STORY_SCOPE]);
+  await readOrCreateDevice({ home: laptop });
+  await enrollWriter(laptopLibrary, laptop, () => as(laptop, ["work-create", "--workspace", laptopLibrary, "--at", at(), "--project-id", projectId, "--parent-id", epic.id,
+    "--external-key", "RACE-STORY-500", "--kind", "Story", "--title", "Laptop 500", "--scope", STORY_SCOPE]));
   await runStoryGate(laptop, laptopLibrary, laptopProject, story.id);
   const lost = await as(laptop, ["work-transition", "--workspace", laptopLibrary, "--at", at(), "--id", story.id, "--status", "done", "--summary", "done on the laptop", "--project", laptopProject]);
   await as(desk, ["work-create", "--workspace", deskLibrary, "--at", at(), "--project-id", projectId, "--parent-id", epic.id,

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "./helpers/device-home.mjs";
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -96,14 +98,16 @@ async function concurrentGullPair(f) {
   const restore = await holdDeviceEvents(f, f.home);
   let gullB;
   try {
-    gullB = await asHome(f.homeB, () => createKnowledgeUnit(f.root, gullCard("SUB-414-GULL-B", "Gull nesting cliff census")));
+    await readOrCreateDevice({ home: f.homeB });
+    gullB = await enrollWriter(f.root, f.homeB, () => createKnowledgeUnit(f.root, gullCard("SUB-414-GULL-B", "Gull nesting cliff census")));
   } finally { await restore(); }
   return { gullA, gullB };
 }
 
 async function declaredGullPair(f) {
   const gullA = await asHome(f.home, () => createKnowledgeUnit(f.root, gullCard("SUB-414-GULL-A", "Gull nesting cliff survey")));
-  const gullB = await asHome(f.homeB, () => createKnowledgeUnit(f.root, gullCard("SUB-414-GULL-B", "Gull nesting cliff census", { coexist: true })));
+  await readOrCreateDevice({ home: f.homeB });
+  const gullB = await enrollWriter(f.root, f.homeB, () => createKnowledgeUnit(f.root, gullCard("SUB-414-GULL-B", "Gull nesting cliff census", { coexist: true })));
   return { gullA, gullB };
 }
 

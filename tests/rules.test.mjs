@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // TCRN-CROSS-STORY-483 R2, R3, AC1-AC4 (MIN-228 D3, MIN-229 D6; TCRN-CROSS-SUB-336): the Command
 // Spell rules a project switches on. Every rule is off until it is enabled. Enabling one records it
 // at the version the engine ships and writes its text, in the project's artifact language, into
@@ -818,8 +819,8 @@ test("INIT003 a second device reads the library custom rule and renders the same
       assert.deepEqual([rendered.status.state, rendered.status.order, rendered.written], ["enabled", 6, false]);
       assert.match(await readFile(join(secondProject, "AGENTS.md"), "utf8"), /Portable custom rule/u);
 
-      const edited = await updateCustomRule({ libraryRoot: secondLibrary, projectRoot: secondProject, configurationProjectId: paths.projectId,
-        id: "custom-portable", title: "Edited on device two", body: "The edit syncs back with the library record.", order: 8, occurredAt: at() });
+      const edited = await enrollWriter(secondLibrary, home, () => updateCustomRule({ libraryRoot: secondLibrary, projectRoot: secondProject, configurationProjectId: paths.projectId,
+        id: "custom-portable", title: "Edited on device two", body: "The edit syncs back with the library record.", order: 8, occurredAt: at() }));
       assert.deepEqual([edited.status.title, edited.status.order, edited.status.state], ["Edited on device two", 8, "enabled"]);
       const disabled = await setCustomRuleEnabled({ libraryRoot: secondLibrary, projectRoot: secondProject, configurationProjectId: paths.projectId,
         id: "custom-portable", enabled: false, occurredAt: at() });

@@ -7,6 +7,7 @@ import test from "node:test";
 import ts from "typescript";
 import { runtimeInputContract } from "../dist/build/packages/core/src/runtime-input-contract.js";
 import { COMMAND_CATALOG } from "../dist/build/packages/cli/src/index.js";
+import { libraryWriter } from "../dist/build/packages/core/src/library-writer.js";
 import { deviceHome } from "../dist/build/packages/core/src/device-home.js";
 import { machineSettingsPath } from "../dist/build/packages/core/src/machine-settings.js";
 import { deviceCleanHome } from "../dist/build/packages/core/src/device-clean.js";
@@ -151,6 +152,30 @@ test("device root and the two CLI home conventions stay distinct and preserve co
   assert.match(byKey.get("installer:home").pathBase, /device directory/u);
   assert.equal(heavyLockDirectory({ EINZBERN_HOME: device, EINZBERN_HEAVY_LOCK_DIR: "relative-locks" }, home), resolve("relative-locks"));
   assert.equal(heavyLockDirectory({ EINZBERN_HOME: device }, home), resolve(device, "locks"));
+});
+
+test("library writer bindings are private invocation inputs and invalid values never fall back to the local device", async () => {
+  const writer = byKey.get("env:EINZBERN_LIBRARY_WRITER");
+  assert.equal(writer.classification, "startup-override");
+  assert.equal(writer.visibility, "integration");
+  assert.equal(writer.persistence, "invocation");
+  assert.equal(writer.semanticType, "json");
+  assert.equal(writer.defaultValue, null);
+  assert.equal(writer.sensitivity, "context-may-contain-private-data");
+  assert.match(writer.validation, /root, libraryId, home and deviceId/u);
+  assert.match(writer.validation, /enroll.*true.*local device directory/u);
+  const original = process.env.EINZBERN_LIBRARY_WRITER;
+  const marker = "private-writer-binding-never-export";
+  try {
+    for (const value of ["", marker, JSON.stringify({ root: marker })]) {
+      process.env.EINZBERN_LIBRARY_WRITER = value;
+      await assert.rejects(libraryWriter(root, "library:fixture", root), { reasonCode: "DEVICE_FILE_INVALID" });
+      assert.ok(!JSON.stringify(runtimeInputContract(COMMAND_CATALOG)).includes(marker));
+    }
+  } finally {
+    if (original === undefined) delete process.env.EINZBERN_LIBRARY_WRITER;
+    else process.env.EINZBERN_LIBRARY_WRITER = original;
+  }
 });
 
 test("host declarations are untrusted context and internal handoff/lease controls are not editable settings", () => {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
 import { cp, mkdtemp, mkdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -293,12 +295,11 @@ test("647: full consolidated checkpoint skips replay, survives restart and resum
   await setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: "3", occurredAt: at });
   await setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: "4", occurredAt: at });
   assert.deepEqual(await materializeLibrary(f.to), await materializeWorkspaceFromGenesis(f.to));
-  const originalHome = process.env.EINZBERN_HOME;
   await setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: "5", occurredAt: at });
-  try {
-    process.env.EINZBERN_HOME = join(f.root, "second-writer");
-    await setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: "6", occurredAt: at });
-  } finally { process.env.EINZBERN_HOME = originalHome; }
+  const secondHome = join(f.root, "second-writer");
+  await readOrCreateDevice({ home: secondHome });
+  await enrollWriter(f.to, secondHome, () =>
+    setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: "6", occurredAt: at }));
   const appended = await withRecallObservation(() => materializeLibrary(f.to));
   assert.ok(appended.observation.replayedEvents > 0);
   assert.deepEqual(appended.value, await materializeWorkspaceFromGenesis(f.to));
@@ -434,14 +435,11 @@ test("647: incremental source-stream matrix preserves status, queries and govern
   await writeCacheSnapshot(checkpoint);
   await compare("one stream, multiple appends", 2);
   checkpoint = await readCacheSnapshot(libraryId);
-  const home = process.env.EINZBERN_HOME;
-  try {
-    for (const device of ["laptop", "desktop"]) {
-      process.env.EINZBERN_HOME = join(f.root, device);
-      await setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: device === "laptop" ? "10" : "11", occurredAt: at });
-    }
-  } finally {
-    process.env.EINZBERN_HOME = home;
+  for (const device of ["laptop", "desktop"]) {
+    const home = join(f.root, device);
+    await readOrCreateDevice({ home });
+    await enrollWriter(f.to, home, () =>
+      setWorkspaceSetting(f.to, { key: "storage.snapshotEveryEvents", value: device === "laptop" ? "10" : "11", occurredAt: at }));
   }
   await writeCacheSnapshot(checkpoint);
   const expected = await compare("multiple source streams append", 2);

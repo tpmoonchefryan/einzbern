@@ -16,11 +16,16 @@ import { canonicalJson, deriveStableId } from "../dist/build/packages/protocol/s
 import { readAllStreams } from "../dist/build/packages/core/src/akasha.js";
 
 const at = "2026-10-08T08:00:00Z";
-async function fixture(t) {
+async function fixture(t, useLocalHome = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "einzbern-project-chain-")));
   // This fixture owns all libraries and registry entries below root; no live roots.
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "device");
+  if (useLocalHome) {
+    const previous = process.env.EINZBERN_HOME;
+    process.env.EINZBERN_HOME = home;
+    t.after(() => { process.env.EINZBERN_HOME = previous; });
+  }
   async function library(name, role, coordinationId) {
     const path = join(root, name);
     const initial = await initializeLibrary({ root: path, createdAt: at });
@@ -999,7 +1004,7 @@ test("INIT068 legacy planned content dispatch requires action, preserves researc
 test("Story649: common-default artifact locations never redirect a different project's catalog or actual output", async t => {
   const { putArtifact, verifyArtifacts } = await import("../dist/build/packages/core/src/artifact-store.js");
   const { inflateSync } = await import("node:zlib");
-  const f = await fixture(t);
+  const f = await fixture(t, true);
   const previous = process.env.EINZBERN_HOME;
   process.env.EINZBERN_HOME = f.home;
   try {

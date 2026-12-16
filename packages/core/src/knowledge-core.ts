@@ -72,6 +72,7 @@ import {
 import { isAtomicTemporaryName, writeFileAtomic } from "./atomic-file.js";
 import { assertActorId } from "./actor-attestation.js";
 import { readDevice, readOrCreateDevice } from "./device-identity.js";
+import { libraryWriter, requireLibraryWriter } from "./library-writer.js";
 import { FileLockError, acquireFileLock, withFileLock } from "./file-lock.js";
 import type { FileLock } from "./file-lock.js";
 import { readUserCrestPath } from "./machine-settings.js";
@@ -1408,7 +1409,7 @@ async function clearRemovedKnowledgeBodies(workspaceRootInput: string, segmentBy
 // chain (akasha/) and every stream of its crest (crest/events/) is this device's -- since the
 // metadata/body layout is no device's stream, and two devices never write one file of a crest.
 async function assertSoleLibraryWriter(scan: KnowledgeStoreScan): Promise<void> {
-  const device = await readDevice(deviceHome());
+  const device = (await libraryWriter(scan.workspaceRoot, scan.workspace.metadata.workspaceId)).device;
   const writers = new Set((scan.workspace.library?.streams ?? []).map((stream) => stream.deviceId));
   for (const deviceId of await crestStreamDevices(scan.storeRoot)) writers.add(deviceId);
   const named = [...writers].sort(compareCanonicalText);
@@ -3760,7 +3761,7 @@ async function writeImmutableUserCrestFile(path: string, bytes: Buffer | string,
 // with the native device identity, OS owner, inode, raw digest and record/body
 // binding all checked. Staging bytes are quarantined here, never returned as cards.
 async function recoverCrestPublications(storeRootInput: string, home: string, workspace: WorkspaceState | null): Promise<number> {
-  const device = await readDevice(home);
+  const device = workspace === null ? await readDevice(home) : (await libraryWriter(dirname(storeRootInput), workspace.metadata.workspaceId, home)).device;
   if (device === null) return 0;
   const deviceId = device.deviceId;
   const storeRoot = await boundDirectory(storeRootInput);
@@ -4493,7 +4494,7 @@ async function initializeKnowledgeStoreUnlocked(workspaceRootInput: string, opti
     disposable: true,
     authority: "metadata-index-authority-body-separate",
   };
-  const { device } = await readOrCreateDevice();
+  const device = await requireLibraryWriter(workspaceRoot, workspace.metadata.workspaceId);
   await writeExclusiveFile(resolve(storeRoot, "store.json"), canonicalJson(marker), device.deviceId);
   await syncDirectory(storeRoot);
   await scanKnowledgeStore(workspaceRoot);
@@ -4799,6 +4800,7 @@ interface LibraryCrestStream {
 }
 
 async function libraryCrestStream(scan: KnowledgeStoreScan): Promise<LibraryCrestStream> {
+  const device = await requireLibraryWriter(scan.workspaceRoot, scan.workspace.metadata.workspaceId, scan.eventHeads);
   const eventsPath = resolve(scan.storeRoot, CREST_EVENTS_DIRECTORY);
   try {
     await mkdir(eventsPath, { mode: 0o700 });
@@ -4806,7 +4808,6 @@ async function libraryCrestStream(scan: KnowledgeStoreScan): Promise<LibraryCres
     if ((error as { code?: string }).code !== "EEXIST") fail("KNOWLEDGE_PATH_INVALID", `${eventsPath}:${String(error)}`);
   }
   const eventsRoot = await boundDirectory(eventsPath, scan.storeRoot);
-  const { device } = await readOrCreateDevice({ home: deviceHome() });
   const streamPath = resolve(eventsRoot, device.deviceId);
   try {
     await mkdir(streamPath, { mode: 0o700 });

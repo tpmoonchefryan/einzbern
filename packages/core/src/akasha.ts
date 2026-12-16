@@ -48,7 +48,10 @@ import {
 import type { EventRecord, JsonValue } from "../../protocol/src/index.js";
 import { writeFileAtomic, isAtomicTemporaryName } from "./atomic-file.js";
 import { ensureDeviceDirectory, lockPath } from "./device-home.js";
-import { readDevice } from "./device-identity.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { pendingPath, prepareFirstWrite } from "./first-write.js";
+import { libraryWriter, requireLibraryWriter } from "./library-writer.js";
+import { verifyIsolatedReceipt } from "./isolated-maintenance.js";
 import type { DeviceIdentity } from "./device-identity.js";
 import type { Library, LibraryManifest } from "./ether-library.js";
 import { LIBRARY_FILES, LIBRARY_FORMAT_VERSION, hasLibraryManifest, openLibrary } from "./ether-library.js";
@@ -553,12 +556,13 @@ export async function retireStreamDevice(
     const current = await openLibrary(library.root);
     const manifest = await readStreamManifest(current.root, deviceId);
     validateRetirement(current, deviceId, manifest, proof);
-    if (!manifest || (await readDevice(options.home))?.deviceId === deviceId) invalidRetirement();
+    if (!manifest || (await libraryWriter(current.root, current.manifest.libraryId, options.home)).device?.deviceId === deviceId) invalidRetirement();
     await readStreamEvents(current.root, manifest);
     const bytes = canonicalJson(proof);
     const copies = await retirementCopies(current.root, deviceId);
     if (copies.some(copy => copy !== null && copy !== bytes) || await verifyRevocation(proof) !== true) invalidRetirement();
     validateRetirement(current, deviceId, await readStreamManifest(current.root, deviceId), proof);
+    if (proof.evidenceRef.startsWith("isolated-copy/") && !await verifyIsolatedReceipt(current.root, proof)) invalidRetirement();
     for (const [index, path] of retirementPaths(current.root, deviceId).entries()) {
       if (copies[index] === null) await writeFileAtomic(path, bytes);
     }
@@ -580,6 +584,7 @@ async function activeWriters(library: Library, self: string | null): Promise<Dev
     const proof = assertCanonicalJson(marker) as unknown as DeviceRetirement;
     const manifest = await readStreamManifest(library.root, deviceId);
     validateRetirement(library, deviceId, manifest, proof);
+    if (proof.evidenceRef.startsWith("isolated-copy/") && !await verifyIsolatedReceipt(library.root, proof)) invalidRetirement();
     if (!manifest) invalidRetirement();
     await readStreamEvents(library.root, manifest);
     pending.delete(`retired-${deviceId}.json`);
@@ -608,7 +613,7 @@ export async function readStreamDevices(libraryRoot: string, options: StreamRead
  * library's format calls this and assertUpgradeReady before it writes (TCRN-CROSS-STORY-471 R4).
  */
 export async function libraryUpgradeReadiness(library: Library, options: { readonly targetFormat?: number; readonly home?: string } = {}): Promise<UpgradeReadiness> {
-  const self = options.home === undefined ? await readDevice() : await readDevice(options.home);
+  const { device: self } = await libraryWriter(library.root, library.manifest.libraryId, options.home);
   return upgradeReadiness({
     formatVersion: library.manifest.formatVersion,
     minEngineVersion: library.manifest.minEngineVersion,
@@ -636,12 +641,21 @@ export async function clockHighWater(libraryRoot: string, options: StreamReadOpt
  * lock file records the holder runs.
  */
 export async function withLibraryWriteLock<T>(library: Library, operation: () => Promise<T>, options: FileLockOptions & { readonly home?: string } = {}): Promise<T> {
-  const path = options.home === undefined ? lockPath(library.manifest.libraryId) : lockPath(library.manifest.libraryId, options.home);
+  const { home } = await libraryWriter(library.root, library.manifest.libraryId, options.home);
+  const path = lockPath(library.manifest.libraryId, home);
   await ensureDeviceDirectory(dirname(path));
-  return withFileLock(path, operation, options);
+  return withFileLock(path, async () => {
+    const held = { path, active: true };
+    try { return await heldLock.run(held, operation); }
+    finally { held.active = false; }
+  }, options);
 }
 
+const heldLock = new AsyncLocalStorage<{ path: string; active: boolean }>();
+
 export interface AppendOptions {
+  // Workspace writes use local identity even without an isolated binding.
+  readonly workspaceWriter?: boolean;
   readonly home?: string;
   // storage.segmentBytes: a segment that would grow past this is closed and a new one begun.
   readonly segmentBytes?: number;
@@ -699,7 +713,7 @@ export function buildStreamEvents(manifest: StreamManifest, drafts: readonly Eve
   return events;
 }
 
-async function durableWrite(path: string, bytes: string, flags: "a" | "w"): Promise<void> {
+async function durableWrite(path: string, bytes: string, flags: "a" | "w" | "wx"): Promise<void> {
   const handle = await open(path, flags);
   try {
     await handle.writeFile(bytes, "utf8");
@@ -753,6 +767,24 @@ export async function appendStreamEventsWithFloor(
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
+  let intent: { path: string; enroll: boolean; device: DeviceIdentity } | undefined;
+  if (options.workspaceWriter || process.env.EINZBERN_LIBRARY_WRITER !== undefined) {
+    library = await openLibrary(library.root);
+    const { root, manifest: { libraryId } } = library;
+    const { home, device, enroll } = await libraryWriter(root, libraryId);
+    if (!device || device.deviceId !== manifest.deviceId) fail("AKASHA_INPUT_INVALID", "bound writer differs from stream");
+    const held = heldLock.getStore();
+    if (!held?.active) return withLibraryWriteLock(library, () => appendStreamEventsWithFloor(library, manifest, events, options), options);
+    if (held.path !== lockPath(libraryId, home)) fail("AKASHA_INPUT_INVALID", "wrong library writer lock");
+    await requireLibraryWriter(root, libraryId, [], true);
+    const current = await readStreamManifest(root, device.deviceId);
+    if (canonicalJson(current ?? emptyStreamManifest(library, device)) !== canonicalJson(manifest)) {
+      fail("AKASHA_INPUT_INVALID", "stale or foreign stream manifest");
+    }
+    if (!current || current.sequence === 0) {
+      intent = { path: await pendingPath(root, libraryId, home, device.deviceId), enroll, device };
+    }
+  }
   if ((await retirementCopies(library.root, manifest.deviceId)).some(copy => copy !== null)) {
     fail("AKASHA_INPUT_INVALID", "retired device must reconnect with a new identity");
   }
@@ -774,23 +806,22 @@ export async function appendStreamEventsWithFloor(
   // A 5.10.0 reader skips targeted decisions. Fence both a fresh open and a writer
   // holding an old Library handle before touching segment bytes. Interrupted upgrades
   // leave the old event head readable by this engine and can be retried under the lock.
-  if (library.manifest.formatVersion < 4 && targeted) {
+  const upgrade = library.manifest.formatVersion < 4 && targeted;
+  if (upgrade) {
     assertUpgradeReady(await libraryUpgradeReadiness(library, options));
     const upgraded = { ...library.manifest, formatVersion: LIBRARY_FORMAT_VERSION, minEngineVersion: FRAMEWORK_VERSION };
-    await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
     library = { ...library, manifest: upgraded };
   }
-  await mkdir(directory, { recursive: true });
-  if (library.manifest.formatVersion >= 4 && manifest.formatVersion < 4) {
+  const raiseStream = library.manifest.formatVersion >= 4 && manifest.formatVersion < 4;
+  if (raiseStream) {
     manifest = { ...manifest, formatVersion: library.manifest.formatVersion, engineVersion: FRAMEWORK_VERSION };
-    await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
   }
   const segments = [...manifest.segments];
   const last = segments.at(-1);
   // The active segment: the last one, if it is NDJSON and has room; otherwise a new one. Bytes a
   // crashed writer left after the committed length are cut off before anything is appended.
   let active: StreamSegment | null = last !== undefined && last.name.endsWith(".ndjson") && last.bytes < segmentBytes ? last : null;
-  if (active !== null) await truncateTo(join(directory, active.name), active.bytes);
+  const tail = active;
   const appended = new Map<string, string>();
   const fresh = new Set<string>();
   for (const event of events) {
@@ -805,10 +836,38 @@ export async function appendStreamEventsWithFloor(
     active = { ...active, lastSequence: event.sequence, bytes: active.bytes + lineBytes };
     segments[segments.length - 1] = active;
   }
+  const head = events.at(-1) as EventRecord;
+  const nextManifest = (committed: StreamSegment[]): StreamManifest => Object.freeze({
+    ...manifest,
+    sequence: head.sequence,
+    headEventHash: head.eventHash,
+    clockHighWater: eventClock(head),
+    segments: Object.freeze(committed),
+    engineVersion: FRAMEWORK_VERSION,
+    formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
+  });
+  const first = intent ? await prepareFirstWrite(intent.path, directory, intent.enroll, canonicalJson(nextManifest(
+    segments.map(segment => ({ ...segment, sha256: sha256(Buffer.from(appended.get(segment.name)!)) })),
+  )), appended, targeted ? {
+    root: library.root,
+    libraryManifest: canonicalJson(library.manifest),
+    streamManifest: canonicalJson(emptyStreamManifest(library, intent.device)),
+  } : undefined) : undefined;
+  // Reserve the directory after checking the intent. Losing the intent after
+  // the root rename must never look like a fresh enrollment.
+  await mkdir(directory, { recursive: true });
+  if (upgrade) await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(library.manifest));
+  // Even on an already upgraded root, an empty in-memory manifest does not
+  // fence a reader that has received only this stream.
+  if (raiseStream || (targeted && manifest.sequence === 0 && !first?.floorPublished)) {
+    await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+  }
+  if (tail !== null) await truncateTo(join(directory, tail.name), tail.bytes);
   // A fresh segment is written whole (replacing any uncommitted file of that name); the
   // active one is appended to.
   for (const [name, bytes] of appended) {
-    await durableWrite(join(directory, name), bytes, fresh.has(name) ? "w" : "a");
+    if (first?.complete.has(name)) continue;
+    await durableWrite(join(directory, name), bytes, first ? "wx" : fresh.has(name) ? "w" : "a");
   }
   const committed: StreamSegment[] = [];
   for (const segment of segments) {
@@ -823,17 +882,11 @@ export async function appendStreamEventsWithFloor(
   if (options.crashAt === "after-segment-write") {
     fail("AKASHA_WRITE_INTERRUPTED", "interrupted after the segment write, before the manifest", { deviceId: manifest.deviceId });
   }
-  const head = events.at(-1) as EventRecord;
-  const next: StreamManifest = Object.freeze({
-    ...manifest,
-    sequence: head.sequence,
-    headEventHash: head.eventHash,
-    clockHighWater: eventClock(head),
-    segments: Object.freeze(committed),
-    engineVersion: FRAMEWORK_VERSION,
-    formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
-  });
-  await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
+  const next = nextManifest(committed);
+  const bytes = canonicalJson(validateStreamManifest(next, manifest.deviceId));
+  await first?.verify(bytes);
+  await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), bytes);
+  await first?.finish();
   return { stream: next, minEngineVersion: library.manifest.minEngineVersion };
 }
 

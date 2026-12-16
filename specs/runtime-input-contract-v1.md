@@ -39,6 +39,9 @@ The detailed environment rows cover:
 6. `EINZBERN_LOCAL_PROBE_TIMEOUT_MS`: canonical positive integer within Node's timer range. The helper default is 5000 ms; actual callers may supply a different fallback, including gates planning's 30000 ms. It is not a product admission ceiling or global model timeout.
 7. `TCRN_PORTAL_ACTOR`, `TCRN_WORKFLOW_CLI`, `TCRN_PORTAL_LIBRARY`, `TCRN_PORTAL_PORT` and the three `TCRN_PORTAL_WORK_*` budgets described below.
 8. `TCRN_OTEL_SINK`: **helper-only**. `otel-spans.ts` can append allowlisted verb spans when explicitly called, but the current CLI dispatcher does not call it. Setting this name alone does not enable CLI tracing. This existing unwired helper is recorded rather than advertised as working observability.
+9. `EINZBERN_LIBRARY_WRITER` selects an existing device identity and its library lock for one authorized invocation. The registry, settings, user crest and cache stay under the runtime's `EINZBERN_HOME`. Keep the binding private and out of shared configuration.
+
+   Supply a JSON object with `root` and `home` set to the physical absolute library and device directories, `libraryId` matching the library manifest and `deviceId` matching the existing device. Unset uses the local device directory. An empty value, malformed JSON, unknown field or mismatch fails without fallback. Only approved local enrollment may add `"enroll": true`, with `home` equal to the local device directory. Omit the field for reuse. The binding confers no write permission and either retirement marker still blocks publication. See `packages/core/spec/library-writer.md` in the source tree for first use, admission and interrupted writes.
 
 Internal transient rows are deliberately separate:
 

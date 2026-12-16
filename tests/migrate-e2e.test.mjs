@@ -1,4 +1,6 @@
 import { pathToFileURL } from "node:url";
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 // SPDX-License-Identifier: Apache-2.0
 // TCRN-CROSS-STORY-489 AC1, AC2, AC3, AC4 (fixture) (TCRN-CROSS-SUB-366; MIN-238 D4): a temporary
 // machine from before the rename, migrated end to end through the shipped entry. The home holds the
@@ -517,8 +519,9 @@ test("489 (TCRN-CROSS-SUB-366, problems #4): a second device restores the migrat
     if (previousDevice === undefined) delete process.env.EINZBERN_HOME;
     else process.env.EINZBERN_HOME = previousDevice;
   }
-  const restored = receipt(run(second, ["setup", "--mode", "restore", "--project", m.container, "--restore", library, "--cloud", "false", "--navigation", "false", "--at", at(), "--yes", "true"],
-    { tripwire: [m.oldContainer, m.archive, m.home, m.device] }));
+  await readOrCreateDevice({ home: second.device });
+  const restored = await enrollWriter(library, second.device, () => receipt(run(second, ["setup", "--mode", "restore", "--project", m.container, "--restore", library, "--cloud", "false", "--navigation", "false", "--at", at(), "--yes", "true"],
+    { tripwire: [m.oldContainer, m.archive, m.home, m.device] })));
   assert.equal(restored.reasonCode, "SETUP_APPLIED");
   assert.deepEqual(restored.library, { path: library, libraryId: m.partitions[0].workspaceId, created: false });
   assert.doesNotMatch(await readFile(join(m.container, "AGENTS.md"), "utf8"), NAVIGATION_SECTION);

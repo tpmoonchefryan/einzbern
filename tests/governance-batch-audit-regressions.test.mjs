@@ -14,6 +14,8 @@ async function fixture(t) {
  t.after(() => rm(base, { recursive: true, force: true }));
  const old = join(base, 'old'), target = join(base, 'target'), projectRoot = join(base, 'project'), home = join(base, 'home'), deviceHome = join(base, 'device');
  await mkdir(projectRoot); await mkdir(home);
+ const previous = process.env.EINZBERN_HOME; process.env.EINZBERN_HOME = deviceHome;
+ t.after(() => { if (previous === undefined) delete process.env.EINZBERN_HOME; else process.env.EINZBERN_HOME = previous; });
  await initializeLibrary({ root: old, createdAt: at });
  const state = await createProject(old, { externalKey: 'AUDIT-PROJECT', name: 'Audit', occurredAt: at });
  const projectId = state.projects[0].id;
@@ -23,8 +25,6 @@ async function fixture(t) {
 }
 test('restore preserves an explicit project binding through admitted move verification, plan and apply', async t => {
  const f = await fixture(t);
- const previous = process.env.EINZBERN_HOME; process.env.EINZBERN_HOME = f.deviceHome;
- t.after(() => { if (previous === undefined) delete process.env.EINZBERN_HOME; else process.env.EINZBERN_HOME = previous; });
  const same = await verifyRestore({ ...f.input, libraryPath: f.old }); assert.equal(same.ok, true);
  const duplicate = await verifyRestore(f.input); assert.equal(duplicate.checks.at(-1).detail.cause, 'LIBRARY_COPY_REGISTERED');
  await rename(f.old, join(f.base, 'retained'));

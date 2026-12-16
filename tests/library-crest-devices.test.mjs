@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 import { storeRecordPath } from "../dist/build/packages/core/src/store-backend.js";
 //
 // TCRN-CROSS-SUB-414 (TCRN-CROSS-STORY-476 D7, MIN-235 D7, O3): a library's crest written by two
@@ -360,8 +361,8 @@ test("SUB-414: two devices each write cards and chain events before either recei
   await fx.hold(fx.homeA);
   // B, before A's writes arrive: the same, on its own streams.
   await fx.mark(fx.homeB);
-  const b1 = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B1", "Beaver dam height")));
-  const stateB = await as(fx.homeB, () => createWork(fx.workspace, { occurredAt: instant(8), projectId: fx.project, externalKey: "SUB-414-WORK-B", kind: "Initiative", parentId: null, status: "active" }));
+  const b1 = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B1", "Beaver dam height")));
+  const stateB = await enrollWriter(fx.workspace, fx.homeB, () => createWork(fx.workspace, { occurredAt: instant(8), projectId: fx.project, externalKey: "SUB-414-WORK-B", kind: "Initiative", parentId: null, status: "active" }));
   const b2 = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B2", "Otter slide angle", {
     occurredAt: instant(9), scope: "project", projectId: fx.project, linkedWorkIds: [workId(stateB, "SUB-414-WORK-B")],
   })));
@@ -403,7 +404,7 @@ test("SUB-414: a pair two devices wrote about one thing, and one key both wrote,
   const gullA = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-GULL-A", "Gull nesting cliff survey", { occurredAt: instant(6) })));
   const keyA = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-SHARED-KEY", "Kestrel hover timing", { occurredAt: instant(7), body: "A's kestrel version" })));
   await fx.hold(fx.homeA);
-  const gullB = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-GULL-B", "Gull nesting cliff census", { occurredAt: instant(8) })));
+  const gullB = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-GULL-B", "Gull nesting cliff census", { occurredAt: instant(8) })));
   const keyB = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-SHARED-KEY", "Beaver dam height", { occurredAt: instant(9), body: "B's beaver version" })));
   assert.equal(keyA.id, keyB.id, "one external key is one id");
   await fx.deliver(fx.homeA);
@@ -481,7 +482,7 @@ test("SUB-414: a pair two devices wrote about one thing, and one key both wrote,
 test("SUB-414: a card the other device writes again is replaced; written again on both before either sees the other's, neither record is lost", async (context) => {
   const fx = await twoDevices(context, "rewrites");
   const heron = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-HERON", "Heron wading depth")));
-  const reverified = await as(fx.homeB, () => reverifyKnowledgeUnit(fx.workspace, { expectedRevision: 1, occurredAt: instant(6), id: heron.id }));
+  const reverified = await enrollWriter(fx.workspace, fx.homeB, () => reverifyKnowledgeUnit(fx.workspace, { expectedRevision: 1, occurredAt: instant(6), id: heron.id }));
   assert.equal(reverified.revision, 2);
   for (const home of [fx.homeA, fx.homeB]) {
     const listed = await as(home, () => listKnowledgeMetadata(fx.workspace, { at: AT }));
@@ -521,7 +522,7 @@ test("SUB-414: a card the other device writes again is replaced; written again o
 test("SUB-414: a replacement delivered before the card it replaces stands, and that card is replaced when it arrives", async (context) => {
   const fx = await twoDevices(context, "pending-supersedes");
   const heron = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-HERON", "Heron wading depth")));
-  const replacement = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-HERON-NEW", "Heron wading depth, measured", { occurredAt: instant(6), supersedes: heron.id })));
+  const replacement = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-HERON-NEW", "Heron wading depth, measured", { occurredAt: instant(6), supersedes: heron.id })));
   // A third device's view: B's stream has arrived, A's has not.
   const homeC = await deviceHome(fx.base, "device-c", "c".repeat(32));
   const aside = join(fx.base, "held", "a-crest-stream");
@@ -542,7 +543,7 @@ test("SUB-414: a replacement delivered before the card it replaces stands, and t
 
 test("SUB-414: a card delivered before the chain events it was written against waits for them, named, while the strict surfaces refuse", async (context) => {
   const fx = await twoDevices(context, "awaiting");
-  const own = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B-OWN", "Beaver dam height")));
+  const own = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B-OWN", "Beaver dam height")));
   await fx.mark(fx.homeA);
   const state = await as(fx.homeA, () => createWork(fx.workspace, { occurredAt: instant(6), projectId: fx.project, externalKey: "SUB-414-WORK-LATE", kind: "Initiative", parentId: null, status: "active" }));
   const workId = state.work.find((record) => record.externalKey === "SUB-414-WORK-LATE").id;
@@ -591,7 +592,7 @@ test("SUB-414: a card delivered before the chain events it was written against w
 // and withheldCards says six where four cards are withheld.
 test("SUB-414: recall names every card the library's crest withheld at its top, each counted once", async (context) => {
   const fx = await twoDevices(context, "recall-withheld");
-  const own = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B-OWN", "Wombat burrow etiquette")));
+  const own = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-B-OWN", "Wombat burrow etiquette")));
   await fx.mark(fx.homeA);
   // A's chain moves first, so every card A writes next awaits that chain event on B until it arrives.
   await as(fx.homeA, () => createWork(fx.workspace, { occurredAt: instant(6), projectId: fx.project, externalKey: "SUB-414-WORK-LATE", kind: "Initiative", parentId: null, status: "active" }));
@@ -697,7 +698,7 @@ test("SUB-414: a crest an older engine left in the metadata/body layout, or with
   assert.equal(before.all.some(([key]) => key === "SUB-414-HERON"), false);
   // New writes on both devices: a card, a card superseding one the older engine wrote, and a
   // re-verification of another. Each appends to its device's stream; the layout stays as it was.
-  await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-KESTREL-NEW", "Kestrel hover timing, revised", { occurredAt: instant(7), supersedes: ids.kestrel })));
+  await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-KESTREL-NEW", "Kestrel hover timing, revised", { occurredAt: instant(7), supersedes: ids.kestrel })));
   await as(fx.homeA, () => reverifyKnowledgeUnit(fx.workspace, { expectedRevision: 1, occurredAt: instant(8), id: ids.otter }));
   await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CRANE", "Crane migration route", { occurredAt: instant(9) })));
   const appended = await tree(fx.store);
@@ -832,7 +833,7 @@ test("SUB-414 (R16): a project one device deletes while the other writes a card 
   await fx.mark(fx.homeA);
   await as(fx.homeA, () => deleteProject(fx.workspace, { occurredAt: instant(6), id: gone }));
   await fx.hold(fx.homeA);
-  const orphan = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW", "Curlew call pitch", { occurredAt: instant(7), scope: "project", projectId: gone })));
+  const orphan = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW", "Curlew call pitch", { occurredAt: instant(7), scope: "project", projectId: gone })));
   assert.equal(orphan.reasonCode, "KNOWLEDGE_UNIT_CREATED", "B still holds the project, so its write is admitted");
   await fx.deliver(fx.homeA);
   const entries = [await unresolvedScopeOf(fx, DEVICE_B, orphan.id, gone)];
@@ -877,7 +878,7 @@ test("SUB-414 (R16): a card whose project is gone that is also one card of an un
   await as(fx.homeA, () => deleteProject(fx.workspace, { occurredAt: instant(6), id: gone }));
   const survey = await as(fx.homeA, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW-SURVEY", "Curlew call pitch survey", { occurredAt: instant(7) })));
   await fx.hold(fx.homeA);
-  const orphan = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW", "Curlew call pitch census", { occurredAt: instant(8), scope: "project", projectId: gone })));
+  const orphan = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW", "Curlew call pitch census", { occurredAt: instant(8), scope: "project", projectId: gone })));
   await fx.deliver(fx.homeA);
   const entries = [await unresolvedScopeOf(fx, DEVICE_B, orphan.id, gone)];
   const listed = await as(fx.homeB, () => listKnowledgeMetadata(fx.workspace, { at: AT }));
@@ -952,7 +953,7 @@ test("SUB-414 (R16): a card of the metadata/body layout an older engine left, wh
   const onB = await goneProjectAnswers(fx, fx.homeB, orphan.id);
   assert.equal(canonicalJson(await goneProjectAnswers(fx, fx.homeA, orphan.id)), canonicalJson(onB));
   assertGoneProjectNamed(onB, { orphan: orphan.id, entries, kept: [plover.id] });
-  const moved = await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW-KEPT", "Curlew call pitch, filed under the kept project", {
+  const moved = await enrollWriter(fx.workspace, fx.homeB, () => createKnowledgeUnit(fx.workspace, card("SUB-414-CURLEW-KEPT", "Curlew call pitch, filed under the kept project", {
     occurredAt: instant(7), scope: "project", projectId: fx.project, supersedes: orphan.id,
   })));
   assertGoneProjectResolved(await resolvedAnswers(fx, fx.homeA, orphan.id), { orphan: orphan.id, supersededBy: moved.id, kept: [plover.id, moved.id] });
@@ -1010,7 +1011,8 @@ test("SUB-310 R17 (MIN-238 D1): a two-device merge past the old default reads, r
   // B writes its nine 8,000-byte cards without seeing A's: 72,000 bytes each, 144,000 merged.
   const cardsB = [];
   for (const [index, subject] of subjectsB.entries()) {
-    cardsB.push(await as(fx.homeB, () => createKnowledgeUnit(fx.workspace, card(`SUB-310-B-${index}`, subject, { body: body("b", index) }))));
+    const write = () => createKnowledgeUnit(fx.workspace, card(`SUB-310-B-${index}`, subject, { body: body("b", index) }));
+    cardsB.push(await (index === 0 ? enrollWriter(fx.workspace, fx.homeB, write) : as(fx.homeB, write)));
   }
   await fx.deliver(fx.homeA);
   assert.ok(9 * 8_000 <= 131_072 && 18 * 8_000 > 131_072, "each device stays under the old default and the merge passes it");

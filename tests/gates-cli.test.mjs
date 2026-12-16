@@ -12,6 +12,8 @@
 // Every project, library and device directory here is a temporary one.
 
 import "./helpers/device-home.mjs";
+import { enrollWriter } from "./helpers/library-writer.mjs";
+import { readOrCreateDevice } from "../dist/build/packages/core/src/device-identity.js";
 import { ATELIER_SURFACE, standInForAtelier, withSurface } from "./helpers/workspace-fixture.mjs";
 import { acquireHeavySlot } from "../scripts/lib/heavy-runs.mjs";
 import { heavyLockDirectoryUnder, usePrivateHeavySlots } from "./helpers/heavy-slots.mjs";
@@ -1171,6 +1173,7 @@ async function portableGates(context) {
   const projectB = await clone(join(base, "different", "deep", "checkout-name"));
   process.env.EINZBERN_HOME = deviceB;
   await register(projectB);
+  await readOrCreateDevice({ home: deviceB });
   process.env.EINZBERN_HOME = deviceA;
   await declare(library, "portable", [node, "-e", "process.stdout.write(process.cwd())"], ["--root", "src"]);
   const legacy = await cli(["gates-plan", "--workspace", library, "--project", project, "--release", "true"]);
@@ -1207,7 +1210,7 @@ test("670: one shared declaration runs two repositories across independent devic
   for (const gate of runB.run.gates) {
     assert.equal(await readFile(join(dirname(runB.recordPath), gate.outputFile), "utf8"), gate.name === "portable" ? join(projectB, "src") : helperB);
   }
-  const single = await cli(["work-transition", "--workspace", library, "--at", at(), "--id", first, "--status", "done"]);
+  const single = await enrollWriter(library, deviceB, () => cli(["work-transition", "--workspace", library, "--at", at(), "--id", first, "--status", "done"]));
   assert.equal(single.record.status, "done");
   assert.equal(single.doneGates.reason, "green");
   const second = await story("PORTABLE-SECOND");
@@ -1256,7 +1259,7 @@ test("670: missing, ambiguous, wrong and escaping repository bindings preserve p
   const outside = join(base, "outside");
   await mkdir(outside);
   await symlink(outside, join(projectB, "escape"), "junction");
-  await declare(library, "portable", null, ["--root", "escape"]);
+  await enrollWriter(library, deviceB, () => declare(library, "portable", null, ["--root", "escape"]));
   assert.equal((await refusal(plan)).reasonCode, "GATES_ROOT_INVALID");
   await declare(library, "portable", [node, "-e", "process.exit(7)"], ["--root", "src"]);
   const red = await cli(["gates-run", "--workspace", library, "--at", at(), "--release", "true", "--work-id", id]);

@@ -936,3 +936,4 @@ export { readDotExtensionSource } from "./dot-agents.js";
 export { readWorkContentRolloutReadiness } from "./workspace.js";
 
 export type { CodexHookAdmission } from "./host-hooks.js";
+export { createIsolatedMaintenance, openIsolatedMaintenance, previewMaintenance } from "./isolated-maintenance.js";
