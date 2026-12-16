@@ -263,6 +263,14 @@ library, project and cause. `gate.declarations` means a development project
 has no enabled checks. The original `targets`, `library` and aggregate `ok`
 remain authoritative. The summary never grants execution or changes coverage.
 
+Known refusals before execution use `repository-mismatch` for a root outside
+the registered selection, `target-changed` for an identity or configuration
+change, `work-changed` for a stale work revision and `base-invalid` for a
+base that cannot be applied to the project's roots. Each group lists the
+affected work IDs once. Inspect the original results before choosing a root
+or a base. No automatic retry occurs. Command failures and unexpected errors
+remain in the original results. Summaries omit paths and error text.
+
 On an explicitly classified coordination chain, `gates-plan` / `gates-run` with
 `--work-id` resolve each selected stable target and apply the existing gate
 consumer to that target's own registered project root and local declarations.

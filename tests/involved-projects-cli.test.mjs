@@ -60,6 +60,44 @@ test("project roles and grouped gate diagnostics preserve each work item's refus
     assert.equal(byRole.get("coordination").workIds.length, 1);
     assert.equal(byRole.get("project").reason, "gate.declarations");
   }
+  const repo = join(root, "project");
+  for (const command of [["init", "-q", "--initial-branch=main"], ["-c", "user.name=Fixture", "-c", "user.email=fixture-at-example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "initial"]]) {
+    execFileSync("git", command, { cwd: repo });
+  }
+  await setConfigRecord(path, { collection: "gate", key: "verify", projectId: targets[1].projectId,
+    value: { root: ".", command: [process.execPath, "-e", "process.exit(7)"], covers: ["**"], enabled: true, required: true, releaseOnly: false }, occurredAt: at });
+  const updated = await createWork(path, { projectId, externalKey: "MORE", kind: "Initiative", parentId: null,
+    involvedProjects: { state: "selected", targets: targets.slice(0, 2) }, occurredAt: at });
+  const pair = updated.work.filter(w => ["ITEM-0", "MORE"].includes(w.externalKey)).map(w => w.id);
+  assert.equal(pair.length, 2);
+  const scope = ["--workspace", path, "--work-id", pair.join(","), "--base", "refs/heads/main"];
+  for (const [extra, code, reason] of [
+    [["--project", join(root, "coordination")], "PROJECT_OPERATION_REFUSED", "repository-mismatch"],
+    [["--base-by-root", '{"unrelated-root":"refs/heads/main"}'], "GATES_BASE_INVALID", "base-invalid"],
+  ]) {
+    for (const command of ["gates-plan", "gates-run"]) {
+      const result = await cli([command, ...scope, ...extra, ...(command === "gates-run" ? ["--at", at] : [])]);
+      const refused = result.targets.filter(row => row.reference.projectId === targets[1].projectId);
+      assert.equal(result.ok, false);
+      assert.equal(refused.length, 2);
+      assert.ok(refused.every(row => row.reasonCode === code && !row.ok && row.error && !row.run));
+      const issues = result.targetIssues.filter(issue => issue.reference.projectId === targets[1].projectId);
+      assert.equal(issues.length, 1);
+      assert.equal(issues[0].reason, reason);
+      assert.deepEqual(issues[0].workIds.toSorted(), pair.toSorted());
+      assert.ok(!JSON.stringify(issues).includes(root));
+      assert.ok(!JSON.stringify(issues).includes("unrelated-root"));
+    }
+  }
+  const failed = await cli(["gates-run", ...scope, "--release", "true", "--at", at]);
+  assert.equal(failed.ok, false);
+  assert.ok(failed.targetIssues.every(issue => issue.reference.projectId !== targets[1].projectId));
+  const ran = failed.targets.filter(row => row.reference.projectId === targets[1].projectId);
+  assert.equal(ran.length, 2);
+  for (const row of ran) {
+    assert.deepEqual(row.run.workIds, [row.workId]);
+    assert.equal(row.run.gates[0].exitCode, 7);
+  }
 });
 
 test("existing gates consumers execute independent roots from a Cross Project work reference and retain per-target refusal", async t => {

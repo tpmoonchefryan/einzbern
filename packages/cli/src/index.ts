@@ -1327,6 +1327,12 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
   const covered = libraryCoveredWork(state, workIds, values["project-id"], booleanValue(values.release, "release"));
   const results: Record<string, unknown>[] = [];
   // Group only pre-execution refusals. Native results, including failed commands, stay per work item.
+  const remedies = {
+    "repository-mismatch": "Check the registered repository for this project and the selected gate root.",
+    "target-changed": "Resolve the project identity and gate configuration again before running checks.",
+    "work-changed": "Refresh the work revision and confirm its selected projects before running checks.",
+    "base-invalid": "Check the base revision and per-root mappings against this project's enabled gate roots.",
+  };
   const targetIssues = new Map<string, { workIds: string[]; [field: string]: unknown }>();
   for (const workId of workIds) {
     const work = state.work.find(entry => entry.id === workId && !entry.tombstone);
@@ -1342,6 +1348,15 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
     for (const context of resolved.contexts as Record<string, unknown>[]) {
       const reference = projectReference(context.reference);
       const binding = { workId, workRevision: resolved.workRevision, reference };
+      const noteRefusal = (reason: keyof typeof remedies, reasonCode = "PROJECT_OPERATION_REFUSED"): void => {
+        const key = canonicalJson([reference, reasonCode, reason]);
+        const issue = targetIssues.get(key) ?? {
+          reference, role: context.role ?? (context.chain as { role?: string } | undefined)?.role ?? null,
+          status: "refused", reasonCode, reason, remedy: remedies[reason], workIds: [] as string[],
+        };
+        if (!issue.workIds.includes(workId)) issue.workIds.push(workId);
+        targetIssues.set(key, issue);
+      };
       try {
         const readiness = context.readiness as Record<string, { ready: boolean; missing: string[] }> | undefined;
         if (!readiness?.gates?.ready || typeof context.libraryPath !== "string") {
@@ -1368,36 +1383,51 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
           continue;
         }
         const target = await effectiveProjectState(await validateWorkspace(context.libraryPath), reference.projectId);
-        if (target.metadata.workspaceId !== reference.libraryId || target.version !== context.version) throw new Error("target identity or configuration changed; resolve again");
+        if (target.metadata.workspaceId !== reference.libraryId || target.version !== context.version) {
+          noteRefusal("target-changed");
+          throw new Error("target identity or configuration changed; resolve again");
+        }
         const declarations = listGates(target);
         const repositoryBound = declarations.filter(gate => gate.enabled).every(gate => gate.repository !== undefined);
         const repositories = repositoryBound
           ? [{ projectPath: await gatesProjectRoot(reference.libraryId, values.project, reference.projectId, target), binding: null }]
           : (context.repositoryContexts as { projectPath: string; binding: unknown }[]).filter(repository => values.project === undefined || resolve(values.project) === repository.projectPath);
-        if (!repositories.length) throw new Error("no registered repository matches this operation");
+        if (!repositories.length) {
+          noteRefusal("repository-mismatch");
+          throw new Error("no registered repository matches this operation");
+        }
         for (const repository of repositories) {
+          let planning = true;
           try {
-          const currentWork = (await materializeWorkspace(values.workspace!)).work.find(record => record.id === workId && !record.tombstone);
-          if (currentWork?.revision !== resolved.workRevision) throw new Error("work revision changed; resolve again");
-          const projectRoot = repositoryBound ? repository.projectPath : await gatesProjectRoot(reference.libraryId, repository.projectPath, reference.projectId);
-          const plan = await planGates({ projectRoot, libraryId: reference.libraryId, projectId: reference.projectId, gates: declarations, release: booleanValue(values.release, "release"), ...(values.base === undefined ? {} : { base: values.base }),
-      ...(values["base-by-root"] === undefined ? {} : { baseByRoot: argumentJsonValue(values["base-by-root"], "base-by-root") as Record<string, string> }), workIds: [workId], subjects: gateSubjects(state.work, [workId]), subjectKeys: workSubjectKeys(state.work, [workId]) });
-          // This handoff is bound to the very target whose gates execute: the target's own handoff
-          // (project-chain.ts, the object the native host dispatch passes for it), with the
-          // repository and root the gates run in. No global first-target setting applies.
-          const handoff = { ...(context.handoff as Record<string, unknown>), repository: repository.binding, projectRoot };
-          if (execute) {
-            const { run, recordPath } = await executeRun(plan, { libraryId: reference.libraryId, projectId: reference.projectId, at: values.at!, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) } });
-            results.push({ ...binding, projectRoot, ok: run.reds.length === 0, handoff, run, recordPath });
-          } else results.push({ ...binding, projectRoot, ok: true, handoff, plan, ...await verificationPlanFields(plan, {
-            libraryId: reference.libraryId, projectId: reference.projectId, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) },
-          }) });
+            const currentWork = (await materializeWorkspace(values.workspace!)).work.find(record => record.id === workId && !record.tombstone);
+            if (currentWork?.revision !== resolved.workRevision) {
+              noteRefusal("work-changed");
+              throw new Error("work revision changed; resolve again");
+            }
+            const projectRoot = repositoryBound ? repository.projectPath : await gatesProjectRoot(reference.libraryId, repository.projectPath, reference.projectId);
+            const plan = await planGates({ projectRoot, libraryId: reference.libraryId, projectId: reference.projectId, gates: declarations, release: booleanValue(values.release, "release"), ...(values.base === undefined ? {} : { base: values.base }),
+              ...(values["base-by-root"] === undefined ? {} : { baseByRoot: argumentJsonValue(values["base-by-root"], "base-by-root") as Record<string, string> }), workIds: [workId], subjects: gateSubjects(state.work, [workId]), subjectKeys: workSubjectKeys(state.work, [workId]) });
+            planning = false;
+            // This handoff is bound to the very target whose gates execute: the target's own handoff
+            // (project-chain.ts, the object the native host dispatch passes for it), with the
+            // repository and root the gates run in. No global first-target setting applies.
+            const handoff = { ...(context.handoff as Record<string, unknown>), repository: repository.binding, projectRoot };
+            if (execute) {
+              const { run, recordPath } = await executeRun(plan, { libraryId: reference.libraryId, projectId: reference.projectId, at: values.at!, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) } });
+              results.push({ ...binding, projectRoot, ok: run.reds.length === 0, handoff, run, recordPath });
+            } else results.push({ ...binding, projectRoot, ok: true, handoff, plan, ...await verificationPlanFields(plan, {
+              libraryId: reference.libraryId, projectId: reference.projectId, env: { ...process.env, EINZBERN_PROJECT_CONTEXT: canonicalJson(handoff) },
+            }) });
           } catch (error) {
+            const code = (error as { reasonCode?: string }).reasonCode;
+            if (planning && code === "GATES_BASE_INVALID") noteRefusal("base-invalid", code);
+            if (planning && code === "GATES_PROJECT_UNKNOWN") noteRefusal("repository-mismatch", code);
             results.push({ ...binding, projectRoot: repository.projectPath, ok: false, reasonCode: (error as { reasonCode?: string }).reasonCode ?? "PROJECT_OPERATION_REFUSED", error: String(error) });
           }
         }
 
       } catch (error) {
+        if ((error as { reasonCode?: string }).reasonCode === "GATES_PROJECT_UNKNOWN") noteRefusal("repository-mismatch", "GATES_PROJECT_UNKNOWN");
         results.push({ ...binding, ok: false, reasonCode: (error as { reasonCode?: string }).reasonCode ?? "PROJECT_OPERATION_REFUSED", error: String(error) });
       }
     }
