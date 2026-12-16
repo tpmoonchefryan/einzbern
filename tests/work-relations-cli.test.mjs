@@ -67,6 +67,16 @@ test("STORY-472 AC2: Story A --blocked-by B, and work-show B shows blocks A", as
   assert.deepEqual(shownA.relations.forward.blockedBy, [b]);
   assert.equal(shownA.relations.forward.parent, tree.epicId, "parent is the record's parentId");
   assert.deepEqual(shownA.relations.missing, []);
+  // A reverse edge may originate outside the page. The window only limits projection.
+  for (const flags of [[], ["--full", "true"], ["--search", "REL-CLI"]]) {
+    const list = (...args) => cli(["work-list", "--workspace", tree.workspace, ...flags, ...args]);
+    const all = await list();
+    assert.deepEqual(all.records.find((entry) => entry.id === b).relations.reverse.blocks, [a]);
+    for (const offset of [0, all.records.findIndex((entry) => entry.id === b), all.total - 1, all.total, all.total + 1]) {
+      const page = await list("--offset", String(offset), "--limit", "1");
+      assert.deepEqual(page, { ...all, records: all.records.slice(offset, offset + 1), truncated: offset + 1 < all.total });
+    }
+  }
   const blocked = await cli(["work-list", "--workspace", tree.workspace, "--relation", `blocked-by=${b}`]);
   assert.deepEqual(blocked.records.map((record) => record.id), [a]);
   const blockers = await cli(["work-list", "--workspace", tree.workspace, "--relation", `blocks=${a}`]);
