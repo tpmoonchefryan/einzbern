@@ -14,6 +14,10 @@ import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 
 import {
   appendToOwnStream,
+  appendStreamEvents,
+  buildStreamEvents,
+  readStreamManifest,
+  withLibraryWriteLock,
   openLibrary,
   readDevice,
   createProject,
@@ -254,4 +258,18 @@ test("STORY-827: a format-3 library stays compatible until a decision targets an
   });
   assert.equal((await materializeWorkspaceFromGenesis(copy)).minutes.length, 1);
   assert.equal((await materializeWorkspaceFromGenesis(root)).minutes.length, 2);
+
+  // The root handle predates the upgrade. A synced stream may also arrive before its root.
+  const plain = { ...freeze, externalKey: "PLAIN", occurredAt: at(5) };
+  delete plain.decisionMetadata;
+  const draft = (await recordMinutes(root, plain)).events.at(-1);
+  await withLibraryWriteLock(library, async () => {
+    const fresh = await readStreamManifest(copy, deviceA.deviceId);
+    const events = buildStreamEvents(fresh, [{ occurredAt: draft.occurredAt, payload: draft.payload }], fresh.clockHighWater);
+    assert.equal((await appendStreamEvents(library, fresh, events)).formatVersion, 4);
+  });
+  await writeFile(join(copy, "manifest.json"), canonicalJson(legacy));
+  await recordMinutes(copy, { ...plain, externalKey: "DELAYED", occurredAt: at(6) });
+  assert.equal((await readStreamManifest(copy, deviceA.deviceId)).formatVersion, 4);
+  assert.equal((await materializeWorkspaceFromGenesis(copy)).minutes.length, 3);
 });

@@ -666,6 +666,8 @@ export async function appendStreamEvents(
     priorClock: manifest.clockHighWater,
   });
   if (found !== null) fail("AKASHA_INPUT_INVALID", `event at sequence ${found.sequence} does not continue the stream (${found.kind})`);
+  // The caller may have opened its library before acquiring the write lock.
+  library = await openLibrary(library.root);
   // A 5.10.0 reader skips targeted decisions. Fence both a fresh open and a writer
   // holding an old Library handle before touching segment bytes. Interrupted upgrades
   // leave the old event head readable by this engine and can be retried under the lock.
@@ -726,7 +728,7 @@ export async function appendStreamEvents(
     clockHighWater: eventClock(head),
     segments: Object.freeze(committed),
     engineVersion: FRAMEWORK_VERSION,
-    formatVersion: Math.max(3, library.manifest.formatVersion),
+    formatVersion: Math.max(3, manifest.formatVersion, library.manifest.formatVersion),
   });
   await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
   return next;
