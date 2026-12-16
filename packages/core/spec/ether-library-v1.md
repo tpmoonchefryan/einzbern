@@ -80,8 +80,13 @@ pass the answer to `assertUpgradeReady`, which refuses with `LIBRARY_UPGRADE_NOT
 hint as its message, `required`) while another device is behind; a write that keeps the format
 is never refused this way. In 5.10.1 the first decision with project targets raises a
 format 3 library to format 4 after this check. The engine commits the library floor, then
-the writing stream floor, before appending those events. After interruption, replay and
-check whether the decision committed before retrying. `status` reports the same
+the writing stream floor, before appending those events. For a new stream whose first
+append contains targets, the writer publishes a format 4 manifest at sequence zero
+before writing any segment, even when the library already uses format 4. A reader that
+has received the stream before the root thus sees the format requirement. Sequence
+zero commits no event. After interruption, replay and check whether the decision
+committed before retrying. See [first-write recovery](library-writer.md).
+`status` reports the same
 judgement for the newest format this engine writes as `multiDevice`: `devices` (each with its
 `engineVersion`, `self` and `ready`), `ready` and `hint`.
 

@@ -767,7 +767,7 @@ export async function appendStreamEventsWithFloor(
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
-  let intent: { path: string; enroll: boolean } | undefined;
+  let intent: { path: string; enroll: boolean; device: DeviceIdentity } | undefined;
   if (options.workspaceWriter || process.env.EINZBERN_LIBRARY_WRITER !== undefined) {
     library = await openLibrary(library.root);
     const { root, manifest: { libraryId } } = library;
@@ -781,7 +781,9 @@ export async function appendStreamEventsWithFloor(
     if (canonicalJson(current ?? emptyStreamManifest(library, device)) !== canonicalJson(manifest)) {
       fail("AKASHA_INPUT_INVALID", "stale or foreign stream manifest");
     }
-    if (!current) intent = { path: await pendingPath(root, libraryId, home, device.deviceId), enroll };
+    if (!current || current.sequence === 0) {
+      intent = { path: await pendingPath(root, libraryId, home, device.deviceId), enroll, device };
+    }
   }
   if ((await retirementCopies(library.root, manifest.deviceId)).some(copy => copy !== null)) {
     fail("AKASHA_INPUT_INVALID", "retired device must reconnect with a new identity");
@@ -846,11 +848,20 @@ export async function appendStreamEventsWithFloor(
   });
   const first = intent ? await prepareFirstWrite(intent.path, directory, intent.enroll, canonicalJson(nextManifest(
     segments.map(segment => ({ ...segment, sha256: sha256(Buffer.from(appended.get(segment.name)!)) })),
-  )), appended) : undefined;
-  // Only publish the prospective floor after matching all first-write evidence.
-  if (upgrade) await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(library.manifest));
+  )), appended, targeted ? {
+    root: library.root,
+    libraryManifest: canonicalJson(library.manifest),
+    streamManifest: canonicalJson(emptyStreamManifest(library, intent.device)),
+  } : undefined) : undefined;
+  // Reserve the directory after checking the intent. Losing the intent after
+  // the root rename must never look like a fresh enrollment.
   await mkdir(directory, { recursive: true });
-  if (raiseStream && !first) await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+  if (upgrade) await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(library.manifest));
+  // Even on an already upgraded root, an empty in-memory manifest does not
+  // fence a reader that has received only this stream.
+  if (raiseStream || (targeted && manifest.sequence === 0 && !first?.floorPublished)) {
+    await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+  }
   if (tail !== null) await truncateTo(join(directory, tail.name), tail.bytes);
   // A fresh segment is written whole (replacing any uncommitted file of that name); the
   // active one is appended to.
@@ -872,7 +883,9 @@ export async function appendStreamEventsWithFloor(
     fail("AKASHA_WRITE_INTERRUPTED", "interrupted after the segment write, before the manifest", { deviceId: manifest.deviceId });
   }
   const next = nextManifest(committed);
-  await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
+  const bytes = canonicalJson(validateStreamManifest(next, manifest.deviceId));
+  await first?.verify(bytes);
+  await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), bytes);
   await first?.finish();
   return { stream: next, minEngineVersion: library.manifest.minEngineVersion };
 }

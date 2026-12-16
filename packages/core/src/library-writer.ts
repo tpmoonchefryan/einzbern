@@ -57,7 +57,8 @@ export async function requireLibraryWriter(
       if (!(await lstat(directory)).isDirectory()) refuse();
       const { readStreamManifest } = await import("./akasha.js");
       const manifest = await readStreamManifest(root, id);
-      if (!manifest) {
+      // A published format floor has no committed event and grants no write access.
+      if (!manifest || manifest.sequence === 0) {
         if (!allowPending || !await hasPending(await pendingPath(root, libraryId, home, id))) refuse();
         if (!enroll && (chain.length !== 1 || (await streams(join(root, "crest", "events"))).length)) refuse();
       }

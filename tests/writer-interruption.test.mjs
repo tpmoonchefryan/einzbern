@@ -24,7 +24,7 @@ if (process.argv[2] === "foreign") {
 } else if (process.argv[2] === "interrupt") {
   const rename = fs.rename;
   fs.rename = async (from, to) => {
-    if (to === process.argv[4]) process.exit(73);
+    if (to === process.argv[4] && JSON.parse(await fs.readFile(from, "utf8")).sequence === 1) process.exit(73);
     return rename(from, to);
   };
   syncBuiltinESMExports();
@@ -67,6 +67,8 @@ if (process.argv[2] === "foreign") {
   await fs.rmdir(stream);
   const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "interrupt", root, join(stream, "manifest.json")], { encoding: "utf8" });
   assert.equal(child.status, 73, child.stderr);
+  assert.equal(await readStreamManifest(root, b.deviceId), null);
+  assert.equal(JSON.parse(await fs.readFile(join(stream, "00000001.ndjson"), "utf8")).sequence, 1);
   const snapshot = async () => Promise.all((await fs.readdir(stream)).sort().map(name => fs.readFile(join(stream, name))));
   const before = await snapshot();
   await assert.rejects(createProject(root, { ...request, name: "Other" }));

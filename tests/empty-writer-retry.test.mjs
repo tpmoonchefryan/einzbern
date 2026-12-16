@@ -15,7 +15,8 @@ const child = `
   const rename = fs.rename;
   fs.rename = async (from, to) => {
     if (process.env.INTERRUPT && basename(to) === "manifest.json" &&
-        basename(dirname(dirname(to))) === "akasha") process.exit(73);
+        basename(dirname(dirname(to))) === "akasha" &&
+        JSON.parse(await fs.readFile(from, "utf8")).sequence === 1) process.exit(73);
     return rename(from, to);
   };
   syncBuiltinESMExports();
@@ -58,6 +59,7 @@ for (const bound of [false, true]) {
     const segment = join(stream, "00000001.ndjson");
     const bytes = readFileSync(segment);
     assert.equal(bytes.toString().trim().split("\n").length, 1);
+    assert.equal(JSON.parse(bytes).sequence, 1);
     assert.equal(readdirSync(stream).includes("manifest.json"), false);
     assert.equal(run(["project-create", "--name", "Beta", "--external-key", "BETA"]), "DEVICE_FILE_INVALID");
     const intents = readdirSync(home, { recursive: true }).filter(name => name.endsWith(".pending"));

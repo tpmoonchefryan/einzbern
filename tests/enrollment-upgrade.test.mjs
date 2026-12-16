@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,7 +40,8 @@ async function setup(t, legacyWriter = false) {
 
   const home = join(dir, "joining");
   process.env.EINZBERN_HOME = home;
-  const { device: { deviceId } } = await current.readOrCreateDevice({ home });
+  const { device } = await current.readOrCreateDevice({ home });
+  const { deviceId } = device;
   const binding = { root, home, deviceId, libraryId: manifest.libraryId };
   process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify({ ...binding, enroll: true });
   const target = {
@@ -51,7 +52,7 @@ async function setup(t, legacyWriter = false) {
       { libraryId: manifest.libraryId, projectId: projects.find(p => p.externalKey === "DEST").id },
     ] }],
   };
-  return { old, binding, root, home, stream: join(root, "akasha", deviceId), manifest, events, target };
+  return { old, binding, dir, root, home, device, stream: join(root, "akasha", deviceId), manifest, events, target };
 }
 
 function snapshot(base, include = () => true) {
@@ -72,35 +73,66 @@ async function refused({ root, home }, operation, reasonCode) {
 }
 
 async function interrupt(fixture, point, operation, input) {
-  const { root, home, stream, events, manifest } = fixture;
+  const { root, home, stream, device, events, manifest } = fixture;
   const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
     import fs from "node:fs/promises";
     import { syncBuiltinESMExports } from "node:module";
+    import { join } from "node:path";
     const [core, root, manifest, point, operation, input] = process.argv.slice(1);
     const rename = fs.rename;
     fs.rename = async (from, to) => {
-      if (point === "manifest" && to === manifest) process.exit(73);
+      let stage;
+      if (to.endsWith(".pending")) stage = "intent";
+      if (to === join(root, "manifest.json")) stage = "root";
+      if (to === manifest) stage = ["floor", "commit"][JSON.parse(await fs.readFile(from, "utf8")).sequence];
+      if (point === "before " + stage) process.exit(73);
       await rename(from, to);
-      if (point === "intent" && to.endsWith(".pending")) process.exit(74);
+      if (point === "after " + stage) process.exit(73);
     };
     syncBuiltinESMExports();
     await (await import(core))[operation](root, JSON.parse(input));
   `, core, root, join(stream, "manifest.json"), point, operation, JSON.stringify(input)], { encoding: "utf8" });
-  assert.equal(child.status, point === "manifest" ? 73 : 74, child.stderr);
+  assert.equal(child.status, 73, point + " " + child.stderr);
   assert.equal(Object.keys(pending(home)).length, 1);
-  assert.equal(existsSync(join(stream, "manifest.json")), false);
-  if (point === "intent") assert.equal(existsSync(stream), false);
-  else assert.equal(JSON.parse(readFileSync(join(stream, "00000001.ndjson"))).sequence, 1);
-  const published = operation === "recordMinutes" && point === "manifest";
-  assert.deepEqual((await current.openLibrary(root)).manifest, published ? upgraded(manifest) : manifest);
-  assert.deepEqual((await current.materializeWorkspace(root)).events, events);
+  const targeted = operation === "recordMinutes";
+  const published = targeted && !["after intent", "before root"].includes(point);
+  const library = await current.openLibrary(root);
+  assert.deepEqual(library.manifest, published ? upgraded(manifest) : manifest);
+  if (point === "after intent") assert.equal(existsSync(stream), false);
+  if (point === "before root" || point === "after root") assert.deepEqual(readdirSync(stream), []);
+
+  const segment = join(stream, "00000001.ndjson");
+  const staged = point === "before commit" || point === "after commit";
+  assert.equal(existsSync(segment), staged);
+  const event = staged && JSON.parse(readFileSync(segment));
+  if (staged) {
+    assert.equal(event.sequence, 1);
+    assert.equal(event.deviceId, device.deviceId);
+    if (targeted) assert.deepEqual(event.payload.record.decisionMetadata, input.decisionMetadata);
+  }
+  // Sequence zero publishes the required format while leaving the event uncommitted.
+  const committed = point === "after commit";
+  if (committed) {
+    const head = await current.readStreamManifest(root, device.deviceId);
+    assert.equal(head.sequence, 1);
+    assert.equal(head.headEventHash, event.eventHash);
+    assert.equal(head.formatVersion, 4);
+  } else if (targeted && (point === "after floor" || staged)) {
+    assert.deepEqual(await current.readStreamManifest(root, device.deviceId), current.emptyStreamManifest(library, device));
+  } else {
+    assert.equal(existsSync(join(stream, "manifest.json")), false);
+  }
+  const visible = committed ? [...events, event] : events;
+  assert.deepEqual((await current.materializeWorkspace(root)).events, visible);
+  assert.deepEqual((await current.materializeWorkspaceFromGenesis(root)).events, visible);
 }
 
-async function checkUpgrade(fixture, expectedKeys) {
+async function checkUpgrade(fixture, expectedKeys, expectedIntent = {}) {
   const { old, binding, root, home, events, manifest, target } = fixture;
-  assert.deepEqual(pending(home), {});
+  assert.deepEqual(pending(home), expectedIntent);
   assert.deepEqual((await current.openLibrary(root)).manifest, upgraded(manifest));
   const state = await current.materializeWorkspace(root);
+  assert.deepEqual((await current.materializeWorkspaceFromGenesis(root)).events, state.events);
   assert.deepEqual(state.library.rejectedEvents, []);
   assert.deepEqual(state.events.slice(0, events.length), events);
   const added = state.events.slice(events.length);
@@ -111,8 +143,90 @@ async function checkUpgrade(fixture, expectedKeys) {
   await refused(fixture, () => old.createProject(root, { ...project, externalKey: "LATE" }), "LIBRARY_FORMAT_UNSUPPORTED");
 }
 
-for (const point of ["intent", "manifest"]) {
-  test(`a targeted request cannot upgrade over a pending ordinary enrollment at ${point}`, options, async t => {
+async function checkEvidence(fixture, point) {
+  const { dir, root, stream, home, binding, target } = fixture;
+  const reject = () => refused(fixture, () => current.recordMinutes(root, target), "DEVICE_FILE_INVALID");
+  const intent = join(home, Object.keys(pending(home))[0]);
+  const bytes = readFileSync(intent);
+  writeFileSync(intent, "invalid");
+  await reject();
+  writeFileSync(intent, bytes);
+  if (point === "after intent") return;
+
+  // The directory survives even when the root was published before the stream.
+  const saved = join(dir, "saved-intent");
+  renameSync(intent, saved);
+  await reject();
+  renameSync(saved, intent);
+  process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify(binding);
+  await reject();
+  process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify({ ...binding, enroll: true });
+  for (const path of [join(root, "retired-" + binding.deviceId + ".json"), join(stream, "retirement.json"), join(stream, "unknown")]) {
+    writeFileSync(path, "unexpected", { flag: "wx" });
+    await reject();
+    rmSync(path);
+  }
+
+  // Alter one piece of evidence at a time. Even well-formed but different
+  // manifests must not allow a retry to adopt another stream or overwrite bytes.
+  const temporary = readdirSync(root).filter(name => name.startsWith(".tmp-manifest.json-"));
+  const paths = [...temporary.map(name => join(root, name)), ...readdirSync(stream).map(name => join(stream, name))];
+  for (const path of paths) {
+    const original = readFileSync(path);
+    if (path === join(stream, "manifest.json")) {
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(original), displayName: "Changed" }) + "\n");
+    } else {
+      writeFileSync(path, Buffer.concat([original, Buffer.from(" ")]));
+    }
+    await reject();
+    writeFileSync(path, original);
+  }
+}
+
+async function checkDelayedRoot(fixture, backup) {
+  const { dir, old, root, binding, stream, manifest } = fixture;
+  const expected = await current.materializeWorkspaceFromGenesis(root);
+  const work = mkdtempSync(join(dir, "late-"));
+  const previous = process.env;
+  process.env = { ...previous, EINZBERN_HOME: join(work, "legacy") };
+  delete process.env.EINZBERN_LIBRARY_WRITER;
+  try {
+    // Generate a valid draft on an independent copy using the same old device.
+    const input = { ...project, externalKey: "LATE" };
+    const witness = join(work, "witness");
+    cpSync(backup, witness, { recursive: true });
+    const state = await old.createProject(witness, input);
+    const device = await old.readDevice();
+    const event = state.events.at(-1);
+    assert.equal(event.deviceId, device.deviceId);
+    assert.equal(event.payload.record.externalKey, input.externalKey);
+    const draft = { occurredAt: event.occurredAt, payload: event.payload };
+    await refused(fixture, () => old.createProject(root, input), "LIBRARY_FORMAT_UNSUPPORTED");
+
+    for (const mode of ["fresh", "held"]) {
+      const replica = join(work, mode);
+      cpSync(backup, replica, { recursive: true });
+      assert.deepEqual(snapshot(replica), snapshot(backup));
+      const handle = await old.openLibrary(replica);
+      assert.deepEqual(handle.manifest, manifest);
+      // Only the joining device's entire directory arrives. The root is still format 3.
+      cpSync(stream, join(replica, "akasha", binding.deviceId), { recursive: true });
+      const before = snapshot(replica);
+      const write = mode === "fresh" ? () => old.createProject(replica, input)
+        : () => old.appendToOwnStream(handle, device, [draft]);
+      await assert.rejects(write, { reasonCode: "LIBRARY_FORMAT_UNSUPPORTED" }, mode);
+      assert.deepEqual(snapshot(replica), before);
+      const replay = await current.materializeWorkspaceFromGenesis(replica);
+      assert.deepEqual(replay.library.rejectedEvents, []);
+      assert.deepEqual(replay.events, expected.events);
+    }
+  } finally {
+    process.env = previous;
+  }
+}
+
+for (const point of ["after intent", "before commit"]) {
+  test(`a targeted request cannot upgrade over a pending ordinary enrollment ${point}`, options, async t => {
     const fixture = await setup(t);
     const { old, binding, root, home, manifest, target } = fixture;
     await interrupt(fixture, point, "createProject", project);
@@ -126,16 +240,54 @@ for (const point of ["intent", "manifest"]) {
     await current.recordMinutes(root, target);
     await checkUpgrade(fixture, ["JOIN", "TARGET"]);
   });
+}
 
-  test(`targeted enrollment resumes the same request exactly once at ${point}`, options, async t => {
+for (const point of ["after intent", "before root", "after root", "before floor", "after floor", "before commit"]) {
+  test(`targeted enrollment resumes the same request exactly once ${point}`, options, async t => {
     const fixture = await setup(t);
     const { root, target } = fixture;
     await interrupt(fixture, point, "recordMinutes", target);
     await refused(fixture, () => current.recordMinutes(root, { ...target, summary: "Changed" }), "DEVICE_FILE_INVALID");
+    await refused(fixture, () => current.createProject(root, project), "DEVICE_FILE_INVALID");
+    await checkEvidence(fixture, point);
     await current.recordMinutes(root, target);
     await checkUpgrade(fixture, ["TARGET"]);
   });
 }
+
+test("repeated enrollment interruptions preserve the format barrier even when the root arrives late", options, async t => {
+  const fixture = await setup(t);
+  const { dir, root, home, stream, target } = fixture;
+  const backup = join(dir, "backup");
+  cpSync(root, backup, { recursive: true });
+  const original = snapshot(root);
+  assert.deepEqual(snapshot(backup), original);
+  await interrupt(fixture, "after intent", "recordMinutes", target);
+  const intent = pending(home);
+  for (const point of ["before root", "after root", "before floor", "before floor", "after floor", "before commit"]) {
+    await interrupt(fixture, point, "recordMinutes", target);
+    assert.deepEqual(pending(home), intent);
+    if (point === "after floor" || point === "before commit") await checkDelayedRoot(fixture, backup);
+  }
+  const segment = join(stream, "00000001.ndjson");
+  const staged = readFileSync(segment);
+  await interrupt(fixture, "before commit", "recordMinutes", target);
+  assert.deepEqual(pending(home), intent);
+  assert.deepEqual(readFileSync(segment), staged);
+  await current.recordMinutes(root, target);
+  await checkUpgrade(fixture, ["TARGET"]);
+  assert.deepEqual(readFileSync(segment), staged);
+  await checkDelayedRoot(fixture, backup);
+  assert.deepEqual(snapshot(backup), original);
+});
+
+test("death after the sequence-one rename leaves exactly one committed decision", options, async t => {
+  const fixture = await setup(t);
+  await interrupt(fixture, "after intent", "recordMinutes", fixture.target);
+  const intent = pending(fixture.home);
+  await interrupt(fixture, "after commit", "recordMinutes", fixture.target);
+  await checkUpgrade(fixture, ["TARGET"], intent);
+});
 
 test("a blocked upgrade leaves no first-write intent", options, async t => {
   const fixture = await setup(t, true);
@@ -147,7 +299,7 @@ test("a blocked upgrade leaves no first-write intent", options, async t => {
 test("targeted enrollment checks staged files and retirement before upgrading", options, async t => {
   const fixture = await setup(t);
   const { root, stream, target } = fixture;
-  await interrupt(fixture, "intent", "recordMinutes", target);
+  await interrupt(fixture, "after intent", "recordMinutes", target);
   mkdirSync(stream);
   for (const name of ["unknown", "00000001.ndjson", "retirement.json"]) {
     const file = join(stream, name);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { requireLibraryWriter } from "../dist/build/packages/core/src/library-writer.js";
-import { emptyStreamManifest, withLibraryWriteLock } from "../dist/build/packages/core/src/akasha.js";
+import { appendToOwnStream, emptyStreamManifest, withLibraryWriteLock } from "../dist/build/packages/core/src/akasha.js";
 import { readDevice } from "../dist/build/packages/core/src/device-identity.js";
 
 test("an isolated writer shares the device lock and cannot silently enroll", async t => {
@@ -31,14 +31,36 @@ test("an isolated writer shares the device lock and cannot silently enroll", asy
   await assert.rejects(requireLibraryWriter(root, libraryId), { reasonCode: "DEVICE_FILE_INVALID" });
   const manifest = emptyStreamManifest(library, await readDevice());
   await writeFile(join(root, "akasha", deviceId, "manifest.json"), canonicalJson(manifest));
+  const denied = { reasonCode: "DEVICE_FILE_INVALID" };
+  await assert.rejects(requireLibraryWriter(root, libraryId), denied);
+  // A format floor alone cannot establish membership. Restart with a committed event.
+  await rm(join(root, "akasha", deviceId), { recursive: true });
+  const append = device => appendToOwnStream(library, device, [
+    { occurredAt: "2026-12-16T00:00:00Z", payload: { type: "test" } },
+  ], { workspaceWriter: true });
+  assert.equal((await append(await readDevice())).manifest.sequence, 1);
   process.env.EINZBERN_HOME = local;
   await assert.rejects(requireLibraryWriter(root, libraryId), { reasonCode: "DEVICE_FILE_INVALID" });
   assert.equal(await readDevice(), null);
-  await requireLibraryWriter(base, "library:" + "b".repeat(24));
+  const second = await requireLibraryWriter(base, "library:" + "b".repeat(24));
   await assert.rejects(requireLibraryWriter(root, libraryId), { reasonCode: "DEVICE_FILE_INVALID" });
   const binding = { home, root, libraryId, deviceId };
   process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify(binding);
   assert.equal((await requireLibraryWriter(root, libraryId)).deviceId, deviceId);
+  for (const mismatch of [{ root: base }, { libraryId: "other" }, { deviceId: second.deviceId }, { enroll: true }]) {
+    process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify({ ...binding, ...mismatch });
+    await assert.rejects(requireLibraryWriter(root, libraryId), denied);
+  }
+  process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify(binding);
+  assert.equal((await append(await requireLibraryWriter(root, libraryId))).manifest.sequence, 2);
+  assert.equal((await readDevice()).deviceId, second.deviceId);
+  const enrollment = { ...binding, home: local, deviceId: second.deviceId, enroll: true };
+  process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify(enrollment);
+  assert.equal((await append(await requireLibraryWriter(root, libraryId))).manifest.sequence, 1);
+  delete process.env.EINZBERN_LIBRARY_WRITER;
+  assert.equal((await requireLibraryWriter(root, libraryId)).deviceId, second.deviceId);
+  process.env.EINZBERN_LIBRARY_WRITER = JSON.stringify(binding);
+  assert.equal((await append(await requireLibraryWriter(root, libraryId))).manifest.sequence, 3);
   let busy = false;
   const write = async () => {
     assert.equal(busy, false);
