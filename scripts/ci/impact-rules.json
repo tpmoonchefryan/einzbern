@@ -2235,7 +2235,7 @@
     "packages/core/src/root-identity.ts": "235c083b962ffdd5b7b7057d5a43c8160186fcba2d10a503844fb8f4672f0554",
     "packages/core/src/rules-catalog.ts": "81be96f825478f368499c18d9d032cbc9c6ea2477f82041b41094e3f574f07be",
     "packages/core/src/rules.ts": "9eee764e6ca589c1b88f2245263cd695b34ffda18495807b1e727131e94af39a",
-    "packages/core/src/runtime-input-contract.ts": "180811cc00330d12af9767ac65c56d0a80886c205bb2a4913adbec23ef4ad743",
+    "packages/core/src/runtime-input-contract.ts": "c76fe3b8fddbaeca6f4c65fce0e545b7a356daf86c122b513d3e9ae35110b374",
     "packages/core/src/runtime-output-limit.ts": "8e080e6c48914caf30fc3d793c695bb76ef8ca14b03f19ca957a12f05eaaa84b",
     "packages/core/src/runtime-transport.ts": "ea0d245d30be0a86ada2679fb2af382350d0d4e86d6a88dc025d389eb9092a8d",
     "packages/core/src/settings.ts": "b237144a2406e9652a0fc6a53d80c2d85dcee72c0b3a51337a00ed145b16ede3",

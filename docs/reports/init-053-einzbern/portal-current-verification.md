@@ -190,8 +190,8 @@ This record covers the current Portal tree. Historical INC-153 and INC-155 evide
     },
     {
       "path": "tests/doctor.test.mjs",
-      "bytes": 38913,
-      "sha256": "918f709c767f453e12aa9e5a9473206a4438719f298adf05cbaba237f473e375"
+      "bytes": 41044,
+      "sha256": "1437704405a14506d0323b4e34f873a4f7eeffecc4ade30569c1019550f3756d"
     },
     {
       "path": "scripts/verify-portal.mjs",
