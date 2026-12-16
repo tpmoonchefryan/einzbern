@@ -6,6 +6,7 @@
 // threshold was calibrated on (tests/fixtures/retrieval-eval/negative-queries.json).
 
 import "./helpers/device-home.mjs";
+import { forgeOwnStream } from "./helpers/library-forge.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -380,4 +381,16 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   assert.equal((await read(2)).reasonCode, "GOVERNANCE_STALE");
   assert.equal((await read(2, after.headEventHash)).decision, null);
   assert.deepEqual((await recallCli(workspace, query, scoped)).governanceContext, []);
+
+  // A rejected withdrawal would leave the replacement apparently valid in the accepted ledger.
+  await forgeOwnStream(workspace, events => events.map(event =>
+    event.payload.operation === "minutes.recorded" && event.payload.record.externalKey === "GOV-3"
+      ? { ...event, payload: { ...event.payload, record: { ...event.payload.record,
+        declarations: { supersedes: [], withdraws: [id + "#D99"], coexists: [] } } } }
+      : event));
+  const incomplete = await recallCli(workspace, query, scoped);
+  assert.deepEqual(incomplete.context, (await recallCli(workspace, query, local)).context);
+  assert.deepEqual(incomplete.governanceContext, []);
+  assert.equal(incomplete.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
+  assert.equal((await read(2, incomplete.headEventHash)).reasonCode, "GOVERNANCE_INCOMPLETE");
 });

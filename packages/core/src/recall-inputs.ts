@@ -869,9 +869,16 @@ function assertGovernanceScope(state: Pick<WorkspaceState, "metadata" | "project
   }
 }
 
+export function governanceIncomplete(state: WorkspaceState): boolean {
+  return !state.headEventHash || (state.library?.rejectedEvents.some(event =>
+    event.operation === null || event.operation.includes("minutes") || event.recordId?.startsWith("minutes:")
+  ) ?? false);
+}
+
 // Resolve lifecycle declarations against the entire validated library before selecting a target.
 export function governanceDecisions(state: WorkspaceState, source: ProjectReference, target: ProjectReference): readonly { ref: string; title: string; text: string; status: "valid" }[] {
   assertGovernanceScope(state, source, target);
+  if (governanceIncomplete(state)) return [];
   return [...decisionLedger(state).decisions.values()].flatMap(entry =>
     entry.status === "valid" && entry.projectId === source.projectId &&
     entry.metadata?.targetProjects?.some(ref => ref.libraryId === target.libraryId && ref.projectId === target.projectId)
@@ -885,7 +892,7 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
   const source = { libraryId, projectId: sourceId }, target = { libraryId, projectId: targetId };
   const metadataOnly = recallMetadataOnly(state.settings);
   const decisions = governanceDecisions(state, source, target);
-  if (limit <= 0 || bytes <= 0) return [];
+  if (governanceIncomplete(state) || limit <= 0 || bytes <= 0) return [];
   const { records } = recall({
     cacheKey: JSON.stringify(["governance-decisions", libraryId, sourceId, targetId, metadataOnly]),
     checkpoint: state.headEventHash!, query, limit, tau,

@@ -223,3 +223,4 @@ Only `GOVERNANCE_READY` provides the decision text. An unavailable result, an in
 an unconfirmed replica leaves the affected action pending verification. Matching a locally observed
 head alone cannot establish synchronization with another device. Check exceptions alongside the
 original restriction. Lifting a restriction grants no additional authority to publish.
+A rejected minutes event or an unclassified rejection yields `GOVERNANCE_INCOMPLETE` and no governance lines. Local candidates remain available.

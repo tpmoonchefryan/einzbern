@@ -282,7 +282,7 @@ import { checkGateDeclaration, isGateName } from "../../core/src/gates-config.js
 import { listRulesFromProjectState } from "../../core/src/rules.js";
 import { gateVerificationPlan } from "../../core/src/gates-run.js";
 import { RECALL_FIELD_WEIGHTS } from "../../core/src/recall.js";
-import { governanceDecisions, recallMetadataOnly } from "../../core/src/recall-inputs.js";
+import { governanceDecisions, governanceIncomplete, recallMetadataOnly } from "../../core/src/recall-inputs.js";
 
 export { WorkflowCliError, type CliIo };
 
@@ -5090,7 +5090,7 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       const current = state.headEventHash === values["head-event-hash"];
       const decision = current ? governanceDecisions(state, source, target).find(entry => entry.ref === ref) ?? null : null;
       io.write(canonicalJson({ schemaVersion: "tcrn.governance-read.v1", source, target, headEventHash: state.headEventHash,
-        reasonCode: !current ? "GOVERNANCE_STALE" : decision ? "GOVERNANCE_READY" : "GOVERNANCE_UNAVAILABLE", decision }));
+        reasonCode: governanceIncomplete(state) ? "GOVERNANCE_INCOMPLETE" : !current ? "GOVERNANCE_STALE" : decision ? "GOVERNANCE_READY" : "GOVERNANCE_UNAVAILABLE", decision }));
       return;
     }
     const result = await readRecallReferences(values.workspace!, at, references, booleanValue(values.full, "full"));
