@@ -115,6 +115,7 @@ test("SUB-426 (R17 续作): the minutes schema describes the optional declaratio
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   ajv.addKeyword({ keyword: "x-tcrn-maxUtf8Bytes", type: "string", schemaType: "number", validate: (limit, value) => Buffer.byteLength(value, "utf8") <= limit });
   ajv.addSchema(protocolSchema);
+  ajv.addSchema(JSON.parse(await readFile(new URL("../schemas/work-model-v1.schema.json", import.meta.url), "utf8")));
   const validate = ajv.compile(schema);
   assert.equal(schema.required.includes("declarations"), false, "a record that declares nothing leaves the field out");
 
@@ -127,6 +128,13 @@ test("SUB-426 (R17 续作): the minutes schema describes the optional declaratio
   const declared = state.minutes.find((record) => record.externalKey === "DL-MIN-2");
   assert.equal(Object.hasOwn(plain, "declarations"), false);
   for (const record of [plain, declared]) assert.equal(validate(record), true, JSON.stringify(validate.errors));
+
+  const target = { libraryId: "workspace:000000000000000000000001", projectId: "project:000000000000000000000002" };
+  const targeted = (targetProjects) => ({ ...plain, decisionMetadata: [{ title: EAST, tags: [], targetProjects }] });
+  assert.equal(validate(targeted([target])), true, JSON.stringify(validate.errors));
+  for (const targets of [[], [target, target], [{ projectId: target.projectId }], [{ ...target, projectId: "invalid" }]]) {
+    assert.equal(validate(targeted(targets)), false, JSON.stringify(targets));
+  }
 
   // The schema and the runtime refuse the same declarations out of shape.
   const [supersession] = declared.declarations.supersedes;
