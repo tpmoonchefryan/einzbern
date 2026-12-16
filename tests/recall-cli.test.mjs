@@ -394,6 +394,9 @@ test("STORY-817 governance preserves local candidates and verifies one current t
   const overflow = await recallCli(workspace, "继续发布", [...scoped, "--limit", "8"]);
   assert.equal(overflow.governanceContext.length, 3);
   assert.equal(overflow.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
+  const priority = await recallCli(workspace, "Quokka handoff", [...scoped, "--limit", "8"]);
+  assert.match(priority.governanceContext[0], /GOV-INIT/);
+  assert.equal(priority.governanceReasonCode, "GOVERNANCE_INCOMPLETE");
   assert.doesNotMatch(JSON.stringify(overflow), /Release quarantine/);
 
   // A rejected withdrawal would leave the replacement apparently valid in the accepted ledger.

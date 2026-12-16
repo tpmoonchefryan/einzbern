@@ -915,11 +915,14 @@ export function governanceCandidates(state: WorkspaceState, sourceId: string, ta
     shown.add(ref);
   }
   for (const hit of records) append(hit.id, hit.title.replace(/\s+/gu, " ").trim());
+
+  const work = governanceWorkCandidates(state, source, target, query, limit - governanceContext.length, bytes, tau);
+  governanceContext.push(...work);
+  if (work.length) bytes -= Buffer.byteLength(work.join("\n")) + 1;
   // Scope is evidence for review only. Keep unmatched titles and bodies private.
   for (const { ref } of decisions) {
     if (governanceContext.length >= limit) break;
     if (!shown.has(ref)) append(ref, "scope-review");
   }
-  governanceContext.push(...governanceWorkCandidates(state, source, target, query, limit - governanceContext.length, bytes, tau));
   return shown.size < decisions.length ? { governanceContext, governanceReasonCode: "GOVERNANCE_INCOMPLETE" } : { governanceContext };
 }
