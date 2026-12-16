@@ -39,9 +39,7 @@ export async function packDsh(root, out, pluginDir) {
       if (file !== join(root, policy)) await include(build, relative(build, file).split(sep).join("/"));
     }
   }
-  for (const path of ["packages/core/data/dispatch-defaults.json", "scripts/lib/memory-executors.json"]) {
-    await include(build, path);
-  }
+  await include(build, "scripts/lib/memory-executors.json");
   for (const path of [policy, entries.maintenance, "specs/dsh-install.md", "specs/dsh-session-work.md"]) {
     await include(root, path);
   }

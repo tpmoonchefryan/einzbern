@@ -27,7 +27,6 @@ test("standalone DSH archive keeps native entry, transitive files and package-re
   put(join(root, policy), '{"policy":true}');
   put(join(core, "child.js"), 'export const value = "native"; new URL("../../../../../scripts/policy/knowledge-provenance.json", import.meta.url);');
   put(join(core, "dsh-hooks.js"), 'export function trustedWebHost(home, modules, action) { if (action !== "install" || process.env.REJECT) throw new Error("preflight rejected"); } export function maintainWebBridge(...args) { if (args[3]) throw Object.assign(new Error(), { code: "ENOENT" }); return JSON.stringify(args); }');
-  put(join(build, "packages/core/data/dispatch-defaults.json"), "{}");
   await assert.rejects(packDsh(root, dir), /memory-executors/u);
   put(join(build, "scripts/lib/memory-executors.json"), "{}");
   await assert.rejects(packDsh(root, dir), /--plugin/u);
