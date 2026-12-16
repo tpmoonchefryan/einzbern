@@ -603,7 +603,7 @@ export { WORK_BATCH_SCHEMA_VERSION, WORK_BATCH_VERBS, applyWorkBatch, assertWork
 export type { WorkBatchOptions, WorkBatchProblem } from "./work-batch.js";
 // TCRN-CROSS-STORY-472 R2, R3: relations between work records; the forward direction is stored,
 // the reverse projected when read.
-export { RELATION_NAMES, REVERSE_RELATION_NAMES, relationFilter, workRelations } from "./work-relations.js";
+export { RELATION_NAMES, REVERSE_RELATION_NAMES, relationFilter, workRelations, workRelationsReader } from "./work-relations.js";
 export type { WorkRelationsInput } from "./work-relations.js";
 // TCRN-CROSS-STORY-525 (MIN-256; TCRN-CROSS-SUB-446): the gate names a work record carries, and those
 // that bind it from it and its ancestors.

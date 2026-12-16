@@ -177,6 +177,7 @@ import {
   REVERSE_RELATION_NAMES,
   relationFilter,
   workRelations,
+  workRelationsReader,
   effectiveWorkGates,
   workAncestorIds,
   workGates,
@@ -823,13 +824,14 @@ function workListSummary(record: WorkRecord): Readonly<Record<string, unknown>> 
   return { ...workSummary(record), fields: storyFields(record), content: workContent(record), scope: workScope(record) };
 }
 
-function workListPageJson(
+function workListPageJson<T>(
   state: Awaited<ReturnType<typeof validateWorkspace>>,
-  records: readonly unknown[],
+  records: readonly T[],
   values: Readonly<Record<string, string>>,
+  project: (sliced: readonly T[]) => readonly unknown[],
 ): string {
   const page = {
-    ...paginate(state, "work", records, values),
+    ...paginate(state, "work", records, values, project),
     effectiveScope: {
       projectId: values["project-id"] ?? null,
       ...Object.fromEntries(["kind", "status", "parent-id", "sprint", "relation", "involved-project", "search"]
@@ -944,7 +946,7 @@ function workAdvisory(record: WorkRecord): Readonly<Record<string, unknown>> | n
 
 // WSB-2: governed, budgeted read window over already-materialized, view-verified
 // state. offset is >=0, limit >=1; both fail closed with the flag name on malformed input.
-function paginate(state: Awaited<ReturnType<typeof validateWorkspace>>, kind: string, records: readonly unknown[], values: Readonly<Record<string, string>>): Readonly<Record<string, unknown>> {
+function paginate<T>(state: Awaited<ReturnType<typeof validateWorkspace>>, kind: string, records: readonly T[], values: Readonly<Record<string, string>>, project?: (sliced: readonly T[]) => readonly unknown[]): Readonly<Record<string, unknown>> {
   const limit = boundedInteger(values, "limit");
   let offset = 0;
   if (values.offset !== undefined) {
@@ -952,7 +954,8 @@ function paginate(state: Awaited<ReturnType<typeof validateWorkspace>>, kind: st
     if (!Number.isSafeInteger(parsed) || parsed < 0) fail("CLI_ARGUMENT_MALFORMED", "offset");
     offset = parsed;
   }
-  const windowed = limit === undefined ? records.slice(offset) : records.slice(offset, offset + limit);
+  const sliced = limit === undefined ? records.slice(offset) : records.slice(offset, offset + limit);
+  const windowed = project === undefined ? sliced : project(sliced);
   return {
     reasonCode: "WORKSPACE_LIST_READY",
     workspaceId: state.metadata.workspaceId,
@@ -960,7 +963,7 @@ function paginate(state: Awaited<ReturnType<typeof validateWorkspace>>, kind: st
     headEventHash: state.headEventHash,
     kind,
     total: records.length,
-    truncated: offset + windowed.length < records.length,
+    truncated: offset + sliced.length < records.length,
     records: windowed,
   };
 }
@@ -4843,15 +4846,19 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       // with --parent-id null and then never find it with the identical spelling — a
       // silent wrong answer (total=0), not a cosmetic inconsistency. Sharing nullableValue
       // makes the round trip closed for every spelling the writer accepts, by construction.
-      (values["parent-id"] === undefined || (nullableValue(values["parent-id"]) === null ? entry.parentId === null : entry.parentId === values["parent-id"])))
-      .map((entry): Readonly<Record<string, unknown>> => ({
+      (values["parent-id"] === undefined || (nullableValue(values["parent-id"]) === null ? entry.parentId === null : entry.parentId === values["parent-id"])));
+    io.write(workListPageJson(state, records, values, (sliced) => {
+      if (sliced.length === 0) return [];
+      const readRelations = workRelationsReader(state);
+      return sliced.map((entry): Readonly<Record<string, unknown>> => ({
         ...(full ? workListSummary(entry) : search === undefined ? workSummary(entry) : workSearchSummary(entry, scopeBytes)),
         closureReady: closureReady(state, entry),
-      }))
-      // TCRN-CROSS-STORY-528 (SUB-458): each record's own lease, null when it holds none; active is
-      // judged by this machine's clock as it reads, for reading only (MIN-256 R1 Q6).
-      .map((summary) => ({ ...summary, relations: workRelations(state, String(summary.id)), lease: workLeaseView(state, String(summary.id), now) }));
-    io.write(workListPageJson(state, records, values));
+        relations: readRelations(entry.id),
+        // TCRN-CROSS-STORY-528 (SUB-458): each record's own lease, null when it holds none; active is
+        // judged by this machine's clock as it reads, for reading only (MIN-256 R1 Q6).
+        lease: workLeaseView(state, entry.id, now),
+      }));
+    }));
     return;
   }
   if (command === "work-draft") {

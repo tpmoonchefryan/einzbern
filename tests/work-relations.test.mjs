@@ -30,6 +30,7 @@ import {
   relationFilter,
   relationsShapeProblem,
   workRelations,
+  workRelationsReader,
 } from "../dist/build/packages/core/src/work-relations.js";
 import { canonicalJson, canonicalSha256, deriveStableId } from "../dist/build/packages/protocol/src/index.js";
 import { forgeOwnStream } from "./helpers/library-forge.mjs";
@@ -122,6 +123,10 @@ test("STORY-472 AC3 (core): a historical Incident still reads, and a new Story m
     title: "the fix", scope: STORY_SCOPE, relations: { fixes: [incident], decidedIn: ["minutes:c8953141f2d862c26ff3db46"] },
   });
   const story = idOf("REL-FIX");
+  const readPage = workRelationsReader(state);
+  for (const id of [incident, story, "minutes:c8953141f2d862c26ff3db46", idOf("absent")]) {
+    assert.deepEqual(readPage(id), workRelations(state, id));
+  }
   assert.deepEqual(workRelations(state, incident).reverse.fixedBy, [story]);
   assert.deepEqual(workRelations(state, story).forward.fixes, [incident]);
   assert.deepEqual(workRelations(state, story).forward.decidedIn, ["minutes:c8953141f2d862c26ff3db46"], "decided-in is the decided-by list");

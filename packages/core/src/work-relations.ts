@@ -219,28 +219,19 @@ export function relationsShapeProblem(value: unknown, id: string): string | null
   return null;
 }
 
-/**
- * Both directions of a record's relations. Forward is what the record stores (parent from its
- * parentId). Reverse is projected by one scan of the live records: who is blocked by it,
- * implements it, supersedes it or fixes it; and, asked of a minutes id, which records name it as
- * decided-in (decides). `missing` projects forward targets that are not live in this library; it
- * is recomputed on every read so a minutes record arriving later clears its missing marker without
- * changing the stored relation.
- */
-export function workRelations(state: Pick<WorkspaceState, "work" | "minutes" | "conferenceMinutes">, id: string): WorkRelationsView {
-  const record = state.work.find((entry) => entry.id === id);
+type ReverseRelationLists = { [name in ReverseRelationName]: string[] };
+
+function emptyReverseRelations(): ReverseRelationLists {
+  return { "blocks": [], "implemented-by": [], "superseded-by": [], "fixed-by": [], "decides": [] };
+}
+
+function projectWorkRelations(
+  record: WorkRecord | undefined,
+  reverse: ReverseRelationLists,
+  liveWork: ReadonlySet<string>,
+  liveMinutes: ReadonlySet<string>,
+): WorkRelationsView {
   const stored = record === undefined ? {} : storedRelations(record);
-  const reverse: { [name in ReverseRelationName]: string[] } = {
-    "blocks": [], "implemented-by": [], "superseded-by": [], "fixed-by": [], "decides": [],
-  };
-  for (const other of state.work) {
-    if (other.tombstone) continue;
-    const relations = storedRelations(other);
-    for (const { field, reverse: name } of STORED_RELATIONS) {
-      if (relations[field]?.includes(id) === true) reverse[name].push(other.id);
-    }
-    if (decidedInOf(other).includes(id)) reverse.decides.push(other.id);
-  }
   const sorted = (list: readonly string[]): readonly string[] => [...list].sort(compareCanonicalText);
   const forward = {
     parent: record?.parentId ?? null,
@@ -250,11 +241,6 @@ export function workRelations(state: Pick<WorkspaceState, "work" | "minutes" | "
     fixes: stored.fixes ?? [],
     decidedIn: record === undefined ? [] : decidedInOf(record),
   };
-  const liveWork = new Set(state.work.filter((entry) => !entry.tombstone).map((entry) => entry.id));
-  const liveMinutes = new Set([
-    ...state.minutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
-    ...state.conferenceMinutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
-  ]);
   const workTargets = [
     ...(forward.parent === null ? [] : [forward.parent]),
     ...forward.blockedBy, ...forward.implements, ...forward.supersedes, ...forward.fixes,
@@ -274,6 +260,34 @@ export function workRelations(state: Pick<WorkspaceState, "work" | "minutes" | "
     },
     missing,
   };
+}
+
+/**
+ * Both directions of a record's relations. Forward is what the record stores (parent from its
+ * parentId). Reverse is projected by one scan of the live records: who is blocked by it,
+ * implements it, supersedes it or fixes it; and, asked of a minutes id, which records name it as
+ * decided-in (decides). `missing` projects forward targets that are not live in this library; it
+ * is recomputed on every read so a minutes record arriving later clears its missing marker without
+ * changing the stored relation.
+ */
+export function workRelations(state: Pick<WorkspaceState, "work" | "minutes" | "conferenceMinutes">, id: string): WorkRelationsView {
+  const record = state.work.find((entry) => entry.id === id);
+  const reverse = emptyReverseRelations();
+  const liveWork = new Set<string>();
+  for (const other of state.work) {
+    if (other.tombstone) continue;
+    liveWork.add(other.id);
+    const relations = storedRelations(other);
+    for (const { field, reverse: name } of STORED_RELATIONS) {
+      if (relations[field]?.includes(id) === true) reverse[name].push(other.id);
+    }
+    if (decidedInOf(other).includes(id)) reverse.decides.push(other.id);
+  }
+  const liveMinutes = new Set([
+    ...state.minutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
+    ...state.conferenceMinutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
+  ]);
+  return projectWorkRelations(record, reverse, liveWork, liveMinutes);
 }
 
 /**
@@ -301,4 +315,38 @@ export function relationFilter(state: Pick<WorkspaceState, "work">, name: string
     refuse(`relation ${name} is not one of ${[...RELATION_NAMES, ...REVERSE_RELATION_NAMES].join(", ")}`);
   }
   return matches;
+}
+
+/**
+ * Batch reader returning the identical WorkRelationsView as workRelations(state, id), indexing
+ * live reverse edges and live targets once across state so a page of records shares one scan.
+ */
+export function workRelationsReader(state: Pick<WorkspaceState, "work" | "minutes" | "conferenceMinutes">): (id: string) => WorkRelationsView {
+  const byId = new Map<string, WorkRecord>();
+  const liveWork = new Set<string>();
+  const liveMinutes = new Set([
+    ...state.minutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
+    ...state.conferenceMinutes.filter((entry) => !entry.tombstone).map((entry) => entry.id),
+  ]);
+  const reverseByTarget = new Map<string, ReverseRelationLists>();
+  const reverseOf = (target: string): ReverseRelationLists => {
+    let entry = reverseByTarget.get(target);
+    if (entry === undefined) {
+      entry = emptyReverseRelations();
+      reverseByTarget.set(target, entry);
+    }
+    return entry;
+  };
+  for (const other of state.work) {
+    if (!byId.has(other.id)) byId.set(other.id, other);
+    if (other.tombstone) continue;
+    liveWork.add(other.id);
+    const relations = storedRelations(other);
+    for (const { field, reverse: name } of STORED_RELATIONS) {
+      if (relations[field] === undefined) continue;
+      for (const target of new Set(relations[field])) reverseOf(target)[name].push(other.id);
+    }
+    for (const target of new Set(decidedInOf(other))) reverseOf(target).decides.push(other.id);
+  }
+  return (id: string): WorkRelationsView => projectWorkRelations(byId.get(id), reverseByTarget.get(id) ?? emptyReverseRelations(), liveWork, liveMinutes);
 }
