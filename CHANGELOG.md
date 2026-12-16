@@ -10,6 +10,14 @@ completed work from work eligible for closure. Governance queries can
 select a source, target and event head. A decision may apply to selected
 projects. Withdrawing a restriction grants no permission to publish.
 
+Ordinary queries do not discover governance sources. Older decisions
+without explicit targets stay with their source. Governance results
+contain at most three candidates. If scope is incomplete, stale or
+unknown, or synchronization is unconfirmed, hold the affected action.
+Have an authorized source reviewer verify all applicable decisions at
+the same library head and share only their individual references.
+Check each with `recall-read`. Empty results grant no permission.
+
 ### Closing work across projects
 
 The selected projects and the owner each retain their own check results.
