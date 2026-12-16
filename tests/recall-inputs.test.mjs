@@ -14,7 +14,7 @@ import test from "node:test";
 
 import { createProject, createWork, initializeLibrary, transitionWork } from "../dist/build/packages/core/src/index.js";
 import { recall, recallDocuments, resetRecallCache } from "../dist/build/packages/core/src/recall.js";
-import { formatRecallLine, recallCandidateEntries, recallContextLines, recallDecisionHints, recallInputsFromState } from "../dist/build/packages/core/src/recall-inputs.js";
+import { governanceWorkInputs, governanceWorkCandidates, formatRecallLine, recallCandidateEntries, recallContextLines, recallDecisionHints, recallInputsFromState } from "../dist/build/packages/core/src/recall-inputs.js";
 import { recordMinutes } from "../dist/build/packages/core/src/workspace.js";
 import { deriveStableId } from "../dist/build/packages/protocol/src/index.js";
 import { appendHistoricalWorkCreate } from "./helpers/workspace-fixture.mjs";
@@ -162,4 +162,52 @@ test("INIT-004 Story047: metadata preview and hook share successor candidates an
   assert.deepEqual(lines, recallCandidateEntries(candidates, 1600).map((entry) => entry.line), "preview and hook consume one candidate builder");
   assert.equal(Buffer.byteLength(lines.join("\n"), "utf8"), lines.reduce((bytes, line) => bytes + Buffer.byteLength(line, "utf8"), 0) + lines.length - 1);
   assert.deepEqual(recallCandidateEntries(candidates, 1), [], "a one-byte budget emits no partial line");
+});
+
+test("governance work is explicitly scoped and ranked outside the local budget", () => {
+  const libraryId = deriveStableId("workspace", "RI");
+  const ref = key => ({ libraryId, projectId: deriveStableId("project", key) });
+  const [source, target, other] = ["source", "target", "other"].map(ref);
+  const foreign = { ...target, libraryId: deriveStableId("workspace", "foreign") };
+  const story = (externalKey, ...targets) => ({
+    id: idOf(externalKey), projectId: source.projectId, externalKey, title: "Quokka 交接",
+    kind: "Story", status: "done", extensions: {}, parentId: null, summary: "secret", labels: ["private"],
+    involvedProjects: { state: "selected", targets },
+  });
+  const state = {
+    metadata: { workspaceId: libraryId },
+    projects: [source, target, other].map(r => ({ id: r.projectId })),
+    work: [
+      story("RI-FIRST", target, other), story("RI-SECOND", target),
+      story("RI-FOREIGN", foreign), story("RI-OTHER", other),
+      { ...story("RI-DELETED", target), tombstone: true },
+      { ...story("RI-LOCAL", target), projectId: target.projectId },
+      { ...story("RI-UNSET", target), involvedProjects: undefined, parentId: idOf("RI-FIRST") },
+    ],
+  };
+  const local = () => recallInputsFromState({ ...state, minutes: [], conferenceMinutes: [], conferences: [] },
+    [], { projectId: target.projectId }).work.map(w => w.externalKey);
+  assert.deepEqual(local(), ["RI-LOCAL"]);
+  const work = governanceWorkInputs(state, source, target);
+  assert.deepEqual(work.map(w => w.externalKey), ["RI-FIRST", "RI-SECOND"]);
+  assert.doesNotMatch(JSON.stringify(work), /secret|private|targets/);
+  for (const bad of [source, foreign, ref("unknown")]) {
+    assert.throws(() => governanceWorkInputs(state, source, bad), RangeError);
+  }
+  assert.throws(() => governanceWorkInputs(state, foreign, other), RangeError);
+  const candidates = (limit, bytes, query = "RI-SECOND RI-FIRST") =>
+    governanceWorkCandidates(state, source, target, query, limit, bytes);
+  const lines = candidates(2, 4096);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every(line => line.startsWith(source.projectId)));
+  assert.deepEqual(candidates(1, 4096), lines.slice(0, 1));
+  const size = Buffer.byteLength(lines.join("\n"));
+  assert.deepEqual(candidates(2, size), lines);
+  assert.equal(candidates(2, size - 1).length, 1);
+  assert.deepEqual(candidates(2, 0), []);
+  assert.deepEqual(candidates(0, 4096), []);
+  assert.match(candidates(1, 4096, "RI-SECOND")[0], /RI-SECOND/);
+  assert.deepEqual(local(), ["RI-LOCAL"]);
+  state.work.splice(1, 1);
+  assert.doesNotMatch(candidates(2, 4096).join(""), /RI-SECOND/);
 });

@@ -1,5 +1,5 @@
 import type { RecallAuthority } from "./recall-authority.js";
-import { involvedProjectsOf } from "./involved-projects.js";
+import { hasInvolvedProject, involvedProjectsOf } from "./involved-projects.js";
 import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
@@ -20,14 +20,14 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // this user's crest, and every card says which (scope "project" or "user") on its way to its hit,
 // whose line marks a user card 「用户」. A user card is recalled in every project.
 
-import type { JsonValue, WorkRecord } from "../../protocol/src/index.js";
+import type { JsonValue, ProjectReference, WorkRecord } from "../../protocol/src/index.js";
 import { listKnowledgeMetadataFast } from "./knowledge-read.js";
 import type { KnowledgeStatusFilter, KnowledgeStoreScope } from "./knowledge-core.js";
 import { expansionsText } from "./knowledge-language.js";
 import { decisionLedger, decisionsNamedIn, decisionsOfMinutes, minutesView, obsoleteDecisionHints } from "./minutes.js";
 import type { DecisionLedger, DecisionStatusFilter, ObsoleteDecisionHint } from "./minutes.js";
 import type { RecallCardRemoval, RecallHit, RecallInputs, RecallKnowledgeInput, RecallMinutesInput, RecallScope, RecallWorkInput } from "./recall.js";
-import { RECALL_INDEXED_WORK_KINDS } from "./recall.js";
+import { recall, recallDocuments, RECALL_INDEXED_WORK_KINDS } from "./recall.js";
 import { storyFields } from "./story-fields.js";
 import { workContent } from "./work-content.js";
 import { decidedInOf } from "./work-relations.js";
@@ -790,12 +790,13 @@ export function formatRecallCandidateLine(hit: RecallHit): string {
   return [hit.kind === "work" ? hit.recordKind : hit.kind, hit.key, title, recallCandidateRef(hit)].join(" · ");
 }
 
-export function recallCandidateEntries(hits: readonly RecallHit[], perPromptBytes: number): readonly { hit: RecallHit; line: string }[] {
+export function recallCandidateEntries(hits: readonly RecallHit[], perPromptBytes: number, prefix = ""): readonly { hit: RecallHit; line: string }[] {
   const entries: { hit: RecallHit; line: string }[] = [];
   let used = 0;
   for (const hit of hits) {
-    const line = formatRecallCandidateLine(hit);
-    if (line === "") continue;
+    const candidate = formatRecallCandidateLine(hit);
+    if (candidate === "") continue;
+    const line = prefix + candidate;
     const bytes = Buffer.byteLength(line, "utf8") + (entries.length === 0 ? 0 : 1);
     if (used + bytes > perPromptBytes) continue;
     entries.push({ hit, line });
@@ -821,4 +822,43 @@ export function recallContextEntries(hits: readonly RecallHit[], perPromptBytes:
     used += cost;
   }
   return entries;
+}
+
+// An explicit source is supplied by the caller. Never widen the local recall index,
+// inherit a parent's targets, or follow a link from work to an entire minutes record.
+export function governanceWorkInputs(
+  state: Pick<WorkspaceState, "metadata" | "projects" | "work">,
+  source: ProjectReference,
+  target: ProjectReference,
+): readonly RecallWorkInput[] {
+  if (source.projectId === target.projectId || ![source, target].every(ref =>
+    ref.libraryId === state.metadata.workspaceId && state.projects.some(p => p.id === ref.projectId && !p.tombstone))) {
+    throw new RangeError("Governance recall requires distinct live projects in this library");
+  }
+  return state.work.filter(record =>
+    !record.tombstone && record.projectId === source.projectId &&
+    (RECALL_INDEXED_WORK_KINDS as readonly string[]).includes(record.kind) &&
+    involvedProjectsOf(record).state === "selected" && hasInvolvedProject(record, target)
+  ).map(record => ({
+    id: record.id, externalKey: record.externalKey, title: displayTitle(record),
+    kind: record.kind, status: record.status, summary: null, scope: "", labels: [],
+  }));
+}
+
+/** Append only within the caller's remaining budget. Each line identifies its source. */
+export function governanceWorkCandidates(
+  state: Pick<WorkspaceState, "metadata" | "projects" | "work">,
+  source: ProjectReference,
+  target: ProjectReference,
+  query: string,
+  limit: number,
+  bytes: number,
+): readonly string[] {
+  const work = governanceWorkInputs(state, source, target);
+  if (!work.length || !Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(bytes) || bytes <= 0) return [];
+  const { records } = recall({
+    cacheKey: JSON.stringify(["governance-work", source.libraryId, source.projectId, target.projectId]),
+    checkpoint: JSON.stringify(work), documents: () => recallDocuments({ work }), query, limit,
+  });
+  return recallCandidateEntries(records, bytes, source.projectId + " · ").map(entry => entry.line);
 }
