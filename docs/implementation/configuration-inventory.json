@@ -12142,6 +12142,11 @@
         "mutates": false,
         "flags": [
           {
+            "name": "governance-project-id",
+            "required": false,
+            "valueKind": "string"
+          },
+          {
             "name": "workspace",
             "required": false,
             "valueKind": "string"
@@ -12199,6 +12204,21 @@
         "availability": "cli",
         "mutates": false,
         "flags": [
+          {
+            "name": "governance-project-id",
+            "required": false,
+            "valueKind": "string"
+          },
+          {
+            "name": "target-project-id",
+            "required": false,
+            "valueKind": "string"
+          },
+          {
+            "name": "head-event-hash",
+            "required": false,
+            "valueKind": "string"
+          },
           {
             "name": "workspace",
             "required": false,

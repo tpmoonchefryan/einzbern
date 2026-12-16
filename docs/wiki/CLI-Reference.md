@@ -1506,6 +1506,7 @@
 
 | 旗标 | 必填 | 取值类型 | 写法 |
 | --- | --- | --- | --- |
+| `--governance-project-id` | 可选 | `string` |  |
 | `--workspace` | 可选 | `string` |  |
 | `--host` | 可选 | `string` |  |
 | `--at` | 必填 | `instant` |  |
@@ -1524,6 +1525,9 @@
 
 | 旗标 | 必填 | 取值类型 | 写法 |
 | --- | --- | --- | --- |
+| `--governance-project-id` | 可选 | `string` |  |
+| `--target-project-id` | 可选 | `string` |  |
+| `--head-event-hash` | 可选 | `string` |  |
 | `--workspace` | 可选 | `string` |  |
 | `--at` | 必填 | `instant` |  |
 | `--refs` | 必填 | `list` | `comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>` |
