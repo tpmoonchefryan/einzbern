@@ -61,11 +61,11 @@ export class GatesDoneError extends Error {
 }
 
 export interface DoneGatesVerdict {
-  // Whether a run was consulted; nothing is checked when no Story goes to done, when the library
+  // Whether a bound run cleared at least one applicable gate; nothing is checked when no Story goes to done, when the library
   // declares no enabled gate, or when no enabled gate applies to any of the Stories.
   readonly checked: boolean;
   readonly reason: "green" | "no-story" | "no-gates" | "no-applicable-gates";
-  // The run that cleared the first Story checked; runIds lists every run consulted when there are several.
+  // The run that cleared the first Story checked; runIds lists the runs that cleared applicable gates.
   readonly runId: string | null;
   readonly treeDigest: string | null;
   readonly runIds?: readonly string[];
@@ -253,7 +253,7 @@ export async function assertDoneGates(input: {
       }
     }
     const reds = run.gates.filter((result) => !result.ok && due.some((gate) => gate.name === result.name)).map((result) => result.name);
-    return { id: entry.id, run, missing, reds };
+    return { id: entry.id, run, missing, reds, hasDue: due.length > 0 };
   }));
   const uncovered = results.filter((result) => result.missing.length > 0);
   if (uncovered.length > 0) {
@@ -275,6 +275,9 @@ export async function assertDoneGates(input: {
       remedy: GATES_DONE_REMEDY,
     });
   }
-  const runIds = [...new Set(results.map((result) => result.run.runId))];
-  return { checked: true, reason: "green", runId: runIds[0]!, treeDigest: results[0]!.run.treeDigest, ...(runIds.length > 1 ? { runIds } : {}) };
+  // A current binding establishes the run mode even when no gate is due in that mode.
+  const checked = results.filter(result => result.hasDue);
+  if (checked.length === 0) return { checked: false, reason: "no-applicable-gates", runId: null, treeDigest: null };
+  const runIds = [...new Set(checked.map((result) => result.run.runId))];
+  return { checked: true, reason: "green", runId: runIds[0]!, treeDigest: checked[0]!.run.treeDigest, ...(runIds.length > 1 ? { runIds } : {}) };
 }

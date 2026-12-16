@@ -305,6 +305,22 @@ test("525-GWT1 core (Q8, Q9): no enabled gate, or none that applies, holds no St
   assert.equal((await done(both, [STORY])).runId, pair.run.runId, "the latest run that includes the Story decides");
 });
 
+test("a bound ordinary run with only release gates is unchecked, while a missing run and a red release block closure", async context => {
+  const { project, desk, library, baseCommit } = await setup(context);
+  const state = withWork(await declareAll(library, {
+    pack: declare([node, "-e", "process.exit(7)"], ["**"], { releaseOnly: true }),
+  }));
+  const done = () => assertDoneGates({ projectRoot: project, library: state, workIds: [STORY], deviceHome: desk });
+  const run = async release => runGates(await planGates({
+    projectRoot: project, gates: listGates(state), workIds: [STORY], base: baseCommit, release,
+  }), { libraryId: state.metadata.workspaceId, at: at(), deviceHome: desk });
+  assert.equal((await refusal(done)).reasonCode, "WORK_DONE_GATES_NOT_RUN");
+  assert.deepEqual((await run(false)).run.gates, []);
+  assert.deepEqual(await done(), { checked: false, reason: "no-applicable-gates", runId: null, treeDigest: null });
+  assert.equal((await run(true)).run.gates[0].exitCode, 7);
+  assert.equal((await refusal(done)).reasonCode, "WORK_DONE_GATES_RED");
+});
+
 // TCRN-CROSS-STORY-525 (TCRN-CROSS-SUB-448; Q10, Q12): what binds a Story besides a required gate.
 test("525 core (Q10, Q12): an ancestor's work cover and a gates field bind a Story, a name no gate is declared by is not covered, and a release-only gate applies to a release run only", async (context) => {
   const { project, desk, library, baseCommit } = await setup(context);
