@@ -14,6 +14,16 @@ goals such as a new feature, reuse or organize Stories under Epics under an
 Initiative. Project variables remain available via `variable-list` regardless
 of model tier choice.
 
+For a grant or freeze, keep the shortest sufficient quote or a precise
+reference the next reader can check in the authorized source. Label
+paraphrases and keep inferences separate. An inference grants no permission.
+Give each independently reversible freeze its own decision. Compare the
+saved decision with the source for both added and omitted conditions,
+including project, version, action, exclusions, time or use limits and any
+explicit end condition. A one-use exception leaves the underlying freeze in
+place. If a limit cannot be verified, flag the gap without assuming broader
+permission. Keep unrelated conversation and private details out of minutes.
+
 Load only the reference and language needed by the enabled principle and current task. A reference does not authorize delegation or introduce a batch to an ordinary task.
 
 | Task | Reference (relative to this file) |
