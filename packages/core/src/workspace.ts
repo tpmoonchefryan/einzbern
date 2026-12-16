@@ -119,6 +119,7 @@ import {
   nextMinutesExternalKey,
   standBeside,
   validateMinutesSupplement,
+  assertDecisionTargets,
   validateMinutesRecord,
 } from "./minutes.js";
 import type { MinutesDecisionMetadata, MinutesDeclarationInput, MinutesRecord, MinutesSupplement, MinutesSupplementSource } from "./minutes.js";
@@ -2568,6 +2569,7 @@ function materializeEvents(metadata: WorkspaceMetadata, events: readonly EventRe
         fail("WORKSPACE_EVENT_CORRUPT", `duplicate minutes ${record.id}`);
       }
       requireLiveProject(projects, record.projectId, `minutes ${record.id}`);
+      extensionRecordOrCorrupt(() => assertDecisionTargets(record, metadata.workspaceId, (id) => projects.get(id)?.tombstone === false));
       for (const workId of record.linkedWorkIds) {
         requireLiveWork(work, record.projectId, workId, `minutes ${record.id}`);
       }
@@ -5374,6 +5376,7 @@ export function recordMinutesDelta(input: RecordMinutesInput & { readonly occurr
       tombstone: false,
       ...(declarations === null ? {} : { declarations }),
     });
+    assertDecisionTargets(record, state.metadata.workspaceId, (id) => state.projects.some((project) => project.id === id && !project.tombstone));
     assertDeclarationsResolve(record, decisionLookup(state.minutes, state.conferenceMinutes), "write");
     // TCRN-CROSS-SUB-486 (STORY-531, MIN-256 D6 C5): a decision close in topic to a valid decision of
     // another INIT family no longer refuses the record; the record stands beside it, written into its

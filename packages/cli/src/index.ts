@@ -577,16 +577,19 @@ function decisionsFromFile(path: string): { readonly decisions: readonly string[
   if (entries.every((entry): entry is string => typeof entry === "string")) return { decisions: entries };
   const structured = entries.map((value, index) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) fail("CLI_ARGUMENT_MALFORMED", `decision D${index + 1} must have text, title and tags`);
-    const { text, title, tags } = value as Record<string, unknown>;
-    if (Object.keys(value).length !== 3 || typeof text !== "string" || typeof title !== "string" ||
+    const { text, title, tags, targetProjects } = value as Record<string, unknown>;
+    const targeted = Object.hasOwn(value, "targetProjects");
+    if (Object.keys(value).length !== (targeted ? 4 : 3) || typeof text !== "string" || typeof title !== "string" ||
         !Array.isArray(tags) || !tags.every((tag): tag is string => typeof tag === "string")) {
       fail("CLI_ARGUMENT_MALFORMED", `decision D${index + 1} must have text, title and a list of tags`);
     }
-    return { text, title, tags };
+    // Core validates the project references against the library before append.
+    const metadata: MinutesDecisionMetadata = { title, tags, ...(targeted ? { targetProjects: targetProjects as NonNullable<MinutesDecisionMetadata["targetProjects"]> } : {}) };
+    return { text, metadata };
   });
   return {
     decisions: structured.map((entry) => entry.text),
-    decisionMetadata: structured.map(({ title, tags }) => ({ title, tags })),
+    decisionMetadata: structured.map(({ metadata }) => metadata),
   };
 }
 
