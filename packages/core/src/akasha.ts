@@ -666,12 +666,14 @@ export async function appendStreamEvents(
     priorClock: manifest.clockHighWater,
   });
   if (found !== null) fail("AKASHA_INPUT_INVALID", `event at sequence ${found.sequence} does not continue the stream (${found.kind})`);
-  // The caller may have opened its library before acquiring the write lock.
-  library = await openLibrary(library.root);
+  // Refresh a potentially stale root before upgrade. Archived streams can have
+  // an embedded manifest only, but a targeted write always requires a live root.
+  const targeted = events.some(targetsProjects);
+  if (targeted || library.manifest.formatVersion < 4) library = await openLibrary(library.root);
   // A 5.10.0 reader skips targeted decisions. Fence both a fresh open and a writer
   // holding an old Library handle before touching segment bytes. Interrupted upgrades
   // leave the old event head readable by this engine and can be retried under the lock.
-  if (library.manifest.formatVersion < 4 && events.some(targetsProjects)) {
+  if (library.manifest.formatVersion < 4 && targeted) {
     assertUpgradeReady(await libraryUpgradeReadiness(library, options));
     const upgraded = { ...library.manifest, formatVersion: LIBRARY_FORMAT_VERSION, minEngineVersion: FRAMEWORK_VERSION };
     await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
