@@ -112,6 +112,7 @@ export async function assertDoneGates(input: {
   readonly library: Pick<WorkspaceState, "configRecords" | "metadata" | "work">;
   readonly workIds: readonly string[];
   readonly configurationProjectId?: string;
+  readonly involvedScope?: string;
   readonly deviceHome?: string;
 }): Promise<DoneGatesVerdict> {
   const stories = input.workIds.filter((id) => input.library.work.some((record) => record.id === id && record.kind === "Story"));
@@ -123,7 +124,9 @@ export async function assertDoneGates(input: {
   for (const id of stories) {
     const subject = { workId: id, ancestorIds: workAncestorIds(input.library.work, id), gates: effectiveWorkGates(input.library, id) };
     const applicable = gates.filter((gate) => gateAppliesTo(gate, id, subject));
-    const unknown = subject.gates.filter((name) => !declared.some((gate) => gate.name === name));
+    // The owner validates explicit names. A target adds its applicable declarations, without
+    // requiring every owner gate to be declared again in each involved project.
+    const unknown = input.involvedScope === undefined ? subject.gates.filter((name) => !declared.some((gate) => gate.name === name)) : [];
     if (applicable.length > 0 || unknown.length > 0) bound.push({ id, applicable, unknown });
   }
   if (bound.length === 0) return { checked: false, reason: "no-applicable-gates", runId: null, treeDigest: null };
@@ -201,6 +204,7 @@ export async function assertDoneGates(input: {
       declarationsDigest,
       includesWorkIds: [entry.id],
       accept: async (candidate) => {
+        if (candidate.involvedScope !== input.involvedScope) return false;
         if (!latestReading.has(entry.id) && readsStoryFiles(candidate)) latestReading.set(entry.id, candidate);
         return (await treeOf(candidate)).treeDigest === candidate.treeDigest && (await addedPathsOf(entry.id, candidate)).length === 0;
       },

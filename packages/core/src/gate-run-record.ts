@@ -58,6 +58,7 @@ export function isGateRunRecord(value: unknown): value is GateRun {
     typeof record.release === "boolean" && (record.evidenceOnly === undefined || record.evidenceOnly === true) && (record.base === null || typeof record.base === "string") &&
     Array.isArray(record.reds) && record.reds.every((name: unknown) => typeof name === "string") &&
     Array.isArray(trees) && trees.every(isGateRootTree) &&
+    (record.involvedScope === undefined || (typeof record.involvedScope === "string" && /^[a-f0-9]{64}$/u.test(record.involvedScope))) &&
     (record.projectId === undefined || (typeof record.projectId === "string" && /^project:[a-f0-9]{24}$/u.test(record.projectId))) &&
     typeof record.at === "string" && instant(record.at) !== null && typeof record.treeDigest === "string" && typeof record.declarationsDigest === "string" &&
     Array.isArray(workIds) && workIds.every((workId: unknown) => typeof workId === "string" && /^work:[0-9a-f]{24}$/u.test(workId)) &&
