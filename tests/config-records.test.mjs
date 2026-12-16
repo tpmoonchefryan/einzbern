@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { enrollWriter } from "./helpers/library-writer.mjs";
 // TCRN-CROSS-STORY-478 R1 (MIN-227 D13; TCRN-CROSS-SUB-315): project-level configuration records.
 // Four closed collections (managed sections, rules, variables, gates) travel with a library as
 // config.record.* events. Two devices that write one key apart both read the write that merges
@@ -213,7 +214,7 @@ test("478-R1: removing a key another device already removed is a rejected event 
 
   // Both devices remove the variable without seeing the other's removal; both take clock 2.
   await as(desk, () => removeConfigRecord(library, { collection: "variable", key: "design", occurredAt: at() }));
-  await as(laptop, () => removeConfigRecord(apart, { collection: "variable", key: "design", occurredAt: at() }));
+  await enrollWriter(apart, laptop, () => as(laptop, () => removeConfigRecord(apart, { collection: "variable", key: "design", occurredAt: at() })));
   await syncStream(apart, library, LAPTOP_ID);
   await syncStream(library, apart, DESK_ID);
 

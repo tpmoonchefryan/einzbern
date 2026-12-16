@@ -1,7 +1,7 @@
 import { spawnCommand as spawn } from "../../skill/mana-orchestrate/scripts/process-launch.mjs";
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
-import { CLI, R46_AT, RETIRED_PERSONA_ACTIONS, RETIRED_ROUTES, TEST_ACTOR, appendHistoricalModelSetting, assert, cli, clientTargets, execFileAsync, httpRequest, join, mkdir, mkdtemp, portalRoot, readBoot, readFile, readOptions, realpath, request, rm, scratch, startPortal, startupRefusal, test, tmpdir, unregisterLibrary, writeFile, writeOptions } from "./portal-support.mjs";
+import { CLI, R46_AT, RETIRED_PERSONA_ACTIONS, RETIRED_ROUTES, TEST_ACTOR, appendHistoricalModelSetting, asDevice, assert, cli, clientTargets, execFileAsync, httpRequest, join, mkdir, mkdtemp, portalRoot, readBoot, readFile, readOptions, realpath, request, rm, scratch, startPortal, startupRefusal, test, tmpdir, unregisterLibrary, writeFile, writeOptions } from "./portal-support.mjs";
 import { createConfigBackupInventoryFixture } from "../../tests/helpers/config-backup-fixture.mjs";
 
 
@@ -450,7 +450,7 @@ test("SUB-409 (STORY-508 R6): historical collections remain readable and governe
   // Historical records remain readable but cannot become a second active policy authority.
   const occurredAt = "2026-10-17T04:00:00Z";
   for (const [key, value] of [["models.category", categories], ["models.tiers", tiers]]) {
-    await appendHistoricalModelSetting(["settings-set", "--workspace", fixture.workspace, "--key", key, "--value", JSON.stringify(value), "--at", occurredAt]);
+    await asDevice(fixture, () => appendHistoricalModelSetting(["settings-set", "--workspace", fixture.workspace, "--key", key, "--value", JSON.stringify(value), "--at", occurredAt]));
   }
   const historical = await request(url, "/api/settings", readOptions(boot.token));
   assert.deepEqual(JSON.parse(historical.body.settings.find((row) => row.key === "models.tiers").currentValue), tiers);

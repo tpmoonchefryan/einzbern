@@ -250,7 +250,7 @@ test("INIT-053 AC2: batch enabled at v2 reads update-available at the route, and
 
 test("fresh coordination's own registration boots and switches without a prose output", async t => {
   const fixture = await scratch("portal-fresh-coordination-", "COORDINATION-LIFECYCLE");
-  const coordination = await ensureProjectCoordination(fixture.workspace, "2026-10-08T10:00:00Z", fixture.deviceEnv.EINZBERN_HOME);
+  const coordination = await asDevice(fixture, () => ensureProjectCoordination(fixture.workspace, "2026-10-08T10:00:00Z", fixture.deviceEnv.EINZBERN_HOME));
   const { child, url } = await startPortal({ ...fixture, library: coordination.path });
   t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
   const { boot } = await readBoot(url);

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { spawnCommand as spawn, spawnCommandSync } from "../../skill/mana-orchestrate/scripts/process-launch.mjs";
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
-import { CLI, R46_AT, TEST_ACTOR, assert, cli, ensureProjectCoordination, execFileAsync, join, lstat, mkdir, mkdtemp, namedRead, portalRoot, rawRequest, readBoot, readFile, readOptions, realpath, registeredLibrary, request, rm, scratch, scratchHome, servedBy, shownTarget, startPortal, startupRefusal, test, tmpdir, writeFile, writeOptions } from "./portal-support.mjs";
+import { CLI, R46_AT, TEST_ACTOR, asDevice, assert, cli, ensureProjectCoordination, execFileAsync, join, lstat, mkdir, mkdtemp, namedRead, portalRoot, rawRequest, readBoot, readFile, readOptions, realpath, registeredLibrary, request, rm, scratch, scratchHome, servedBy, shownTarget, startPortal, startupRefusal, test, tmpdir, writeFile, writeOptions } from "./portal-support.mjs";
 import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
 
 
@@ -192,7 +192,7 @@ test("launcher generation emits regular files that carry only --library, starts 
 // /api/project-bindings reads it plainly again.
 test("INIT-053 R46 I03: a target with an unresolved common default is read, switched to and repaired", async t => {
   const fixture = await scratch("portal-r46-common-", "R46-COMMON");
-  await ensureProjectCoordination(fixture.workspace, R46_AT, fixture.deviceEnv.EINZBERN_HOME);
+  await asDevice(fixture, () => ensureProjectCoordination(fixture.workspace, R46_AT, fixture.deviceEnv.EINZBERN_HOME));
   const { child, url } = await startPortal(fixture);
   t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
   const { boot } = await readBoot(url);

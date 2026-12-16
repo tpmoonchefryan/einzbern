@@ -1539,7 +1539,41 @@
           "scripts/lib/heavy-runs.mjs deviceDirectory",
           "skill/mana-orchestrate/scripts/install.mjs parseArguments"
         ],
-        "effect": "Selects device identity, registry, settings, policy, cache, locks, backups and installed engine root. CLI --home exceptions have their own entries."
+        "effect": "Selects the default device identity, registry, settings, policy, cache, locks, backups and installed engine root. A library writer binding can redirect the writer identity and its library lock. CLI --home exceptions have their own entries."
+      },
+      {
+        "classification": "startup-override",
+        "visibility": "integration",
+        "transport": "environment-string",
+        "defaultValue": null,
+        "owner": "authorized device operator",
+        "source": "process environment",
+        "persistence": "invocation",
+        "sensitivity": "context-may-contain-private-data",
+        "pathBase": "physical absolute paths for the library root and device directory",
+        "sharing": "device-local; never a shared library declaration",
+        "export": "Keep the binding private to the invocation. Never publish it in shared configuration.",
+        "restart": "Read on writer selection. Keep the binding stable throughout the invocation.",
+        "editing": "Scope to the authorized invocation. Use enroll only for approved local enrollment and remove it after a confirmed write.",
+        "consumption": "wired",
+        "key": "env:EINZBERN_LIBRARY_WRITER",
+        "kind": "environment",
+        "name": "EINZBERN_LIBRARY_WRITER",
+        "semanticType": "json",
+        "scope": "one command and one library",
+        "validation": "JSON with root, libraryId, home and deviceId matching the resolved target library and existing device. The only optional field is enroll, which must be true with home equal to the local device directory. Empty, malformed or mismatched bindings and unknown fields fail without fallback.",
+        "defaultDescription": "Unset uses the local device directory without explicit enrollment. An empty library permits first use. Existing writers must pass stream or crest admission.",
+        "precedence": [
+          "validated EINZBERN_LIBRARY_WRITER",
+          "consumer-supplied local home or deviceHome() when unset"
+        ],
+        "consumer": [
+          "packages/core/src/library-writer.ts libraryWriter/requireLibraryWriter",
+          "packages/core/src/akasha.ts withLibraryWriteLock/appendStreamEventsWithFloor",
+          "packages/core/src/workspace.ts",
+          "packages/core/src/knowledge-core.ts"
+        ],
+        "effect": "Selects the library writer and its local lock. Settings, registry, user crest and cache stay in the runtime home. The binding grants no write authority and cannot override retirement."
       },
       {
         "classification": "host-context",

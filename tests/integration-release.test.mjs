@@ -2,6 +2,7 @@
 // The complete offline release, real pack, multi-Story gates and done consumption share one fixture.
 
 import "./helpers/device-home.mjs";
+import { scopedReleaseProject } from "./helpers/release-writer.mjs";
 import { commandInvocation } from "../skill/mana-orchestrate/scripts/process-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -24,7 +25,6 @@ import {
   createReleaseFixture,
   git,
   pinnedBuildArguments,
-  scopedReleaseProject,
   writeText,
 } from "./helpers/release-fixture.mjs";
 

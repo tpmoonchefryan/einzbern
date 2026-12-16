@@ -77,6 +77,7 @@ test("E14: old AGENTS settings follow the selected lineage until the first libra
   const unrelated = await project("NAV-B");
   const withoutHistory = await project("NAV-NONE");
   const legacy = async (key, value, id) => {
+    process.env.EINZBERN_HOME = desktop;
     const occurredAt = at();
     const record = createWorkspaceSettingRecord(key, value, 1, occurredAt, library, id);
     await appendEvents(library, [state => ({
