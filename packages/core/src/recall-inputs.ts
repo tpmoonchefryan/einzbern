@@ -831,10 +831,7 @@ export function governanceWorkInputs(
   source: ProjectReference,
   target: ProjectReference,
 ): readonly RecallWorkInput[] {
-  if (source.projectId === target.projectId || ![source, target].every(ref =>
-    ref.libraryId === state.metadata.workspaceId && state.projects.some(p => p.id === ref.projectId && !p.tombstone))) {
-    throw new RangeError("Governance recall requires distinct live projects in this library");
-  }
+  assertGovernanceScope(state, source, target);
   return state.work.filter(record =>
     !record.tombstone && record.projectId === source.projectId &&
     (RECALL_INDEXED_WORK_KINDS as readonly string[]).includes(record.kind) &&
@@ -853,12 +850,56 @@ export function governanceWorkCandidates(
   query: string,
   limit: number,
   bytes: number,
+  tau?: number,
 ): readonly string[] {
+  if (limit <= 0 || bytes <= 0) return [];
   const work = governanceWorkInputs(state, source, target);
-  if (!work.length || !Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(bytes) || bytes <= 0) return [];
+  if (!work.length || !Number.isSafeInteger(limit) || !Number.isSafeInteger(bytes)) return [];
   const { records } = recall({
     cacheKey: JSON.stringify(["governance-work", source.libraryId, source.projectId, target.projectId]),
-    checkpoint: JSON.stringify(work), documents: () => recallDocuments({ work }), query, limit,
+    checkpoint: JSON.stringify(work), documents: () => recallDocuments({ work }), query, limit, ...(tau === undefined ? {} : { tau }),
   });
   return recallCandidateEntries(records, bytes, source.projectId + " · ").map(entry => entry.line);
+}
+
+function assertGovernanceScope(state: Pick<WorkspaceState, "metadata" | "projects">, source: ProjectReference, target: ProjectReference): void {
+  if (source.projectId === target.projectId || ![source, target].every(ref =>
+    ref.libraryId === state.metadata.workspaceId && state.projects.some(p => p.id === ref.projectId && !p.tombstone))) {
+    throw new RangeError("Governance recall requires distinct live projects in this library");
+  }
+}
+
+// Resolve lifecycle declarations against the entire validated library before selecting a target.
+export function governanceDecisions(state: WorkspaceState, source: ProjectReference, target: ProjectReference): readonly { ref: string; title: string; text: string; status: "valid" }[] {
+  assertGovernanceScope(state, source, target);
+  return [...decisionLedger(state).decisions.values()].flatMap(entry =>
+    entry.status === "valid" && entry.projectId === source.projectId &&
+    entry.metadata?.targetProjects?.some(ref => ref.libraryId === target.libraryId && ref.projectId === target.projectId)
+      ? [{ ref: entry.decision, title: entry.metadata.title, text: entry.text, status: entry.status }]
+      : []);
+}
+
+export function governanceCandidates(state: WorkspaceState, sourceId: string, targetId: string, query: string,
+  limit: number, bytes: number, tau: number): readonly string[] {
+  const libraryId = state.metadata.workspaceId;
+  const source = { libraryId, projectId: sourceId }, target = { libraryId, projectId: targetId };
+  const metadataOnly = recallMetadataOnly(state.settings);
+  const decisions = governanceDecisions(state, source, target);
+  if (limit <= 0 || bytes <= 0) return [];
+  const { records } = recall({
+    cacheKey: JSON.stringify(["governance-decisions", libraryId, sourceId, targetId, metadataOnly]),
+    checkpoint: state.headEventHash!, query, limit, tau,
+    documents: () => decisions.map(({ ref, title, text, status }) => ({
+      kind: "minutes", recordKind: "minutes", id: ref, key: ref, status, title,
+      body: metadataOnly ? "" : text, summary: "", tags: "", expansions: "", parentChain: [], lead: "",
+    })),
+  });
+  const lines = records.map(hit => [sourceId, hit.title.replace(/\s+/gu, " ").trim(), hit.id].join(" · "));
+  const selected = lines.filter(line => {
+    const size = Buffer.byteLength(line) + 1;
+    if (size > bytes) return false;
+    bytes -= size;
+    return true;
+  });
+  return [...selected, ...governanceWorkCandidates(state, source, target, query, limit - selected.length, bytes, tau)];
 }

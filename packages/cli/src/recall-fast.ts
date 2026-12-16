@@ -10,9 +10,9 @@ import { readRecallAuthority } from "../../core/src/recall-authority.js";
 import { effectiveProjectState } from "../../core/src/project-state-read.js";
 import { readRuntimeKnowledgeLanguagePolicy, resolveQueryLanguage } from "../../core/src/knowledge-language.js";
 import type { KnowledgeQueryLanguageAnswer } from "../../core/src/knowledge-language.js";
-import { RECALL_DEFAULT_TAU, preparePersistentRecall, recallDocuments, recallPersistent } from "../../core/src/recall.js";
+import { RECALL_DEFAULT_LIMIT, RECALL_DEFAULT_TAU, preparePersistentRecall, recallDocuments, recallPersistent } from "../../core/src/recall.js";
 import type { RecallHit, RecallResult } from "../../core/src/recall.js";
-import { formatRecallCandidateLine, formatRecallLine, readRecallCards, recallCandidateEntries, recallContextEntries, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "../../core/src/recall-inputs.js";
+import { governanceCandidates, formatRecallCandidateLine, formatRecallLine, readRecallCards, recallCandidateEntries, recallContextEntries, recallDecisionHints, recallInputsFromState, recallMetadataOnly } from "../../core/src/recall-inputs.js";
 import type { RecallCardRead, RecallCardStoreRead, RecallUserCrestDegraded } from "../../core/src/recall-inputs.js";
 import type { DecisionStatusFilter } from "../../core/src/minutes.js";
 import type { KnowledgeStatusFilter } from "../../core/src/knowledge-core.js";
@@ -57,6 +57,7 @@ interface RecallQueryOptions {
 }
 
 interface RecallQueryResult {
+  readonly authorityState: Awaited<ReturnType<typeof readRecallAuthority>>["state"];
   readonly result: RecallResult;
   readonly state: Awaited<ReturnType<typeof effectiveProjectState>>;
   readonly cards: RecallCardRead;
@@ -108,14 +109,14 @@ export async function readRecallQuery(workspace: string, query: string, options:
       ...(options.explain ? { explain: true } : {}),
       ...(limit === undefined ? {} : { limit }),
     }, workspace, prepared);
-    return { result, state, cards, scopeExcerptBytes, perPromptBytes, metadataOnly, languageAnswer };
+    return { authorityState: rawState, result, state, cards, scopeExcerptBytes, perPromptBytes, metadataOnly, languageAnswer };
   } catch (error) {
     await prepared?.handle.close().catch(() => {});
     throw error;
   }
 }
 
-const parseRecallArguments = (rest: readonly string[]) => parseArguments(rest, ["project-id", "workspace", "host", "at", "query", "limit", "tau", "allow-trailing", "status", "view"]);
+const parseRecallArguments = (rest: readonly string[]) => parseArguments(rest, ["governance-project-id", "project-id", "workspace", "host", "at", "query", "limit", "tau", "allow-trailing", "status", "view"]);
 
 async function runRecallValues(values: Readonly<Record<string, string>>, io: CliIo): Promise<void> {
   required(values, ["workspace", "at", "query"]);
@@ -126,7 +127,11 @@ async function runRecallValues(values: Readonly<Record<string, string>>, io: Cli
   const decisions: DecisionStatusFilter = status.status === "obsolete" || status.status === "all" ? status.status : "valid";
   const workspace = values.workspace ?? "";
   const query = values.query ?? "";
-  const { result, state, cards, scopeExcerptBytes, perPromptBytes, metadataOnly, languageAnswer } = await readRecallQuery(workspace, query, {
+  const governance = values["governance-project-id"];
+  if (governance !== undefined && (values.view !== "candidates" || decisions !== "valid" || !values["project-id"])) {
+    fail("CLI_ARGUMENT_MALFORMED", "Governance requires candidates, valid decisions and an explicit project-id");
+  }
+  const { authorityState, result, state, cards, scopeExcerptBytes, perPromptBytes, metadataOnly, languageAnswer } = await readRecallQuery(workspace, query, {
     at: values.at ?? "",
     ...(values["project-id"] === undefined ? {} : { projectId: values["project-id"] }),
     ...(values.host === undefined ? {} : { host: values.host }),
@@ -163,6 +168,10 @@ async function runRecallValues(values: Readonly<Record<string, string>>, io: Cli
     io.write(canonicalJson({
       schemaVersion: "tcrn.recall-candidates.v1", reasonCode: result.reasonCode, ...source,
       perPromptBytes, context,
+      ...(governance === undefined ? {} : { governanceContext: governanceCandidates(
+        authorityState, governance, values["project-id"]!, query, Math.min(3, Number(values.limit ?? RECALL_DEFAULT_LIMIT) - context.length),
+        Math.min(800, perPromptBytes - Buffer.byteLength(context.join("\n")) - (context.length ? 1 : 0)), result.tau,
+      ) }),
       knowledgeReasonCode: cards.stores.project.reasonCode,
       userKnowledgeReasonCode: cards.stores.user.reasonCode,
     }));
@@ -302,7 +311,7 @@ export async function runRecallCli(arguments_: readonly string[], io: CliIo): Pr
     values = {
       ...values,
       workspace: resolved.libraryPath,
-      ...(resolved.entry.projectId !== undefined && values["project-id"] === undefined ? { "project-id": resolved.entry.projectId } : {}),
+      ...(values["governance-project-id"] === undefined && resolved.entry.projectId !== undefined && values["project-id"] === undefined ? { "project-id": resolved.entry.projectId } : {}),
     };
   }
   const invoke = (target: CliIo) => values === undefined ? runRecallCommand(rest, target) : runRecallValues(values, target);

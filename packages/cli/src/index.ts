@@ -282,7 +282,7 @@ import { checkGateDeclaration, isGateName } from "../../core/src/gates-config.js
 import { listRulesFromProjectState } from "../../core/src/rules.js";
 import { gateVerificationPlan } from "../../core/src/gates-run.js";
 import { RECALL_FIELD_WEIGHTS } from "../../core/src/recall.js";
-import { recallMetadataOnly } from "../../core/src/recall-inputs.js";
+import { governanceDecisions, recallMetadataOnly } from "../../core/src/recall-inputs.js";
 
 export { WorkflowCliError, type CliIo };
 
@@ -2071,8 +2071,8 @@ export const COMMAND_CATALOG: readonly RuntimeCommandCatalogEntry[] = Object.fre
   // Owner decision citation, and proposal-reject also supports main's optional rejection reason.
   { name: "proposal-approve", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   { name: "proposal-reject", availability: "cli", mutates: true, flags: [{ name: "key", required: true, valueKind: "string" }, { name: "proposed-at", required: true, valueKind: "instant" }, { name: "at", required: true, valueKind: "instant" }, { name: "workspace", required: false, valueKind: "string" }, { name: "project", required: false, valueKind: "string" }, { name: "actor", required: true, valueKind: "string" }, { name: "reason", required: false, valueKind: "string", valueShape: "Optional rejection reason, persisted with the rejected proposal" }, { name: "project-id", required: false, valueKind: "string" }, { name: "decided-in", required: false, valueKind: "string", valueShape: DECIDED_IN_VALUE_SHAPE }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
-  { name: "recall", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "host", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "query", required: true, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "tau", required: false, valueKind: "string" }, { name: "allow-trailing", required: false, valueKind: "boolean" }, { name: "status", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "view", required: false, valueKind: "enum", valueShape: "agent, candidates, or preview (omit for the full tcrn.recall.v1 response)" }] },
-  { name: "recall-read", availability: "cli", mutates: false, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "refs", required: true, valueKind: "list", valueShape: "comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>" }, { name: "full", required: false, valueKind: "boolean" }] },
+  { name: "recall", availability: "cli", mutates: false, flags: [{ name: "governance-project-id", required: false, valueKind: "string" }, { name: "workspace", required: false, valueKind: "string" }, { name: "host", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "query", required: true, valueKind: "string" }, { name: "limit", required: false, valueKind: "integer" }, { name: "tau", required: false, valueKind: "string" }, { name: "allow-trailing", required: false, valueKind: "boolean" }, { name: "status", required: false, valueKind: "string" }, { name: "project-id", required: false, valueKind: "string" }, { name: "view", required: false, valueKind: "enum", valueShape: "agent, candidates, or preview (omit for the full tcrn.recall.v1 response)" }] },
+  { name: "recall-read", availability: "cli", mutates: false, flags: [{ name: "governance-project-id", required: false, valueKind: "string" }, { name: "target-project-id", required: false, valueKind: "string" }, { name: "head-event-hash", required: false, valueKind: "string" }, { name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "refs", required: true, valueKind: "list", valueShape: "comma-separated candidate references, optionally user/knowledge:<id> or minutes:<id>#D<n>" }, { name: "full", required: false, valueKind: "boolean" }] },
   { name: "recover", availability: "cli", mutates: true, flags: [{ name: "workspace", required: false, valueKind: "string" }, { name: "at", required: true, valueKind: "instant" }, { name: "timeout-ms", required: false, valueKind: "integer" }] },
   // TCRN-CROSS-STORY-483 R2 (with agents-render and rule-resolve): the Command Spell rules of the
   // project the registry resolves from --project (the current directory when left out).
@@ -5070,12 +5070,29 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
   // D6): each with its valid decisions and a record with none left out, unless --status asks for the
   // obsolete decisions or all of them.
   if (command === "recall-read") {
-    const values = parseArguments(rest, ["workspace", "at", "refs", "full"]);
+    const scope = ["governance-project-id", "target-project-id", "head-event-hash"];
+    const values = parseArguments(rest, ["workspace", "at", "refs", "full", ...scope]);
     required(values, ["workspace", "at", "refs"]);
     const at = values.at!;
     assertStrictInstant(at);
     const references = listValue(values.refs).map(recallReadReference);
     if (references.length === 0) fail("CLI_ARGUMENT_MALFORMED", "refs");
+    if (scope.some(key => values[key] !== undefined)) {
+      required(values, scope);
+      const ref = references[0]!.ref;
+      if (references.length !== 1 || !ref.startsWith("minutes:") || !ref.includes("#") || values.full !== undefined) {
+        fail("CLI_ARGUMENT_MALFORMED", "Expected a single decision reference");
+      }
+      const state = await validateWorkspace(values.workspace!);
+      const libraryId = state.metadata.workspaceId;
+      const source = { libraryId, projectId: values["governance-project-id"]! };
+      const target = { libraryId, projectId: values["target-project-id"]! };
+      const current = state.headEventHash === values["head-event-hash"];
+      const decision = current ? governanceDecisions(state, source, target).find(entry => entry.ref === ref) ?? null : null;
+      io.write(canonicalJson({ schemaVersion: "tcrn.governance-read.v1", source, target, headEventHash: state.headEventHash,
+        reasonCode: !current ? "GOVERNANCE_STALE" : decision ? "GOVERNANCE_READY" : "GOVERNANCE_UNAVAILABLE", decision }));
+      return;
+    }
     const result = await readRecallReferences(values.workspace!, at, references, booleanValue(values.full, "full"));
     io.write(canonicalJson(result));
     const { logRecallCandidateReads } = await import("../../core/src/recall-observation-log.js");

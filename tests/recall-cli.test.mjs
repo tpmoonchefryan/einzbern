@@ -326,3 +326,58 @@ test("644: actual recall CLI distinguishes hit, no-hit, empty and error without 
   assert.equal(JSON.stringify(lines).includes(query), false);
   assert.equal(JSON.stringify(lines).includes("RC-STORY-1"), false);
 });
+
+test("STORY-817 governance preserves local candidates and verifies one current targeted decision", async context => {
+  const workspace = await library(context);
+  const state = await createProject(workspace, { occurredAt: at(9), externalKey: "GOV", name: "Governance" });
+  const source = state.projects.find(p => p.externalKey === "GOV").id;
+  const target = state.projects.find(p => p.id !== source).id;
+  const base = { projectId: source, title: "private meeting", summary: "hidden summary", decidedBy: [], linkedWorkIds: [] };
+  const freeze = { title: "Release quarantine", tags: [], targetProjects: [{ libraryId: state.metadata.workspaceId, projectId: target }] };
+  await createWork(workspace, { occurredAt: at(9), projectId: source, externalKey: "GOV-INIT", kind: "Initiative",
+    parentId: null, title: "Quokka handoff", involvedProjects: { state: "selected", targets: freeze.targetProjects } });
+  const recorded = await recordMinutes(workspace, {
+    ...base, linkedWorkIds: [idOf("GOV-INIT")], occurredAt: at(10), externalKey: "GOV-1", decisions: ["hidden sibling", "Pause distribution."],
+    decisionMetadata: [{ title: "hidden topic", tags: [] }, freeze],
+  });
+  const id = recorded.minutes.find(m => m.externalKey === "GOV-1").id;
+  const local = ["--project-id", target, "--view", "candidates", "--tau", "0"];
+  const scoped = [...local, "--governance-project-id", source];
+  const query = "Release quarantine 召回命中行";
+  const related = await recallCli(workspace, "Quokka handoff", scoped);
+  assert.match(related.governanceContext.join(" "), /GOV-INIT/);
+  assert.doesNotMatch(JSON.stringify(related), /hidden|private meeting/);
+  const ordinary = await recallCli(workspace, "Release quarantine", ["--project-id", target,
+    "--view", "candidates", "--governance-project-id", source]);
+  assert.equal(ordinary.governanceContext.length, 1);
+  await assert.rejects(recallCli(workspace, query, [...local, "--governance-project-id", target]));
+  await assert.rejects(recallCli(workspace, query, [...scoped, "--status", "all"]));
+  const result = await recallCli(workspace, query, scoped);
+  assert.deepEqual(result.context, (await recallCli(workspace, query, local)).context);
+  assert.ok(result.context.length);
+  assert.deepEqual(result.governanceContext, [source + " · Release quarantine · " + id + "#D2"]);
+  assert.deepEqual((await recallCli(workspace, query, [...scoped, "--limit", "1"])).governanceContext, []);
+  assert.ok(Buffer.byteLength([...result.context, ...result.governanceContext].join("\n")) <= result.perPromptBytes);
+  const read = async (number, head = result.headEventHash) => {
+    let output;
+    await runCli(["recall-read", "--workspace", workspace, "--at", at(30), "--refs", id + "#D" + number,
+      "--target-project-id", target, "--governance-project-id", source, "--head-event-hash", head],
+    { write(value) { output = JSON.parse(value); } });
+    assert.doesNotMatch(JSON.stringify(output), /hidden|private meeting/);
+    return output;
+  };
+  assert.equal((await read(1)).decision, null);
+  assert.equal((await read(2)).decision.text, "Pause distribution.");
+  const replacement = await recordMinutes(workspace, { ...base, occurredAt: at(11), externalKey: "GOV-2",
+    decisions: ["Exception for one review."], decisionMetadata: [freeze],
+    supersedes: [{ decision: "GOV-1#D2", by: "D1" }] });
+  assert.equal((await read(2, replacement.headEventHash)).decision, null);
+  assert.equal((await recallCli(workspace, "Exception", scoped)).governanceContext.length, 1);
+  await setWorkspaceSetting(workspace, { occurredAt: at(12), key: "retrieval.metadataOnly", value: "true" });
+  assert.deepEqual((await recallCli(workspace, "Exception", scoped)).governanceContext, []);
+  const after = await recordMinutes(workspace, { ...base, occurredAt: at(13), externalKey: "GOV-3",
+    decisions: ["End quarantine."], withdraws: ["GOV-2#D1"] });
+  assert.equal((await read(2)).reasonCode, "GOVERNANCE_STALE");
+  assert.equal((await read(2, after.headEventHash)).decision, null);
+  assert.deepEqual((await recallCli(workspace, query, scoped)).governanceContext, []);
+});

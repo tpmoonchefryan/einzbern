@@ -205,3 +205,21 @@ local Git layouts. Unsupported backup/restore of typed references must report an
 explicit unsupported gap, never claim complete recovery or mislabel a verified
 technical identity as a secret. No command here grants remote writes, target
 publication or approval of source text.
+
+### Scoped governance candidates and verification
+
+Use `recall --workspace W --at UTC --view candidates --project-id TARGET --governance-project-id SOURCE --query Q`.
+Both project IDs must be explicit, distinct and live in W. Read `governanceContext` even if the local
+reason code indicates no strong hit. Local ranking and delivery run first. Up to three additional
+lines (800 UTF-8 bytes maximum) share the remaining count and byte budgets. Applicable decision
+titles and references precede independently ranked work candidates. Only explicit target declarations
+qualify a decision. Work links confer no visibility on sibling decisions, legacy minutes or summaries.
+Metadata-only search excludes decision bodies.
+
+For one candidate use `recall-read --workspace W --at UTC --target-project-id TARGET --governance-project-id SOURCE --head-event-hash HASH --refs minutes:ID#D2`.
+Supply the verified current library head. A different local head returns `GOVERNANCE_STALE`.
+The full library ledger resolves replacements and withdrawals before selecting the source and target.
+Only `GOVERNANCE_READY` provides the decision text. An unavailable result, an incomplete replay or
+an unconfirmed replica leaves the affected action pending verification. Matching a locally observed
+head alone cannot establish synchronization with another device. Check exceptions alongside the
+original restriction. Lifting a restriction grants no additional authority to publish.
