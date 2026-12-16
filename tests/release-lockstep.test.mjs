@@ -5,7 +5,6 @@
 // local release commit per repository, with every refusal they add.
 
 import "./helpers/device-home.mjs";
-import { scopedReleaseProject } from "./helpers/release-writer.mjs";
 import { compileWindowsHelper } from "../skill/mana-orchestrate/scripts/windows-system.mjs";
 import { writeNodeExecutable } from "./helpers/executable-fixture.mjs";
 import assert from "node:assert/strict";
@@ -62,6 +61,7 @@ import {
   makeEnvironment,
   makeWorkspace,
   pinnedBuildArguments,
+  scopedReleaseProject,
   writeText,
 } from "./helpers/release-fixture.mjs";
 
