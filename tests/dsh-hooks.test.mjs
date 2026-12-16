@@ -87,7 +87,11 @@ test("dedicated web profile has one official bridge and a local stop switch", po
   assert.equal(build().patch.length, 1);
   assert.equal(build(12345).patch.at(-1).insert.length, 1);
   const command = build().settings.hooks.UserPromptSubmit[0].hooks[0].command;
-  writeFileSync(join(deviceHome, "einzbern-bridge.off"), "");
+  const flag = join(deviceHome, "einzbern-bridge.off");
+  mkdirSync(flag);
+  assert.equal(spawnSync("sh", ["-c", command]).status, 0);
+  rmSync(flag, { recursive: true });
+  writeFileSync(flag, "");
   assert.equal(spawnSync("sh", ["-c", command]).status, 0);
 });
 

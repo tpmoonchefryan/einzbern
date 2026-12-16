@@ -82,7 +82,7 @@ export function webBridge(device: string, profile: string, official: string, por
   const disabled = quote(join(profile, "einzbern-bridge.off"));
   for (const groups of Object.values(settings.hooks)) {
     for (const group of groups) for (const hook of group.hooks) {
-      hook.command = `if test -f ${disabled}; then exit 0; fi; ${hook.command}`;
+      hook.command = `if test -e ${disabled} || test -L ${disabled}; then exit 0; fi; ${hook.command}`;
     }
   }
   const patch: unknown[] = [];

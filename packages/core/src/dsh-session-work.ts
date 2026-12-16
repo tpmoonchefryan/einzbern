@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -88,6 +88,14 @@ async function registeredProject(): Promise<{
 const combined = process.env.EINZBERN_DSH_WEB === "combined";
 const port = process.env.EINZBERN_DSH_LOCAL_PORT;
 
+function launcherReady(): boolean {
+  const launcher = join(deviceHome(), "engine/hook.mjs");
+  try {
+    const info = lstatSync(launcher);
+    return info.isFile() && info.size > 0 && realpathSync(launcher) === launcher;
+  } catch { return false; }
+}
+
 function trustedHost(): string {
   let failure = "unsupported DSH build";
   try {
@@ -110,9 +118,7 @@ function trustedHost(): string {
         const official = realpathSync(join(modules, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"));
         assert.equal(digest(official), "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
         failure = "hook launcher missing or invalid; recall unavailable";
-        const launcher = join(deviceHome(), "engine/hook.mjs");
-        assert.equal(realpathSync(launcher), launcher);
-        assert(statSync(launcher).isFile());
+        assert(launcherReady());
         failure = "official settings or web patch rejected";
         const expected = webBridge(deviceHome(), profile, official, port ? Number(port) : undefined);
         assert.equal(realpathSync(expected.configPath), expected.configPath);
@@ -194,7 +200,7 @@ async function main(): Promise<void> {
   function disable(): void {
     if (disabled || stopped) return;
     disabled = true;
-    clearInterval(timer);
+    if (!combined) clearInterval(timer);
     grants.forEach(revoke);
     console.log("DISABLED", "sidebar revoked; chat host remains open");
   }
@@ -271,13 +277,14 @@ async function main(): Promise<void> {
     try {
       if (combined && child && performance.now() >= nextCheck) {
         nextCheck = performance.now() + 1000;
-        const state = existsSync(join(home, ".dsh/profiles/web/einzbern-bridge.off"))
-          ? "PAUSED" : !existsSync(join(deviceHome(), "engine/hook.mjs"))
-            ? "LAUNCHER MISSING: recall unavailable; sidebar authorization unchanged"
+        const state = lstatSync(join(home, ".dsh/profiles/web/einzbern-bridge.off"), { throwIfNoEntry: false })
+          ? "PAUSED" : !launcherReady()
+            ? "LAUNCHER MISSING OR INVALID: recall unavailable; sidebar authorization unchanged"
             : "CONFIGURED: verify delivery in the hook log";
         if (state !== bridgeState) console.log("OFFICIAL BRIDGE", state);
         bridgeState = state;
       }
+      if (disabled) return;
       grants.forEach(current);
       if (!checking) {
         checking = true;
