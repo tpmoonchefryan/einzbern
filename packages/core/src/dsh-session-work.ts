@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { isWorkStatus, type WorkRecord } from "../../protocol/src/index.js";
+import { acceptedWebPatch, webBridge, webWelcome } from "./dsh-hooks.js";
 import { deviceHome, userDisabled } from "./device-home.js";
 import { readDeviceSync } from "./device-identity.js";
 import { readRegistry } from "./registry.js";
@@ -84,6 +85,9 @@ async function registeredProject(): Promise<{
   return { check, load, project, initial };
 }
 
+const combined = process.env.EINZBERN_DSH_WEB === "combined";
+const port = process.env.EINZBERN_DSH_LOCAL_PORT;
+
 function trustedHost(): string {
   const cli = realpathSync(join(modules, "@deepseek-ai/dsh/lib/bin.js"));
   const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -96,15 +100,23 @@ function trustedHost(): string {
     name: "dsh-profile-web", private: true, dependencies: { [plugin]: "0.2.0" },
     dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", plugin] } },
   });
-  const welcome = [
-    "- id: ui-settings-general",
-    '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
-    "  config:",
-    "    welcomeNoticeVersion: 2026-09-28.1",
-  ].join("\n");
   for (const file of ["cordis.yml", "cordis.patch.yml"]) {
     const config = readFileSync(join(profile, file), "utf8").replace(/^#[^\n]*$/gm, "").trim();
-    assert(config === "[]" || (file === "cordis.patch.yml" && config === welcome));
+    if (combined && file === "cordis.patch.yml") {
+      const official = realpathSync(join(modules, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"));
+      assert.equal(digest(official), "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
+      const launcher = join(deviceHome(), "engine/hook.mjs");
+      assert.equal(realpathSync(launcher), launcher);
+      assert(statSync(launcher).isFile());
+      const expected = webBridge(deviceHome(), profile, official, port ? Number(port) : undefined);
+      assert.equal(realpathSync(expected.configPath), expected.configPath);
+      assert.equal(readFileSync(expected.configPath, "utf8"), JSON.stringify(expected.settings, null, 2) + "\n");
+      const actual = readFileSync(join(profile, file), "utf8");
+      const generated = JSON.stringify(expected.patch, null, 2) + "\n";
+      assert(actual === generated || actual === acceptedWebPatch(cli, generated));
+      continue;
+    }
+    assert(config === "[]" || (file === "cordis.patch.yml" && config === webWelcome));
   }
   const installed = join(profile, "node_modules", plugin);
   directory(installed);
@@ -230,6 +242,7 @@ async function main(): Promise<void> {
     child = fork(trustedHost(), ["web", "--no-open", "--host", "127.0.0.1", "--port", "0"], {
       cwd: home, execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"],
       env: {
+        ...(combined ? { EINZBERN_DSH_WEB: "combined", ...(port ? { EINZBERN_LOCAL_MODEL: "local" } : {}) } : {}),
         HOME: home, DSH_HOME: join(home, ".dsh"), EINZBERN_HOME: deviceHome(),
         PATH: dirname(process.execPath) + ":/usr/bin:/bin", LANG: "C.UTF-8", NO_COLOR: "1",
         XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"),
@@ -253,12 +266,18 @@ async function main(): Promise<void> {
   input.once("close", stop);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, stop);
   const display = (data: unknown) => JSON.stringify(data).replace(/[\p{Cf}\u007f-\u009f]/gu, "?");
+  if (combined) console.log("Official bridge and read-only sidebar", port ? "local model 127.0.0.1:" + Number(port) : "");
   console.log("DEVICE", display(source.initial));
   rows.forEach((row, i) => console.log(i + 1, display([row.externalKey, row.revision, row.title])));
   console.log("grant N seconds | renew N seconds | revoke N | quit");
   let pending: { next: Grant; previous: Grant | undefined } | undefined;
   for await (const line of input) {
     if (stopped || line === "quit") break;
+    if (line === "sidebar off" && child) {
+      pending = undefined;
+      disable();
+      continue;
+    }
     const approval = pending;
     pending = undefined;
     if (disabled) {
@@ -311,6 +330,6 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) void main().catch(() => {
-  console.error("DENIED: check terminal, trusted installation, device, registration and revision");
+  console.error("DENIED: check terminal, trusted installation, device, registration and revision. For combined mode verify the official bridge build, hook launcher and exact web profile");
   process.exit(1);
 });

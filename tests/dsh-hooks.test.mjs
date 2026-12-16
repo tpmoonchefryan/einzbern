@@ -77,3 +77,44 @@ test("reject relative paths, bridge substitutions and invalid deadlines", posix,
 test("unsupported shell fails closed", { skip: process.platform !== "win32" }, () => {
   assert.throws(() => dshHooks({ deviceHome: "", configPath: "" }), /POSIX/u);
 });
+
+test("dedicated web profile has one official bridge and a local stop switch", posix, async t => {
+  const { webBridge } = await import("../packages/core/src/dsh-hooks.ts");
+  const { deviceHome } = fixture(t);
+  const build = port => webBridge(deviceHome, deviceHome, "/trusted/index.js", port);
+  assert.throws(() => build(0), RangeError);
+  assert.deepEqual(build(), build());
+  assert.equal(build().patch.length, 1);
+  assert.equal(build(12345).patch.at(-1).insert.length, 1);
+  const command = build().settings.hooks.UserPromptSubmit[0].hooks[0].command;
+  writeFileSync(join(deviceHome, "einzbern-bridge.off"), "");
+  assert.equal(spawnSync("sh", ["-c", command]).status, 0);
+});
+
+test("web maintenance preserves originals and refuses unrelated edits", posix, async t => {
+  const { maintainWebBridge } = await import("../packages/core/src/dsh-hooks.ts");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const { deviceHome: home } = fixture(t);
+  const profile = join(home, ".dsh/profiles/web");
+  const patch = join(profile, "cordis.patch.yml");
+  for (const dir of [profile, "dsh/lib", "dsh-hooks-claude-code/lib"]) {
+    mkdirSync(dir === profile ? dir : join(home, "@deepseek-ai", dir), { recursive: true });
+  }
+  writeFileSync(join(home, "@deepseek-ai/dsh/lib/bin.js"), "");
+  writeFileSync(join(home, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"), "");
+  const change = action => maintainWebBridge(action, home, home);
+  writeFileSync(patch, "[]\r\n");
+  assert.equal(change("install"), "installed");
+  const installed = readFileSync(patch);
+  assert.equal(change("install"), "unchanged");
+  const settings = join(profile, "einzbern-hooks.json");
+  const expected = readFileSync(settings);
+  writeFileSync(settings, "{}");
+  assert.throws(() => change("remove"), /changed/);
+  assert.deepEqual(readFileSync(patch), installed);
+  writeFileSync(settings, expected);
+  assert.equal(change("remove"), "removed");
+  assert.equal(readFileSync(patch, "utf8"), "[]\r\n");
+  assert.equal(existsSync(settings), false);
+  assert.equal(change("remove"), "unchanged");
+});
