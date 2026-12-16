@@ -9,6 +9,7 @@ import { withFileLock } from "./file-lock.js";
 import { writeFileAtomic } from "./atomic-file.js";
 import { deviceHome } from "./device-home.js";
 import { openLibrary } from "./ether-library.js";
+import { FRAMEWORK_VERSION } from "./framework-version.js";
 import { chainIdentity } from "./chain-identity.js";
 import { materializeWorkspaceFromGenesis, projectConfiguration, readLibraryTombstone, LIBRARY_TOMBSTONE_FILE } from "./workspace.js";
 import { readRegistry, repointConsolidatedLibraries } from "./registry.js";
@@ -109,7 +110,7 @@ export async function consolidateLibraries(mapping: ConsolidationMapping, toInpu
     }
     await mkdir(join(to, "artifacts/consolidation"), { recursive: true });
     await writeFileAtomic(join(to, "artifacts/consolidation/index.json"), json(provenance));
-    await writeFileAtomic(join(to, "manifest.json"), json({ ...primary.manifest, formatVersion: 3, minEngineVersion: "3.0.1", consolidation: { index: "artifacts/consolidation/index.json", sha256: digestBytes(json(provenance)) } }));
+    await writeFileAtomic(join(to, "manifest.json"), json({ ...primary.manifest, formatVersion: 4, minEngineVersion: FRAMEWORK_VERSION, consolidation: { index: "artifacts/consolidation/index.json", sha256: digestBytes(json(provenance)) } }));
     }
     const verified = await materializeWorkspaceFromGenesis(to);
     if (primary.inventory.some(file => file.path === "crest/store.json")) {

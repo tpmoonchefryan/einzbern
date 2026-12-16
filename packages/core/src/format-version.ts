@@ -23,7 +23,8 @@
 /** The newest library format this engine reads, and the one it writes. */
 // Format 2 requires explicit project-chain and involved-project semantics.
 // A format-1 reader must refuse before it can skip an unknown required record.
-export const ENGINE_FORMAT_VERSION = 3 as const;
+// Format 4 requires readers to retain per-decision project targets.
+export const ENGINE_FORMAT_VERSION = 4 as const;
 
 export const FORMAT_VERSION_REASON_CODES = Object.freeze([
   "ENGINE_TOO_OLD",

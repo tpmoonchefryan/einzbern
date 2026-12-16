@@ -51,10 +51,10 @@ import { ensureDeviceDirectory, lockPath } from "./device-home.js";
 import { readDevice } from "./device-identity.js";
 import type { DeviceIdentity } from "./device-identity.js";
 import type { Library, LibraryManifest } from "./ether-library.js";
-import { LIBRARY_FORMAT_VERSION, hasLibraryManifest, openLibrary } from "./ether-library.js";
+import { LIBRARY_FILES, LIBRARY_FORMAT_VERSION, hasLibraryManifest, openLibrary } from "./ether-library.js";
 import { withFileLock } from "./file-lock.js";
 import type { FileLockOptions } from "./file-lock.js";
-import { assertLibrarySupported, upgradeReadiness } from "./format-version.js";
+import { assertUpgradeReady, assertLibrarySupported, upgradeReadiness } from "./format-version.js";
 import type { DeviceEngine, UpgradeReadiness } from "./format-version.js";
 import { DIRECTORY } from "./names.js";
 import { FRAMEWORK_VERSION } from "./framework-version.js";
@@ -579,7 +579,7 @@ export function emptyStreamManifest(library: Library, device: StreamOwner): Stre
     clockHighWater: 0,
     segments: Object.freeze([]),
     engineVersion: FRAMEWORK_VERSION,
-    formatVersion: LIBRARY_FORMAT_VERSION,
+    formatVersion: Math.max(3, library.manifest.formatVersion),
   });
 }
 
@@ -634,6 +634,12 @@ async function truncateTo(path: string, length: number): Promise<void> {
   }
 }
 
+function targetsProjects(event: EventRecord): boolean {
+  const payload = event.payload as { operation?: string; record?: { decisionMetadata?: readonly { targetProjects?: unknown }[] } } | null;
+  const metadata = payload?.record?.decisionMetadata;
+  return payload?.operation === "minutes.recorded" && Array.isArray(metadata) && metadata.some(entry => entry?.targetProjects !== undefined);
+}
+
 /**
  * Append already-built events to this device's stream and commit them by replacing the stream
  * manifest. The caller holds the library write lock and passes the manifest it read under it.
@@ -660,6 +666,19 @@ export async function appendStreamEvents(
     priorClock: manifest.clockHighWater,
   });
   if (found !== null) fail("AKASHA_INPUT_INVALID", `event at sequence ${found.sequence} does not continue the stream (${found.kind})`);
+  // A 5.10.0 reader skips targeted decisions. Fence both a fresh open and a writer
+  // holding an old Library handle before touching segment bytes. Interrupted upgrades
+  // leave the old event head readable by this engine and can be retried under the lock.
+  if (library.manifest.formatVersion < 4 && events.some(targetsProjects)) {
+    assertUpgradeReady(await libraryUpgradeReadiness(library));
+    const upgraded = { ...library.manifest, formatVersion: LIBRARY_FORMAT_VERSION, minEngineVersion: FRAMEWORK_VERSION };
+    await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
+    library = { ...library, manifest: upgraded };
+  }
+  if (library.manifest.formatVersion >= 4 && manifest.formatVersion < 4) {
+    manifest = { ...manifest, formatVersion: library.manifest.formatVersion, engineVersion: FRAMEWORK_VERSION };
+    await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
+  }
   const segments = [...manifest.segments];
   const last = segments.at(-1);
   // The active segment: the last one, if it is NDJSON and has room; otherwise a new one. Bytes a
@@ -706,7 +725,7 @@ export async function appendStreamEvents(
     clockHighWater: eventClock(head),
     segments: Object.freeze(committed),
     engineVersion: FRAMEWORK_VERSION,
-    formatVersion: LIBRARY_FORMAT_VERSION,
+    formatVersion: Math.max(3, library.manifest.formatVersion),
   });
   await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(validateStreamManifest(next, manifest.deviceId)));
   return next;
@@ -723,6 +742,7 @@ export async function appendToOwnStream(
   options: AppendOptions & FileLockOptions & { readonly home?: string } = {},
 ): Promise<{ readonly manifest: StreamManifest; readonly events: readonly EventRecord[] }> {
   return withLibraryWriteLock(library, async () => {
+    library = await openLibrary(library.root);
     const manifest = await readStreamManifest(library.root, device.deviceId) ?? emptyStreamManifest(library, device);
     const events = buildStreamEvents(manifest, drafts, await clockHighWater(library.root));
     return { manifest: await appendStreamEvents(library, manifest, events, options), events };

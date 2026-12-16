@@ -6,13 +6,15 @@
 
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 
 import {
   createProject,
+  FRAMEWORK_VERSION,
   createWork,
   initializeLibrary,
   materializeWorkspace,
@@ -193,4 +195,29 @@ test("STORY-818: only a named decision applies to its targets, including after p
   assert.equal(read(replay, "FREEZE-2#D2").supersededBy, null);
   assert.equal(read(replay, "FREEZE-2#D1").status, "valid");
   assert.equal(read(replay, "FREEZE-1#D2").status, "valid");
+});
+
+test("STORY-827: a format-3 library stays compatible until a decision targets another project", async (context) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "minutes-upgrade-")));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await initializeLibrary({ root, createdAt: at(0) });
+  const file = join(root, "manifest.json");
+  const read = async path => JSON.parse(await readFile(path, "utf8"));
+  const legacy = { ...await read(file), formatVersion: 3, minEngineVersion: "5.10.0" };
+  await writeFile(file, canonicalJson(legacy));
+  const projectId = (await createProject(root, { occurredAt: at(1), externalKey: "FIRST", name: "First" })).projects[0].id;
+  const state = await createProject(root, { occurredAt: at(2), externalKey: "SECOND", name: "Second" });
+  const stream = join(root, "akasha", (await readdir(join(root, "akasha")))[0], "manifest.json");
+  assert.deepEqual(await read(file), legacy);
+  assert.equal((await read(stream)).formatVersion, 3);
+  const targetProjects = [{ libraryId: legacy.libraryId, projectId: state.projects.find(p => p.id !== projectId).id }];
+  await recordMinutes(root, {
+    projectId, occurredAt: at(3), externalKey: "FREEZE", title: "Freeze", summary: "Pause",
+    decisions: ["Pause"], decidedBy: ["agent:test"], linkedWorkIds: [],
+    decisionMetadata: [{ title: "Freeze", tags: [], targetProjects }],
+  });
+  assert.equal((await read(file)).minEngineVersion, FRAMEWORK_VERSION);
+  assert.equal((await read(file)).formatVersion, 4);
+  assert.equal((await read(stream)).formatVersion, 4);
+  assert.equal((await materializeWorkspaceFromGenesis(root)).library.rejectedEvents.length, 0);
 });

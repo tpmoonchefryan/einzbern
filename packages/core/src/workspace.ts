@@ -4227,6 +4227,7 @@ async function commitAppend(prepared: PreparedAppend, options: WorkspaceMutation
     headEventHash: library.manifest.consolidation === undefined ? libraryHeadDigest(streams) : canonicalSha256({ schemaVersion: "einzbern.shared-head.v1", provenance: library.manifest.consolidation.sha256, head: libraryHeadDigest(streams) }),
     library: {
       ...state.library,
+      ...(committed.formatVersion >= 4 && library.manifest.formatVersion < 4 ? { minEngineVersion: FRAMEWORK_VERSION } : {}),
       libraryRoot: library.root,
       versionVector: { ...(state.library?.versionVector ?? {}), [deviceId]: committed.sequence },
       streams,
