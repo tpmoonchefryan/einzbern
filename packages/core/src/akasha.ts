@@ -554,6 +554,7 @@ export async function withLibraryWriteLock<T>(library: Library, operation: () =>
 }
 
 export interface AppendOptions {
+  readonly home?: string;
   // storage.segmentBytes: a segment that would grow past this is closed and a new one begun.
   readonly segmentBytes?: number;
   // Test seam: a simulated process death after the segment bytes are durable and before the
@@ -656,7 +657,6 @@ export async function appendStreamEvents(
   manifest = validateStreamManifest(manifest, manifest.deviceId);
   const segmentBytes = options.segmentBytes ?? AKASHA_SEGMENT_BYTES_DEFAULT;
   const directory = streamDirectory(library.root, manifest.deviceId);
-  await mkdir(directory, { recursive: true });
   const found = findStreamChainBreak(events, {
     streamId: manifest.streamId,
     eventId: (sequence) => streamEventId(manifest, sequence),
@@ -670,11 +670,12 @@ export async function appendStreamEvents(
   // holding an old Library handle before touching segment bytes. Interrupted upgrades
   // leave the old event head readable by this engine and can be retried under the lock.
   if (library.manifest.formatVersion < 4 && events.some(targetsProjects)) {
-    assertUpgradeReady(await libraryUpgradeReadiness(library));
+    assertUpgradeReady(await libraryUpgradeReadiness(library, options));
     const upgraded = { ...library.manifest, formatVersion: LIBRARY_FORMAT_VERSION, minEngineVersion: FRAMEWORK_VERSION };
     await writeFileAtomic(join(library.root, LIBRARY_FILES.manifest), canonicalJson(upgraded));
     library = { ...library, manifest: upgraded };
   }
+  await mkdir(directory, { recursive: true });
   if (library.manifest.formatVersion >= 4 && manifest.formatVersion < 4) {
     manifest = { ...manifest, formatVersion: library.manifest.formatVersion, engineVersion: FRAMEWORK_VERSION };
     await writeFileAtomic(join(directory, STREAM_MANIFEST_FILE), canonicalJson(manifest));
@@ -739,7 +740,7 @@ export async function appendToOwnStream(
   library: Library,
   device: Pick<DeviceIdentity, "deviceId" | "displayName">,
   drafts: readonly EventDraft[],
-  options: AppendOptions & FileLockOptions & { readonly home?: string } = {},
+  options: AppendOptions & FileLockOptions = {},
 ): Promise<{ readonly manifest: StreamManifest; readonly events: readonly EventRecord[] }> {
   return withLibraryWriteLock(library, async () => {
     library = await openLibrary(library.root);

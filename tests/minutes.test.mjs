@@ -4,15 +4,18 @@
 // read beside them, unchanged; keys are the writer's or the next free number; replay, the cached
 // read and the write agree.
 
-import "./helpers/device-home.mjs";
+import { asPinnedDevice } from "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { canonicalJson } from "../dist/build/packages/protocol/src/index.js";
 
 import {
+  appendToOwnStream,
+  openLibrary,
+  readDevice,
   createProject,
   FRAMEWORK_VERSION,
   createWork,
@@ -211,13 +214,44 @@ test("STORY-827: a format-3 library stays compatible until a decision targets an
   assert.deepEqual(await read(file), legacy);
   assert.equal((await read(stream)).formatVersion, 3);
   const targetProjects = [{ libraryId: legacy.libraryId, projectId: state.projects.find(p => p.id !== projectId).id }];
-  await recordMinutes(root, {
+  const freeze = {
     projectId, occurredAt: at(3), externalKey: "FREEZE", title: "Freeze", summary: "Pause",
     decisions: ["Pause"], decidedBy: ["agent:test"], linkedWorkIds: [],
     decisionMetadata: [{ title: "Freeze", tags: [], targetProjects }],
+  };
+  await writeFile(stream, canonicalJson({ ...await read(stream), engineVersion: "5.10.0" }));
+  const homeA = process.env.EINZBERN_HOME;
+  const deviceA = await readDevice();
+  const entries = () => readdir(join(root, "akasha"));
+  const before = await entries();
+  await asPinnedDevice(async () => {
+    await assert.rejects(recordMinutes(root, freeze), { reasonCode: "LIBRARY_UPGRADE_NOT_READY" });
+    assert.deepEqual(await entries(), before);
   });
+  const copy = root + "-explicit";
+  context.after(() => rm(copy, { recursive: true, force: true }));
+  await cp(root, copy, { recursive: true });
+  const result = await recordMinutes(root, freeze);
   assert.equal((await read(file)).minEngineVersion, FRAMEWORK_VERSION);
   assert.equal((await read(file)).formatVersion, 4);
   assert.equal((await read(stream)).formatVersion, 4);
   assert.equal((await materializeWorkspaceFromGenesis(root)).library.rejectedEvents.length, 0);
+  const { occurredAt, payload } = result.events.at(-1);
+  const drafts = [{ occurredAt, payload }];
+  const library = await openLibrary(copy);
+  await asPinnedDevice(async homeB => {
+    const deviceB = await readDevice();
+    process.env.EINZBERN_HOME = homeA;
+    try {
+      await assert.rejects(appendToOwnStream(library, deviceB, drafts, { home: homeB }),
+        { reasonCode: "LIBRARY_UPGRADE_NOT_READY" });
+      assert.deepEqual(await readdir(join(copy, "akasha")), before);
+    } finally {
+      process.env.EINZBERN_HOME = homeB;
+    }
+    await appendToOwnStream(library, deviceA, drafts, { home: homeA });
+    await recordMinutes(root, { ...freeze, externalKey: "FOLLOW", occurredAt: at(4) });
+  });
+  assert.equal((await materializeWorkspaceFromGenesis(copy)).minutes.length, 1);
+  assert.equal((await materializeWorkspaceFromGenesis(root)).minutes.length, 2);
 });
