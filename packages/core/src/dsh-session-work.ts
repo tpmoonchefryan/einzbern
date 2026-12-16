@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, fstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -89,41 +89,52 @@ const combined = process.env.EINZBERN_DSH_WEB === "combined";
 const port = process.env.EINZBERN_DSH_LOCAL_PORT;
 
 function trustedHost(): string {
-  const cli = realpathSync(join(modules, "@deepseek-ai/dsh/lib/bin.js"));
-  const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
-  assert.equal(digest(cli), "d35e3bd512c438ff509e4b0d0a39fc63d07076d340ea9d6a2a848c3a7c7e74ce");
-  assert.equal(digest(join(dirname(cli), "bin-W6I3O0EG.js")), "2bd4d727edb90f1cd333a524685292ef1c7a874986bbd0543deb984e3d0d7002");
-  const profile = join(home, ".dsh/profiles/web");
-  directory(profile);
-  const manifest = JSON.parse(readFileSync(join(profile, "package.json"), "utf8"));
-  assert.deepEqual(manifest, {
-    name: "dsh-profile-web", private: true, dependencies: { [plugin]: "0.2.0" },
-    dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", plugin] } },
-  });
-  for (const file of ["cordis.yml", "cordis.patch.yml"]) {
-    const config = readFileSync(join(profile, file), "utf8").replace(/^#[^\n]*$/gm, "").trim();
-    if (combined && file === "cordis.patch.yml") {
-      const official = realpathSync(join(modules, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"));
-      assert.equal(digest(official), "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
-      const launcher = join(deviceHome(), "engine/hook.mjs");
-      assert.equal(realpathSync(launcher), launcher);
-      assert(statSync(launcher).isFile());
-      const expected = webBridge(deviceHome(), profile, official, port ? Number(port) : undefined);
-      assert.equal(realpathSync(expected.configPath), expected.configPath);
-      assert.equal(readFileSync(expected.configPath, "utf8"), JSON.stringify(expected.settings, null, 2) + "\n");
-      const actual = readFileSync(join(profile, file), "utf8");
-      const generated = JSON.stringify(expected.patch, null, 2) + "\n";
-      assert(actual === generated || actual === acceptedWebPatch(cli, generated));
-      continue;
+  let failure = "unsupported DSH build";
+  try {
+    const cli = realpathSync(join(modules, "@deepseek-ai/dsh/lib/bin.js"));
+    const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+    assert.equal(digest(cli), "d35e3bd512c438ff509e4b0d0a39fc63d07076d340ea9d6a2a848c3a7c7e74ce");
+    assert.equal(digest(join(dirname(cli), "bin-W6I3O0EG.js")), "2bd4d727edb90f1cd333a524685292ef1c7a874986bbd0543deb984e3d0d7002");
+    failure = "web profile rejected";
+    const profile = join(home, ".dsh/profiles/web");
+    directory(profile);
+    const manifest = JSON.parse(readFileSync(join(profile, "package.json"), "utf8"));
+    assert.deepEqual(manifest, {
+      name: "dsh-profile-web", private: true, dependencies: { [plugin]: "0.2.0" },
+      dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", plugin] } },
+    });
+    for (const file of ["cordis.yml", "cordis.patch.yml"]) {
+      const config = readFileSync(join(profile, file), "utf8").replace(/^#[^\n]*$/gm, "").trim();
+      if (combined && file === "cordis.patch.yml") {
+        failure = "unsupported official bridge build";
+        const official = realpathSync(join(modules, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"));
+        assert.equal(digest(official), "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
+        failure = "hook launcher missing or invalid; recall unavailable";
+        const launcher = join(deviceHome(), "engine/hook.mjs");
+        assert.equal(realpathSync(launcher), launcher);
+        assert(statSync(launcher).isFile());
+        failure = "official settings or web patch rejected";
+        const expected = webBridge(deviceHome(), profile, official, port ? Number(port) : undefined);
+        assert.equal(realpathSync(expected.configPath), expected.configPath);
+        assert.equal(readFileSync(expected.configPath, "utf8"), JSON.stringify(expected.settings, null, 2) + "\n");
+        const actual = readFileSync(join(profile, file), "utf8");
+        const generated = JSON.stringify(expected.patch, null, 2) + "\n";
+        assert(actual === generated || actual === acceptedWebPatch(cli, generated));
+        continue;
+      }
+      assert(config === "[]" || (file === "cordis.patch.yml" && config === webWelcome));
     }
-    assert(config === "[]" || (file === "cordis.patch.yml" && config === webWelcome));
+    failure = "sidebar plugin build mismatch";
+    const installed = join(profile, "node_modules", plugin);
+    directory(installed);
+    for (const file of ["package.json", "lib/index.js", "lib/client.js", "cordis.patch.yml"]) {
+      assert.equal(digest(join(installed, file)), digest(join(modules, plugin, file)));
+    }
+    return cli;
+  } catch {
+    console.error("DENIED:", failure + ". Web session not started. Restore the trusted profile or use the separate original installation.");
+    throw new Error("DSH preflight failed");
   }
-  const installed = join(profile, "node_modules", plugin);
-  directory(installed);
-  for (const file of ["package.json", "lib/index.js", "lib/client.js", "cordis.patch.yml"]) {
-    assert.equal(digest(join(installed, file)), digest(join(modules, plugin, file)));
-  }
-  return cli;
 }
 
 interface Grant {
@@ -185,7 +196,7 @@ async function main(): Promise<void> {
     disabled = true;
     clearInterval(timer);
     grants.forEach(revoke);
-    console.log("DISABLED");
+    console.log("DISABLED", "sidebar revoked; chat host remains open");
   }
   function current(grant: Grant): boolean {
     if (!live(grant)) revoke(grant);
@@ -253,9 +264,20 @@ async function main(): Promise<void> {
     child.on("error", stop).once("exit", stop).once("disconnect", stop);
   }
 
+  let bridgeState = "";
+  let nextCheck = 0;
   let checking = false;
   const timer = setInterval(() => {
     try {
+      if (combined && child && performance.now() >= nextCheck) {
+        nextCheck = performance.now() + 1000;
+        const state = existsSync(join(home, ".dsh/profiles/web/einzbern-bridge.off"))
+          ? "PAUSED" : !existsSync(join(deviceHome(), "engine/hook.mjs"))
+            ? "LAUNCHER MISSING: recall unavailable; sidebar authorization unchanged"
+            : "CONFIGURED: verify delivery in the hook log";
+        if (state !== bridgeState) console.log("OFFICIAL BRIDGE", state);
+        bridgeState = state;
+      }
       grants.forEach(current);
       if (!checking) {
         checking = true;
