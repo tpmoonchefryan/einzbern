@@ -54,8 +54,8 @@ export async function checkReleaseReadiness({ engineRoot, helperRoot, version, r
     if (!condition) throw Object.assign(new Error(code), { reasonCode: code, details });
   };
   await check("sourceAudit", async () => {
-    const { loadRules, checkConsumers } = await moduleAt(engineRoot, "scripts/ci/impact-plan.mjs");
-    const unknown = checkConsumers(engineRoot, loadRules(engineRoot).rules);
+    const { loadRules, checkConsumerMappings } = await moduleAt(engineRoot, "scripts/ci/impact-plan.mjs");
+    const unknown = checkConsumerMappings(engineRoot, loadRules(engineRoot).rules);
     requireThat(unknown.length === 0, "RELEASE_SOURCE_AUDIT_STALE", { paths: unknown });
     return { unknown };
   });

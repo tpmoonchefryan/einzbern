@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPlan, artifactPinOnly, parseNameStatus, digest, sourceInput, validatePlan, checkConsumers, loadRules, sourceDependencyGraph, documentReaderClosure, categoryReaderAudit, categoryInputAudit, documentReaderSources, sourceAuditDigest } from "../scripts/ci/impact-plan.mjs";
+import { createPlan, artifactPinOnly, parseNameStatus, digest, sourceInput, validatePlan, checkConsumerMappings, checkConsumers, loadRules, sourceDependencyGraph, documentReaderClosure, categoryReaderAudit, categoryInputAudit, documentReaderSources, sourceAuditDigest } from "../scripts/ci/impact-plan.mjs";
 import { createCiComponentFixture, environmentDocumentCategoryFixture, fixturePlan, writeFixtureFile } from "./helpers/ci-component-fixture.mjs";
 const rules = JSON.parse(readFileSync(new URL("../scripts/ci/impact-rules.json", import.meta.url)));
 const core = [...new Set([...rules.ciTests, ...rules.privacyTests, ...rules.portalTests, ...Object.values(rules.docs).flat()])].sort();
@@ -180,6 +180,18 @@ test("independent Git/event rederivation admits genuine full and selective plans
     await writeFile(planPath, JSON.stringify(genuine));
     assert.equal(immutable().status, 0, "restored genuine plan remains valid");
   }
+});
+
+test("fixed rosters check mappings independently of stale and absent selection fingerprints", async (t) => {
+  const { repo, rules, git } = await createCiComponentFixture(t);
+  const added = "tests/new.test.mjs", changed = "tests/a.test.mjs";
+  await writeFile(join(repo, added), "export const value = 1;\n");
+  git("add", added);
+  await writeFile(join(repo, changed), "// ordinary edit\n", { flag: "a" });
+  assert.deepEqual(checkConsumers(repo, rules), [changed, added]);
+  assert.deepEqual(checkConsumerMappings(repo, rules), []);
+  await writeFile(join(repo, added), 'import { readFileSync } from "node:fs"; readFileSync("README.md");\n');
+  assert.deepEqual(checkConsumerMappings(repo, rules), [added]);
 });
 
 test("document reader audit includes staged additions and immutable baseline readers", async (t) => {
@@ -1003,9 +1015,11 @@ test("real repository README, every ordinary Wiki and original PR33 retain exact
   const env = { GITHUB_EVENT_NAME: "push", GITHUB_REPOSITORY: "example/project", GITHUB_RUN_ID: "2", GITHUB_RUN_ATTEMPT: "1" };
   const input = sourceInput(root, env, { before: head, after: head });
   input.baseline = { ...baseline, sha: head }; // Explicit synthetic eligible input, never a hosted-success claim.
-  input.unaccountedConsumers = checkConsumers(root, rules);
+  // Exercise exact rosters under synthetic eligibility. Real selection
+  // additionally requires checkConsumers to verify the frozen inventory.
+  input.unaccountedConsumers = checkConsumerMappings(root, rules);
   assert.deepEqual(input.unaccountedConsumers, []);
-  assert.deepEqual(checkConsumers(root, rules, head), []);
+  assert.deepEqual(checkConsumerMappings(root, rules, head), []);
   const names = (text) => text.trim().split(/\s+/u).map((name) => `tests/${name}.test.mjs`);
   const sorted = (files) => [...new Set(files)].sort();
   const integrity = names("ci-artifact-transport ci-baseline-evidence ci-bootstrap ci-bootstrap-prerequisites ci-evidence-retention ci-git-source-blobs ci-impact-plan ci-selective-runner ci-test-roster");
@@ -1052,7 +1066,7 @@ test("real repository README, every ordinary Wiki and original PR33 retain exact
   }
   const missing = structuredClone(rules);
   missing.docs["docs/wiki/CLI-Reference.md"] = missing.docs["docs/wiki/CLI-Reference.md"].filter((path) => path !== "tests/wiki-cli-reference.test.mjs");
-  const unknown = checkConsumers(root, missing);
+  const unknown = checkConsumerMappings(root, missing);
   assert.ok(unknown.includes("tests/wiki-cli-reference.test.mjs"), "a missing real-repository document consumer map still forces full");
   const full = createPlan({ ...input, records: [{ status: "M", paths: ["docs/wiki/CLI-Reference.md"] }], unaccountedConsumers: unknown }, missing, digest(missing));
   assert.equal(full.coverage, "full");
@@ -1087,7 +1101,7 @@ test("real repository README, every ordinary Wiki and original PR33 retain exact
     const omittedConsumers = field === "readers" ? [...mergedPortalTests, hookReader] : mergedPortalTests;
     if (field === "readers") incomplete.consumers.portal = incomplete.consumers.portal.filter((path) => !omittedConsumers.includes(path));
     else incomplete.portalTests = incomplete.portalTests.filter((path) => !omittedConsumers.includes(path));
-    const unknown = checkConsumers(root, incomplete);
+    const unknown = checkConsumerMappings(root, incomplete);
     assert.deepEqual(unknown, sorted(omittedConsumers), field);
     const omitted = createPlan({ ...portalInput, unaccountedConsumers: unknown }, incomplete, digest(incomplete));
     assert.equal(omitted.coverage, "full", field);

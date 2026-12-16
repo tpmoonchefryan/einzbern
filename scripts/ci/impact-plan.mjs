@@ -700,8 +700,19 @@ export function checkConsumers(root, rules, ref) {
   // These signatures never supply missing edges or replace either root map.
   const categoryInputs = new Set([...rules.privacyPaths, ...rules.portalPaths]);
   const inputs = new Map([...categoryInputs].map((path) => [path, null])), graph = sourceDependencyGraph(texts, inputs);
-  unknown.push(...graph.unresolved);
   for (const [path, text] of texts) if (path !== "scripts/ci/impact-rules.json" && (!rules.sourceAudit?.[path] || rules.sourceAudit[path] !== sourceAuditDigest(path, text) && (!categoryInputs.has(path) || rules.categoryInputAudit?.[path] !== inputs.get(path)))) unknown.push(path);
+  return mappingProblems(texts, rules, graph, unknown);
+}
+
+// Fixed rosters already run every test. Validate the dependency graph and
+// declarations without requiring proof that skipping tests would be safe.
+export function checkConsumerMappings(root, rules, ref) {
+  const { texts, unresolved } = documentReaderSources(root, ref);
+  return mappingProblems(texts, rules, sourceDependencyGraph(texts), unresolved);
+}
+
+function mappingProblems(texts, rules, graph, unknown) {
+  unknown.push(...graph.unresolved);
   for (const [category, actual] of Object.entries(categoryReaderAudit(texts, rules, graph))) {
     const declaration = rules.consumers?.[category];
     if (!Array.isArray(declaration)) { unknown.push(`${category}-consumer-declaration`); continue; }

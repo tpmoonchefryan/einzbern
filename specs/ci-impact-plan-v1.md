@@ -161,7 +161,6 @@ fails with `AssertionError` after it, and passes when restored; the unrelated
 selected document root stays green. Current/staged/immutable audits require the
 conservative fallback, and both independent validators reject a resealed stale
 selective plan. A separate known-input category change retains narrow selection.
-These are authored normal regressions; the implementation role does not run them.
 
 Baseline acquisition is a separate, read-only online CI capability. It requires
 CI and GitHub Actions, the plan or verify job, the matching repository and CI workflow reference, a push
@@ -198,20 +197,13 @@ head/tree/run/attempt/source drift, missing/failed/cancelled/timed-out/skipped j
 partial/expired/mislabeled artifacts, manual H1 and fully resealed selection/N/A.
 Package and other-leg inputs remain explicitly synthetic validator components.
 These cases do not establish hosted P1, an installed product or official action
-transfer. Implementation authors them without running tests; the parent batch
-records the actual validation results.
+transfer.
 
 The mandatory CI-integrity baseline suite registers the exact-site offline scanner
 positive and host/endpoint/context-guard, extra-request/import and unrelated-module
 mutations under the normal Core `TCRN_OFFLINE_PROOF=1` environment. Only the inner
 runtime-network proof is guarded against recursive scanner execution. No network
 capability, source-file exemption or child-spawn allowance is added.
-
-The current Portal source-proof block is refreshed once by the existing parent
-batch-end step after integration. Historical proof bindings remain unchanged.
-Official action transport and hosted elapsed-time improvement for this candidate
-remain unverified until separately authorized execution; the 3–5 minute target
-has no measured speedup claim.
 
 Full and selective P1 and literal H1 share terminal summary finalization. The Actions
 summary includes the honest coverage/reason, available elapsed times and observed
@@ -221,11 +213,23 @@ Failures remain failures and appear in the summary. Real-bundle full/selective C
 regressions and ordinary-main control-flow regressions cover summary output; H1
 retains its literal command and evidence semantics.
 
-The CI integrity roster remains unconditional, including baseline provenance and
-aggregate negatives. The retained R6 baseline suite observation was 147 tests in
-290.410366 seconds within a concurrent local full gate at `b3411db9`; R5 observed
-147 tests in 244.504 seconds in a different uncontrolled local run. These are prior
-candidate observations, not this package's pass, standalone narrow runs, hosted
-timing, or speedup estimates. Same-run transfer/byte validation remains
-every-run work. This package preserves the existing provenance and negative-case
-assertions and timeouts; it introduces no benchmark, new stage, or claimed saving.
+## Consumer inventory and retirement conditions
+
+The checked-in CI, package and resource workflows do not produce impact
+plans. Routine CI aggregates in `ci-light` mode. No direct plan invocation
+was found in Mana. External schedulers and CLI usage remain unknown.
+
+| Consumer | Data path and cost of replacement |
+| --- | --- |
+| Explicit planning and execution | `create` exclusively writes the plan and can append a matrix to `GITHUB_OUTPUT`. `p1-evidence.py` validates the supplied file and binds it to receipts. `p1-shard.mjs` and `task.mjs test --ci-plan` independently validate it. Ordinary full tests replace execution only. Removing the option also requires migrating callers, matrix generation, selected rosters and evidence assertions. |
+| Replay | `baseline-evidence.mjs` passes downloaded ZIP evidence to `aggregate-evidence.py`, which invokes `validate-baseline` against historical Git rules and sources. Current aggregation uses `validate-remote`. Keep a compatible verifier and original bytes or explicitly forgo baseline reuse. A fresh full run cannot authenticate an old receipt. |
+| Shared helpers | Bootstrap and transport import `canonical` and `digest` from the planner. Bootstrap also hashes the rules. Extraction must preserve sorted JSON, array order and raw byte hashes, with envelope and transport compatibility tests. |
+| Fixed full checks | Release readiness loads the rules and calls `checkConsumerMappings` to check readers, categories and test maps independently of per-file fingerprints. Preserve these diagnostics and Core regression coverage if selection is retired. |
+| Selective eligibility | `checkConsumers` also checks the frozen inventory. Fixed full success cannot establish eligibility for selection or historical reuse. |
+
+An uncertain diff, unavailable baseline or stale inventory costs a full roster.
+An invalid supplied plan must fail validation. Recover by regenerating a full
+plan or running the ordinary full gate. If a caller or diagnostic is lost,
+restore the prior entry points and checks together and rerun full verification.
+Tiny CLI fixtures establish roster behavior only. Hosted savings and external
+usage frequency remain unknown.
