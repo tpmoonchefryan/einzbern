@@ -192,15 +192,18 @@ function digest(file: string): string {
   return createHash("sha256").update(bytes(file)).digest("hex");
 }
 
-function metadata(file: string) {
-  return JSON.parse(bytes(file).toString("utf8"));
+function metadata(file: string): Record<string, unknown> {
+  const data: unknown = JSON.parse(bytes(file).toString("utf8"));
+  assert(data && typeof data === "object" && !Array.isArray(data));
+  return data as Record<string, unknown>;
 }
 
 function verifyPlugin(modules: string, profile: string): void {
   const plugin = "dsh-mana-orchestrate";
   const lock = join(modules, "../plugin-lock.json");
   const records = metadata(join(modules, "../manifest.json")).files;
-  const entries = records.filter((entry: { path: string }) => entry.path === "plugin-lock.json");
+  assert(Array.isArray(records));
+  const entries = records.filter(entry => entry?.path === "plugin-lock.json");
   assert.equal(entries.length, 1);
   assert.equal(entries[0].sha256, digest(lock));
   const hashes = metadata(lock);
