@@ -1591,7 +1591,21 @@ async function involvedDoneGates(state: GatesLibrary, work: readonly WorkRecord[
       ...target, stories: workIds, reason,
       remedy: "Check the selected project and its registered roots with project-context --reference. Run gates-run --work-id <Story id> from the work library.",
     });
-    if (registered.state === undefined) throw refuse(registered.status);
+    if (registered.state === undefined) {
+      // Registration grants no authority here. The locked work library can establish
+      // that its own non-development target has no enabled checks, even on a new host.
+      if (registered.status === "unregistered" && reference.libraryId === state.metadata.workspaceId &&
+          projectReferenceKey(reference) === projectReferenceKey(target) &&
+          state.projects.some(project => project.id === target.projectId && !project.tombstone)) {
+        const role = chainIdentity(state, target.projectId)?.role;
+        if ((role === "shared" || role === "coordination") &&
+            !listGates(scopedWorkspaceState(state, target.projectId)).some(gate => gate.enabled)) {
+          verdicts.push({ ...target, workIds, checked: false, reason: "no-gates", runId: null, treeDigest: null });
+          continue;
+        }
+      }
+      throw refuse(registered.status);
+    }
     const role = chainIdentity(registered.state, target.projectId)?.role;
     if (role === undefined) throw refuse("chain-role-unclassified");
     const view = scopedWorkspaceState(registered.state, target.projectId);

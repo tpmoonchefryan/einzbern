@@ -777,6 +777,26 @@ async function targetClosure(context) {
   return { ...fixture, target, involvedProjects, selected, configure, run, done, batch, selectedStory: (key) => story(key, selected) };
 }
 
+test("involved gates: a known local coordination target without checks needs no registration to close", async context => {
+  const { libraryId, addProject, story, run, done, gate, batch } = await targetClosure(context);
+  const projectId = await addProject("CO-LOCAL", "Local");
+  const select = (key, reference) => story(key, ["--involved-projects", JSON.stringify({ state: "selected", targets: [reference] })]);
+  const local = { libraryId, projectId };
+  const id = await select("CO-UNCHECKED", local);
+  const ran = await run(id);
+  assert.equal(ran.ok, false);
+  assert.equal(ran.targets[0].status, "unregistered");
+  const closed = await raw(done(id));
+  const verdict = closed.doneGates.targets.find(item => item.projectId === projectId);
+  assert.deepEqual([verdict.checked, verdict.reason, verdict.runId], [false, "no-gates", null]);
+  const absent = await select("CO-UNKNOWN", { libraryId, projectId: deriveStableId("project", "UNKNOWN") });
+  assert.equal((await refusal(done(absent)))?.reasonCode, "WORK_DONE_GATES_NOT_COVERED");
+  await gate("local-check", [node, "-e", "process.exit(0)"], [], projectId);
+  const gated = await select("CO-LOCAL-GATED", local);
+  const change = await batch({ verb: "work-transition", id: gated, status: "done" });
+  assert.equal((await refusal(change))?.reasonCode, "WORK_DONE_GATES_NOT_COVERED");
+});
+
 test("involved gates: a green owner cannot close over a missing, red or stale target run", async (context) => {
   const { library, projectId, target, story, selected, configure, gate, run, done, batch } = await targetClosure(context);
   await gate("owner", [node, "-e", "process.exit(0)"]);
