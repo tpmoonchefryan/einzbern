@@ -2,12 +2,13 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
 // TCRN-CROSS-STORY-469 R1, R6 (MIN-227 D19, D21): a library, the `.ether` directory that holds
-// one project's records. Its root has exactly seven entries:
+// one project's records. A new library has seven root entries. Controlled retirement can
+// add one retired-<device id>.json receipt per retired stream (STORY-829).
 //
 //   manifest.json   static library identity, format, minimum engine version, project hint and
 //                   creation time; one controlled writer replaces it only at creation, format
 //                   upgrade or migration. Ordinary event append and merge never write it.
-//   akasha/         one directory per device, each written by that device alone
+//   akasha/         one directory per device, each device writes its own events and manifest
 //   crest/          the knowledge store
 //   config/         a readable projection of the project-level settings
 //   artifacts/      content-addressed files
@@ -41,6 +42,7 @@ export const LIBRARY_FILES = Object.freeze({
 } as const);
 export const LIBRARY_GITIGNORE = "*\n" as const;
 /** The root of a new library, sorted: exactly these and nothing else. */
+// Initial layout only. Backups must enumerate the whole tree, including retirement receipts.
 export const LIBRARY_ROOT_ENTRIES: readonly string[] = Object.freeze([
   LIBRARY_FILES.gitignore,
   LIBRARY_FILES.readme,

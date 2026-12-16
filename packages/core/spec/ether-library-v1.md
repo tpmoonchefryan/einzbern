@@ -7,12 +7,12 @@ writes each file, and how every write stays safe to read at any moment.
 
 ## Root
 
-A library's root holds exactly seven entries:
+A new library has seven root entries. Controlled retirement may add one root receipt per retired identity as described below.
 
 | Entry | What it is | Writer |
 | --- | --- | --- |
 | `manifest.json` | the library manifest (below) | the engine, when the library is created, when its format changes and when it moves |
-| `akasha/` | the event truth: one directory per device | each device writes only its own directory |
+| `akasha/` | the event truth: one directory per device | each device owns its event segments and manifest |
 | `crest/` | the knowledge store | the engine |
 | `config/` | a readable projection of the project-level settings and configuration records | the engine, when a project-level setting or configuration record is written |
 | `artifacts/` | content-addressed files | the engine |
@@ -64,7 +64,7 @@ way and names its device (`deviceId`).
 ## Upgrading every device first
 
 A library changes format only after every device that writes it can read the new one
-(TCRN-CROSS-STORY-471 R4). The devices a library knows are its `akasha/` directories; each
+(TCRN-CROSS-STORY-471 R4). The inventory covers every `akasha/` directory. Upgrade readiness excludes only verified retirements as described below. Each
 stream manifest records the engine version that last wrote it, and a directory without a
 committed manifest is a device whose version is unknown. `libraryUpgradeReadiness(library,
 {targetFormat})` (`packages/core/src/akasha.ts`, judged by `upgradeReadiness` in
@@ -82,11 +82,51 @@ is never refused this way. This engine has no such write yet. `status` reports t
 judgement for the newest format this engine writes as `multiDevice`: `devices` (each with its
 `engineVersion`, `self` and `ready`), `ready` and `hint`.
 
+### Controlled retirement and re-entry (STORY-829)
+`LIBRARY_ROOT_ENTRIES` describes the initial layout. Always enumerate the full
+source tree when copying a library. A backup limited to the initial entries
+loses root receipts even when ordinary event replay succeeds. Compare the full
+file inventory and digests, replay the restored events and check upgrade readiness.
+`multiDevice.devices` reports the remaining writers. Use `readStreamDevices`
+for the full historical inventory, including retired identities.
+
+Stop all writers and wait for synchronization to converge. Make and independently
+replay a complete backup. Keep unknown, offline and same-name devices in the
+upgrade check. For an active device, install a compatible engine and let that
+device append normally under its existing identity to record the version.
+
+Only a maintenance operator with independent evidence that the old writer has
+lost write access may call `retireStreamDevice` in `akasha.ts`. The trusted
+`verifyRevocation` callback must check an external revocation record against
+the library ID, device ID, SHA-256 of the canonical stream manifest, actor,
+evidence reference, retirement time and affirmative write-access revocation.
+Never infer revocation from a display name, archive, age or version.
+The library lock serializes local maintenance. It cannot stop a remote writer.
+Keep the old account or installation fenced externally, including queued
+offline changes. Earlier engines cannot enforce retirement markers.
+
+While the stream is quiescent the operator exclusively writes two identical
+canonical JSON receipts, first `akasha/<device id>/retirement.json`, then
+`retired-<device id>.json` at the root. This maintenance operation preserves
+every segment and stream manifest. Either receipt blocks an append by that
+identity. Upgrade readiness checks both copies, their binding to the current
+manifest and the stream history. A missing counterpart or mismatch stops
+upgrade. After an interrupted registration, verify the external record again
+and retry with the identical receipt. Investigate conflicts before proceeding.
+
+Protect the receipts and external ledger together. Loss of both copies cannot
+be detected from the stream alone. Include both files in every subsequent
+backup and verify them against the ledger after restore. Keep the upgraded
+library intact and replay it with a compatible engine. Restore the pre-upgrade
+backup to a separate directory for rollback and reconcile later events before
+sharing. Reconnect only with a compatible engine and a fresh device identity
+after checking access. Preserve the old identity's history and receipts.
+
 ## Streams (akasha)
 
-Every device writes only `akasha/<device id>/` (TCRN-CROSS-STORY-468 R2), so no file in a
-library has two writers and a sync client can never produce a conflicted copy of one. A
-stream directory holds its segments and one stream manifest.
+Each device appends only to its own `akasha/<device id>/` (TCRN-CROSS-STORY-468 R2).
+A stream directory holds its segments, one stream manifest and, after controlled
+retirement, the maintenance receipt described above.
 
 A segment is canonical NDJSON, one event per line, named by an eight-digit lowercase hex
 ordinal starting at `00000001.ndjson`; a new one begins when the active one would grow
