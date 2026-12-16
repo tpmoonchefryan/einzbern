@@ -4,7 +4,7 @@
 
 ## 本地准备
 
-使用可信安装的 Node 24.22.3 和编译后的引擎根目录（包含 packages、scripts 等运行时文件）。在该根的 node_modules 下准备完整可信的 @deepseek-ai/dsh 0.3.0-rc.2 依赖树和 dsh-mana-orchestrate 0.2.0 侧栏候选构建。控制器固定校验 CLI 和直接入口分块摘要，逐字节比对 profile 插件清单、补丁、服务端及浏览器构建。其余依赖、Node、控制器、终端、HOME 和安装树的完整性由本地安装者保障。只用受信来源构建，在干净环境下运行，禁用第三方加载器。
+使用可信安装的 Node 24.22.3 和解包后的配套包根目录（包含 packages、scripts 等运行时文件）。在该根的 node_modules 下准备完整可信的 @deepseek-ai/dsh 0.3.0-rc.2 依赖树和 dsh-mana-orchestrate 0.3.0 侧栏候选构建。控制器固定校验 CLI 和直接入口分块摘要，依据包内 plugin-lock.json 核验两份插件的 SHA-256，覆盖 profile 插件清单、补丁、服务端及浏览器构建。其余依赖、Node、控制器、终端、HOME 和安装树的完整性由本地安装者保障。只用受信来源构建，在干净环境下运行，禁用第三方加载器。
 
 使用专用 HOME，设备须已在 ~/.einzbern 登记，当前真实项目根目录恰有一个匹配项，提供明确项目和工作库身份。专用 ~/.dsh/profiles/web/node_modules/dsh-mana-orchestrate 为上述构建的真实副本。该 profile 的 package.json 如下。
 
@@ -12,7 +12,7 @@
 {
   "name": "dsh-profile-web",
   "private": true,
-  "dependencies": { "dsh-mana-orchestrate": "0.2.0" },
+  "dependencies": { "dsh-mana-orchestrate": "0.3.0" },
   "dsh": { "profile": { "bundles": [
     "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "dsh-mana-orchestrate"
   ] } }
@@ -23,7 +23,7 @@ cordis.yml 与 cordis.patch.yml 初始均为 `[]`。仅允许该版本官方首�
 
 ## 操作
 
-1. 在该项目根的独立本机终端运行 `node /可信引擎根/packages/core/src/dsh-session-work.js`，无参数。核对设备、工作库、项目和工单列表。终端会显示仅供本人使用的登录信息和一次性码，勿录制或重定向。
+1. 在该项目根的独立本机终端运行 `node /可信配套包根/packages/core/src/dsh-session-work.js`，无参数。核对设备、工作库、项目和工单列表。终端会显示仅供本人使用的登录信息和一次性码，勿录制或重定向。
 2. 输入 `grant 1 300` 选择列表第 1 项，授权 300 秒（可选 1 至 3600 秒，从展示确认信息时起算）。检查工单、修订、状态、可见字段及 UTC 截止时间后单独输入 `confirm`。其他输入取消待确认项。首次确认才启动本机回环 Web 宿主。可逐项授权，每项一个新会话。BOUND 表示新会话已核对。
 3. 登录终端提示的本机 127.0.0.1 页面，将 `#mana-pair` 加到地址末尾并回车。在浏览器原生提示框输入 PAIR 后的 64 位小写十六进制码，两分钟内一次有效。不要把码放入网址。标记自动清除并打开首条已绑定会话，再次加入标记可循环切换。右侧栏新建页选择「相关工单」。浏览器断开或刷新后需重启控制器并重新授权。
 4. 更新时先折叠，待在途读取结束后变更工单，再输入 `renew 1 300`，核对新修订并输入 `confirm`，最后展开。可见时每次读取完成约 4 秒后复核，变更可能在下次复核前仍显示旧状态。检测到未授权修订即隐藏并撤销，此时须重新 grant 创建新会话。用 `revoke 1` 撤销，`quit` 关闭控制器及其子进程。
@@ -36,14 +36,12 @@ READ 和 RESULT 是侧栏请求与返回计数。首次列单、确认、绑定�
 
 ## 同一会话启用官方桥
 
-仅在上述隔离 Web 安装上操作。先关闭宿主，备份整个独立 HOME。保留日常安装与旧插件。可信引擎根的 node_modules 还需包含官方 @deepseek-ai/dsh-hooks-claude-code 0.3.0-rc.2 和相同版本的宿主依赖。使用本次配套构建的插件。控制器校验官方入口摘要和设置内容。不要把启动参数或设置交给聊天输入。
+仅在上述隔离 Web 安装上操作。先关闭宿主，备份整个独立 HOME。保留日常安装与旧插件。可信配套包根的 node_modules 还需包含官方 @deepseek-ai/dsh-hooks-claude-code 0.3.0-rc.2 和相同版本的宿主依赖。使用本次配套构建的插件。控制器校验官方入口摘要和设置内容。不要把启动参数或设置交给聊天输入。
 
-在可信引擎根配置当前隔离 HOME。以下命令使用已安装的引擎启动器和上文的空白或已确认欢迎页的 Web profile。其他自定义配置应原样保留，另用干净的副本。
+在可信配套包根配置当前隔离 HOME。以下命令使用已安装的引擎启动器和上文的空白或已确认欢迎页的 Web profile。其他自定义配置应原样保留，另用干净的副本。
 
 ```sh
-node --input-type=module -e '
-import { maintainWebBridge } from "./packages/core/src/dsh-hooks.js"
-console.log(maintainWebBridge("install", process.env.HOME, process.cwd()+"/node_modules"))'
+node scripts/dsh-maintain.mjs install
 ```
 
 回到已登记项目的根目录，在专用终端以 EINZBERN_DSH_WEB=combined 启动上述控制器。每次重启均需重新授权和配对。官方桥只处理该宿主加载的事件，进程外代理另行配置。插件在此模式不注册召回、导航和旧诊断处理器。开启前核对设备的导航选择，变更后先恢复旧配置再重新生成。
@@ -51,4 +49,4 @@ console.log(maintainWebBridge("install", process.env.HOME, process.cwd()+"/node_
 - 在隔离 web 目录创建空文件 einzbern-bridge.off 即暂停向引擎送达，删除后恢复。官方事件仍可出现，历史对话保留已送达的文字。用新请求、引擎日志和模型输入的增量核实。
 - 收起右栏停止新增读取。终端输入 sidebar off 撤销本次侧栏授权，聊天和官方桥继续运行。重新授权需重启。
 - 退出后将上例 install 改为 remove 恢复原补丁，取消组合环境变量。若文件被其他工具修改则拒绝覆盖，保留现场并核对原备份。未启用组合模式的原侧栏入口保持不变。
-- 隔离试验可在生成和撤销时传入第四个参数指定本机模型端口，同时设置 EINZBERN_DSH_LOCAL_PORT 为相同值。仅在受控、无敏感数据的独立 HOME 使用，模型请求会发往本机对应端口。请勿在日常环境设置。
+- 隔离试验可在安装、启动和撤销时设置 EINZBERN_DSH_LOCAL_PORT 为相同的本机模型端口（1024–65535）。仅在受控、无敏感数据的独立 HOME 使用，模型请求会发往本机对应端口。请勿在日常环境设置。

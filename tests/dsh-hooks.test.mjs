@@ -97,7 +97,7 @@ test("dedicated web profile has one official bridge and a local stop switch", po
 
 test("web maintenance preserves originals and refuses unrelated edits", posix, async t => {
   const { maintainWebBridge } = await import("../packages/core/src/dsh-hooks.ts");
-  const { readFileSync, existsSync } = await import("node:fs");
+  const { readFileSync, existsSync, symlinkSync, unlinkSync } = await import("node:fs");
   const { deviceHome: home } = fixture(t);
   const profile = join(home, ".dsh/profiles/web");
   const patch = join(profile, "cordis.patch.yml");
@@ -108,6 +108,10 @@ test("web maintenance preserves originals and refuses unrelated edits", posix, a
   writeFileSync(join(home, "@deepseek-ai/dsh-hooks-claude-code/lib/index.js"), "");
   const change = action => maintainWebBridge(action, home, home);
   writeFileSync(patch, "[]\r\n");
+  symlinkSync(join(profile, "missing"), join(profile, "einzbern-hooks.json"));
+  assert.throws(() => change("install"), /clean dedicated/);
+  assert.equal(existsSync(join(profile, "einzbern-original.patch")), false);
+  unlinkSync(join(profile, "einzbern-hooks.json"));
   assert.equal(change("install"), "installed");
   const installed = readFileSync(patch);
   assert.equal(change("install"), "unchanged");
@@ -121,4 +125,40 @@ test("web maintenance preserves originals and refuses unrelated edits", posix, a
   assert.equal(readFileSync(patch, "utf8"), "[]\r\n");
   assert.equal(existsSync(settings), false);
   assert.equal(change("remove"), "unchanged");
+});
+
+test("Web engine preflight follows current and checks the selected CLI and hook before use", posix, async t => {
+  const { verifyWebEngine } = await import("../packages/core/src/dsh-hooks.ts");
+  const { deviceHome: home } = fixture(t);
+  const modules = join(home, "node_modules");
+  const engine = join(home, ".einzbern/engine");
+  const version = "1.2.3";
+  const root = join(engine, version);
+  const current = join(engine, "current");
+  const entry = join(root, "scripts/einzbern-hook.mjs");
+  const cli = join(root, "scripts/einzbern.mjs");
+  const verify = () => verifyWebEngine(home, modules);
+  for (const dir of ["launchers", "scripts"]) mkdirSync(join(root, dir), { recursive: true });
+  for (const file of ["manifest.json", "package.json"]) writeFileSync(join(home, file), JSON.stringify({ version }));
+  const launcher = 'import { pathToFileURL } from "node:url"; export const hookEntryUrl = (dir, v) => pathToFileURL(dir + "/" + v + "/scripts/einzbern-hook.mjs").href;';
+  for (const file of [join(engine, "hook.mjs"), join(root, "launchers/hook.mjs")]) writeFileSync(file, launcher);
+  const select = v => writeFileSync(current, JSON.stringify({ schemaVersion: "einzbern.engine-current.v1", version: v }));
+  const install = v => writeFileSync(cli, 'console.log(JSON.stringify({ reasonCode: "ENGINE_LIST_READY", engineVersion: "' + v + '", current: { version: "1.2.3" } }))');
+  install(version);
+  const restore = () => writeFileSync(entry, "export function runHookEvent() { throw Error(); }");
+  restore();
+  assert.throws(verify);
+  select("2.0.0");
+  assert.throws(verify);
+  select(version);
+  verify();
+  install("2.0.0");
+  assert.throws(verify);
+  install(version);
+  rmSync(entry);
+  assert.throws(verify);
+  writeFileSync(entry, "export const other = true;");
+  assert.throws(verify);
+  restore();
+  verify();
 });

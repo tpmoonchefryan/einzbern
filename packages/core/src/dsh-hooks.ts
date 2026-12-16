@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 
@@ -137,7 +141,7 @@ export function maintainWebBridge(
   const web = webBridge(join(home, ".einzbern"), profile, official, port);
   const encode = (value: unknown): string => JSON.stringify(value, null, 2) + "\n";
   const read = (file: string): string => {
-    if (realpathSync(file) !== file) throw new Error("Expected an isolated regular profile path");
+    if (!regular(file)) throw new Error("Expected an isolated regular profile path");
     return readFileSync(file, "utf8");
   };
   const old = read(path);
@@ -148,7 +152,7 @@ export function maintainWebBridge(
     put(path + ".einzbern-new", value);
     renameSync(path + ".einzbern-new", path);
   };
-  if (existsSync(backup)) {
+  if (present(backup)) {
     const original = read(backup);
     if (!known(original) || read(web.configPath) !== encode(web.settings) ||
         (old !== base && old !== acceptedWebPatch(cli, base))) throw new Error("Web profile changed. Preserve both copies for review.");
@@ -158,7 +162,7 @@ export function maintainWebBridge(
     unlinkSync(backup);
     return "removed";
   }
-  if (!known(old) || existsSync(web.configPath)) throw new Error("Use a clean dedicated web profile");
+  if (!known(old) || present(web.configPath)) throw new Error("Use a clean dedicated web profile");
   if (action === "remove") return "unchanged";
   const next = old.trim() === webWelcome ? acceptedWebPatch(cli, base) : base;
   put(backup, old);
@@ -168,4 +172,143 @@ export function maintainWebBridge(
     catch (error) { unlinkSync(web.configPath); throw error; }
   } catch (error) { unlinkSync(backup); throw error; }
   return "installed";
+}
+
+function present(file: string): boolean {
+  return !!lstatSync(file, { throwIfNoEntry: false });
+}
+
+function regular(file: string): boolean {
+  const info = lstatSync(file);
+  return info.isFile() && info.nlink === 1 && realpathSync(file) === file;
+}
+
+function bytes(file: string): Buffer {
+  assert(regular(file));
+  const data = readFileSync(file);
+  assert(data.length > 0);
+  return data;
+}
+
+function digest(file: string): string {
+  return createHash("sha256").update(bytes(file)).digest("hex");
+}
+
+function metadata(file: string): Record<string, unknown> {
+  const data: unknown = JSON.parse(bytes(file).toString("utf8"));
+  assert(data && typeof data === "object" && !Array.isArray(data));
+  return data as Record<string, unknown>;
+}
+
+function verifyPlugin(modules: string, profile: string): void {
+  const plugin = "dsh-mana-orchestrate";
+  const lock = join(modules, "../plugin-lock.json");
+  const records = metadata(join(modules, "../manifest.json")).files;
+  assert(Array.isArray(records));
+  const entries = records.filter(entry => entry?.path === "plugin-lock.json");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].sha256, digest(lock));
+  const hashes = metadata(lock);
+  for (const root of [join(modules, plugin), join(profile, "node_modules", plugin)]) {
+    const pkg = metadata(join(root, "package.json"));
+    assert(pkg.name === plugin && pkg.version === "0.3.0");
+    for (const file of ["package.json", "lib/index.js", "lib/client.js", "cordis.patch.yml"]) {
+      assert.equal(digest(join(root, file)), hashes[file]);
+    }
+  }
+}
+
+// Only for a previously authenticated release in a dedicated HOME. Probe
+// without submitting an event or opening the user's registered libraries.
+export function verifyWebEngine(home: string, modules: string): void {
+  const device = join(home, ".einzbern");
+  const engine = join(device, "engine");
+  const version = metadata(join(modules, "../manifest.json")).version;
+  assert(typeof version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version));
+  assert.equal(metadata(join(modules, "../package.json")).version, version);
+  const current = metadata(join(engine, "current"));
+  assert.equal(current.schemaVersion, "einzbern.engine-current.v1");
+  assert.equal(current.version, version);
+  const cwd = join(engine, version);
+  const launcher = join(engine, "hook.mjs");
+  assert.equal(digest(launcher), digest(join(cwd, "launchers/hook.mjs")));
+  const hook = join(cwd, "scripts/einzbern-hook.mjs");
+  const cli = join(cwd, "scripts/einzbern.mjs");
+  assert(regular(hook) && regular(cli));
+  const probe = (args: string[]) => execFileSync(process.execPath, args, {
+    cwd, env: { HOME: home, EINZBERN_HOME: device }, encoding: "utf8", timeout: 10000, stdio: "pipe",
+  });
+  const answer = JSON.parse(probe([cli, "engine-list"]));
+  assert.equal(answer.reasonCode, "ENGINE_LIST_READY");
+  assert.equal(answer.engineVersion, version);
+  assert.equal(answer.current?.version, version);
+  const check = `
+    const { hookEntryUrl } = await import(process.argv[1]);
+    const url = hookEntryUrl(process.argv[2], process.argv[3]);
+    if (url !== process.argv[4] || typeof (await import(url)).runHookEvent !== "function") process.exit(1);
+    console.log("ready");
+  `;
+  assert.equal(probe(["--input-type=module", "-e", check, pathToFileURL(launcher).href,
+    engine, version, pathToFileURL(hook).href]).trim(), "ready");
+}
+
+// The maintenance entry calls this before its first write. Removal remains
+// available after the sidebar has gone away, subject to the original byte checks.
+export function trustedWebHost(
+  home: string, modules: string, mode: "sidebar" | "combined" | "install", port?: number,
+): string {
+  let failure = "Expected Node 24.22.3 on POSIX and a dedicated absolute HOME";
+  try {
+    assert(process.version === "v24.22.3" && process.platform !== "win32");
+    assert(isAbsolute(home) && realpathSync(home) === home && home !== "/");
+    const host = (name: string, file: string, hash: string): string => {
+      const root = join(modules, name);
+      const pkg = metadata(join(root, "package.json"));
+      assert(pkg.name === name && pkg.version === "0.3.0-rc.2");
+      const path = join(root, file);
+      assert.equal(digest(path), hash);
+      return path;
+    };
+    failure = "unsupported DSH build";
+    const cli = host("@deepseek-ai/dsh", "lib/bin.js", "d35e3bd512c438ff509e4b0d0a39fc63d07076d340ea9d6a2a848c3a7c7e74ce");
+    assert.equal(digest(join(cli, "../bin-W6I3O0EG.js")), "2bd4d727edb90f1cd333a524685292ef1c7a874986bbd0543deb984e3d0d7002");
+    failure = "web profile rejected";
+    const profile = join(home, ".dsh/profiles/web");
+    const plugin = "dsh-mana-orchestrate";
+    assert.deepEqual(metadata(join(profile, "package.json")), {
+      name: "dsh-profile-web", private: true, dependencies: { [plugin]: "0.3.0" },
+      dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", plugin] } },
+    });
+    assert.equal(bytes(join(profile, "cordis.yml")).toString().replace(/^#[^\n]*$/gm, "").trim(), "[]");
+    const path = join(profile, "cordis.patch.yml");
+    const patch = bytes(path).toString();
+    const backup = join(profile, "einzbern-original.patch");
+    const clean = (text: string) => ["[]", webWelcome].includes(text.trim());
+    assert(!present(path + ".einzbern-new"));
+    failure = "sidebar plugin or lock mismatch";
+    verifyPlugin(modules, profile);
+    if (mode === "sidebar") {
+      failure = "expected a clean sidebar profile";
+      assert(clean(patch) && !present(backup) && !present(join(profile, "einzbern-hooks.json")));
+      return cli;
+    }
+    failure = "unsupported official bridge build";
+    const official = host("@deepseek-ai/dsh-hooks-claude-code", "lib/index.js", "027d2864a8f958d548d5af88a1fceeccb56af735a3356e426c6fa35d0c829a01");
+    const device = join(home, ".einzbern");
+    failure = "hook launcher or matching engine missing or invalid";
+    verifyWebEngine(home, modules);
+    failure = "official settings or web patch rejected";
+    const expected = webBridge(device, profile, official, port);
+    if (mode === "install" && !present(backup)) {
+      assert(clean(patch) && !present(expected.configPath));
+    } else {
+      assert(clean(bytes(backup).toString()));
+      assert.equal(bytes(expected.configPath).toString(), JSON.stringify(expected.settings, null, 2) + "\n");
+      const generated = JSON.stringify(expected.patch, null, 2) + "\n";
+      assert(patch === generated || patch === acceptedWebPatch(cli, generated));
+    }
+    return cli;
+  } catch {
+    throw new Error("DENIED: " + failure + ". Restore the trusted installation. See specs/dsh-install.md");
+  }
 }

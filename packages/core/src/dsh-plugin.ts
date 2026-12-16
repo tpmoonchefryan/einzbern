@@ -212,7 +212,7 @@ async function inspectProfile(root: string, name: string, input: DshPluginInput,
   if (!version) causes.push("DSH_PLUGIN_PACKAGE_UNREADABLE");
   // The diagnostic recognizes the historic shell and the launcher bundle. Neither
   // recognition nor a matching path establishes that DSH loaded a compatible plugin.
-  else if (version !== "0.1.0" && version !== "0.2.0") causes.push("DSH_PLUGIN_VERSION_UNVERIFIED");
+  else if (version !== "0.1.0" && version !== "0.2.0" && version !== "0.3.0") causes.push("DSH_PLUGIN_VERSION_UNVERIFIED");
   if (version && typeof requested === "string" && /^\d+\.\d+\.\d+$/u.test(requested) && requested !== version) {
     causes.push("DSH_PLUGIN_VERSION_MISMATCH");
   }

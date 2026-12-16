@@ -1778,6 +1778,7 @@
         ],
         "scope": "isolated DSH loopback verification",
         "consumer": [
+          "scripts/dsh-maintain.mjs",
           "packages/core/src/dsh-session-work.ts",
           "packages/core/src/dsh-hooks.ts webBridge"
         ],
