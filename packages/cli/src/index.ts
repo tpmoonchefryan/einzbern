@@ -896,6 +896,7 @@ function workDraft(
     kind,
     projectId,
     headings,
+    involvedProjectGuidance: "Keep the owning project separate. Check roles in project-list and verify each development target with project-context --reference. Choose coordination-only if the work needs no development target.",
     scopeTemplate,
     skeleton: scopeTemplate,
     template: scopeTemplate,
@@ -1325,6 +1326,8 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
   const workIds = listValue(values["work-id"]);
   const covered = libraryCoveredWork(state, workIds, values["project-id"], booleanValue(values.release, "release"));
   const results: Record<string, unknown>[] = [];
+  // Group only pre-execution refusals. Native results, including failed commands, stay per work item.
+  const targetIssues = new Map<string, { workIds: string[]; [field: string]: unknown }>();
   for (const workId of workIds) {
     const work = state.work.find(entry => entry.id === workId && !entry.tombstone);
     const relation = work === undefined ? null : involvedProjectsOf(work);
@@ -1344,7 +1347,25 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
         if (!readiness?.gates?.ready || typeof context.libraryPath !== "string") {
           // A missing or unavailable target has no readiness at all: its result says so (null), and
           // the other targets go on (INIT-053 U10).
-          results.push({ ...binding, ok: false, status: context.status, reasonCode: "PROJECT_GATE_CONFIGURATION_UNAVAILABLE", readiness: readiness ?? null }); continue;
+          const reasonCode = "PROJECT_GATE_CONFIGURATION_UNAVAILABLE";
+          results.push({ ...binding, ok: false, status: context.status, reasonCode, readiness: readiness ?? null });
+          const missing = readiness?.gates?.missing ?? [];
+          const role = context.role ?? (context.chain as { role?: string } | undefined)?.role ?? null;
+          const reason = context.reason === "coordination-is-not-development" || context.reason === "chain-role-unclassified"
+            ? context.reason : missing.includes("gate.declarations") ? "gate.declarations" : context.status;
+          const key = canonicalJson([reference, role, context.status, context.reason ?? null, missing]);
+          let issue = targetIssues.get(key);
+          if (!issue) {
+            issue = {
+              reference, name: context.name ?? null, role, status: context.status, reasonCode, reason, workIds: [],
+              remedy: context.remedy ?? (reason === "gate.declarations"
+                ? "Review the project's enabled gate declarations."
+                : "Check the registered project and its availability with project-context --reference."),
+            };
+            targetIssues.set(key, issue);
+          }
+          issue.workIds.push(workId);
+          continue;
         }
         const target = await effectiveProjectState(await validateWorkspace(context.libraryPath), reference.projectId);
         if (target.metadata.workspaceId !== reference.libraryId || target.version !== context.version) throw new Error("target identity or configuration changed; resolve again");
@@ -1386,6 +1407,7 @@ async function workGateTargets(state: Awaited<ReturnType<typeof materializeWorks
   return {
     reasonCode: execute ? "GATES_RUN_COMPLETED" : "GATES_PLAN_READY", workspaceId: state.metadata.workspaceId, version: state.version,
     ok: results.every(result => result.ok === true) && library.every(result => result.ok === true), targets: results,
+    ...(targetIssues.size ? { targetIssues: [...targetIssues.values()] } : {}),
     ...(library.length === 0 ? {} : { library }),
   };
 }
@@ -3898,7 +3920,8 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const { diagnoseLegacySharedPaths } = await import("../../core/src/configuration-projections.js");
     io.write(canonicalJson({ ...catalog, reasonCode: "SETTINGS_CATALOG_READY", chain, projectId: state.configurationProjectId,
       ...(reading.commonDefault === null ? {} : { commonDefault: reading.commonDefault as unknown as JsonValue }),
-      projects: state.projects.filter(entry => !entry.tombstone).map(entry => ({ id: entry.id, externalKey: entry.externalKey, name: entry.name, parentProjectId: entry.parentProjectId ?? null })),
+      projects: state.projects.filter(entry => !entry.tombstone).map(entry => ({ id: entry.id, externalKey: entry.externalKey, name: entry.name,
+        parentProjectId: entry.parentProjectId ?? null, role: chainIdentity(declarationState, entry.id)?.role ?? null })),
       design: chain?.role === "coordination" ? null : designConfiguration(state),
       modelPolicy,
       recallScoring: { ...RECALL_FIELD_WEIGHTS, body: recallMetadataOnly(declarationState.settings) ? null : RECALL_FIELD_WEIGHTS.body },
@@ -4798,7 +4821,9 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
     const values = parseArguments(rest, ["workspace", "limit", "offset"]);
     required(values, ["workspace"]);
     const state = await validateWorkspace(values.workspace ?? "");
-    const records = state.projects.filter((entry) => !entry.tombstone).map(projectSummary);
+    const records = state.projects.filter((entry) => !entry.tombstone).map(entry => ({
+      ...projectSummary(entry), role: chainIdentity(state, entry.id)?.role ?? null,
+    }));
     io.write(canonicalJson(paginate(state, "project", records, values)));
     return;
   }

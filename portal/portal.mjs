@@ -205,7 +205,9 @@ async function readLibraryCatalog() {
     const [projects, identity] = await Promise.all([cliResult(["project-list", "--workspace", entry.libraryPath]), cliResult(["chain-identity", "--workspace", entry.libraryPath])]);
     if (projects.ok && projects.body.workspaceId !== entry.libraryId) throw startupError("PORTAL_LIBRARY_IDENTITY_MISMATCH", { expected: entry.libraryId, actual: projects.body.workspaceId }, "registered location holds a different library");
     const project = projects.body?.records?.find(project => project.id === entry.projectId);
-    return { ...entry, name: project?.name ?? null, chain: identity.ok ? identity.body.identity : null };
+    // Work targets use the project's effective role. The library switcher still needs the library identity.
+    return { ...entry, name: project?.name ?? null, chain: identity.ok ? identity.body.identity : null,
+      targetRole: project?.role ?? null };
   }));
 }
 
@@ -1845,9 +1847,22 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     if (request.method === "GET" && pathname === "/api/project-targets") {
       // A target carries the project's own name or null, never an English stand-in: the page names an
       // unnamed project in the reader's language (TCRN-CROSS-INIT-053 R45 U14).
-      const { entries } = await refreshLibraryCatalog();
-      const targets = [...new Map(entries.filter(entry => entry.projectId && entry.chain?.role === "project").map(entry => [JSON.stringify([entry.libraryId, entry.projectId]), { libraryId: entry.libraryId, projectId: entry.projectId, name: entry.name ?? null }])).values()];
-      send(response, 200, { targets }); return;
+      const { entries, current, status } = await refreshLibraryCatalog();
+      if (!current || !status.ok) { send(response, 409, { ok: false, reasonCode: status.reasonCode }); return; }
+      const choices = new Map();
+      for (const { libraryId, projectId, name, targetRole, libraryPath } of entries) {
+        if (!projectId) continue;
+        const key = JSON.stringify([libraryId, projectId]);
+        const previous = choices.get(key);
+        const role = previous && (previous.libraryPath !== libraryPath || previous.role !== targetRole) ? null : targetRole;
+        choices.set(key, { libraryPath, role, target: { libraryId, projectId, name: name ?? null } });
+      }
+      const targets = [], excluded = [];
+      for (const { role, target } of choices.values()) {
+        if (role === "project") targets.push(target);
+        else excluded.push({ ...target, role });
+      }
+      send(response, 200, { targets, excluded }); return;
     }
     // INIT068: these are transport adapters, not a second content/template authority.
     if (request.method === "GET" && pathname === "/api/work/draft") {
@@ -1873,6 +1888,7 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         ? ["work-annotate", ...common, "--id", String(body.id), "--expected-revision", String(body.revision), "--content", JSON.stringify(body.content)]
         : ["work-create", ...common, "--project-id", String(body.projectId ?? ""), "--kind", String(body.kind ?? ""),
           "--external-key", String(body.externalKey ?? ""), "--title", String(body.title ?? ""),
+          ...(body.involvedProjects === undefined ? [] : ["--involved-projects", JSON.stringify(body.involvedProjects)]),
           ...(body.parentId ? ["--parent-id", String(body.parentId)] : []), ...(body.templateReceipt ? ["--template-receipt", JSON.stringify(body.templateReceipt)] : []), "--content", JSON.stringify(body.content)],
         {}, { ...selected, configurationProjectId: null });
       send(response, result.ok ? 200 : 409, { ...result.body, ok: result.ok }); return;

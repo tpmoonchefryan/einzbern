@@ -328,7 +328,8 @@ test("INIT068: native content saves with admitted binding, reads back canonicall
   const { child, url } = await startPortal(fixture);
   t.after(async () => { if (child.exitCode === null) { const exited = new Promise(resolve => child.once("exit", resolve)); child.kill(); await exited; } await rm(fixture.base, { recursive: true, force: true }); });
   const { boot } = await readBoot(url);
-  const create = { projectId: fixture.projectId, kind: "Initiative", externalKey: "INIT068-WRITE-INIT", title: "Canonical content", content: draft.content };
+  const involvedProjects = { state: "coordination-only", targets: [] };
+  const create = { projectId: fixture.projectId, kind: "Initiative", externalKey: "INIT068-WRITE-INIT", title: "Canonical content", content: draft.content, involvedProjects };
   const refused = (await request(url, "/api/work/content", writeOptions(boot.token, "POST", create))).body;
   assert.equal(refused.ok, false);
   assert.equal(refused.reasonCode, "WORK_CONTENT_TEMPLATE_REQUIRED", "a suggested template is not admission or opt-in");
@@ -336,6 +337,7 @@ test("INIT068: native content saves with admitted binding, reads back canonicall
   assert.equal(saved.ok, true);
   const shown = (await request(url, `/api/work/content?id=${saved.record.id}`, readOptions(boot.token))).body;
   assert.deepEqual(shown.content, draft.content);
+  assert.deepEqual(shown.record.involvedProjects, involvedProjects);
   assert.equal(shown.content.completion, undefined);
   assert.ok(shown.workContent.records[0].missing.includes("goal"), "planned drafts keep visible missing content");
   const content = { ...draft.content, body: "自由正文 — no imposed headings" };

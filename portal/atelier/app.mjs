@@ -95,7 +95,7 @@ function useShellSearch(api, version, scope, t, scopeReady) {
       .map((id) => ({ id, title: t(id), href: routeHref(id) }));
     if (value.trim() !== query.trim() || settled !== query.trim()) return pages;
     return [...pages,
-      ...build("work", rowsOf(work.data?.records).filter((item) => inScope(item, scope)), "title"),
+      ...build("work", rowsOf(work.data?.records).filter((item) => inScope(item, scope, work.data.workspaceId)), "title"),
       ...build("minutes", rowsOf(minutes.data?.records), "title", false),
       ...build("knowledge", rowsOf(knowledge.data?.records).filter((item) => inKnowledgeScope(item, scope)), "subject")];
   };
@@ -146,7 +146,7 @@ function ProjectSwitch({ ctx }) {
           return h(Button, { key: id ?? "all", variant: "quiet", className: "atelier-project-option", onClick: () => select(id),
             "aria-current": id === project ? "true" : undefined },
           h("span", null, label),
-          hasRole && h("span", { className: "atelier-project-role" }, role ? t(role) : t("roleUndeclared")));
+          hasRole && h("span", { className: "atelier-project-role" }, t(role === "project" ? "developmentProject" : role || "roleUndeclared")));
         }) : h(Empty, { t, note: null }),
         h(Button, { variant: "quiet", onClick: () => { changeOpen(false); ctx.open("projects"); } }, t("manageProjects")))));
 }

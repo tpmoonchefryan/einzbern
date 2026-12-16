@@ -13,6 +13,55 @@ import { applyEngineModelPolicySet } from "../dist/build/packages/core/src/engin
 const at = "2026-10-08T09:00:00Z";
 const cli = async args => { let output = ""; await runCli(args, { write: text => { output += text; } }); return JSON.parse(output); };
 
+test("project roles and grouped gate diagnostics preserve each work item's refusal", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "work-target-roles-")));
+  const previous = process.env.EINZBERN_HOME;
+  process.env.EINZBERN_HOME = join(root, "device");
+  t.after(async () => { process.env.EINZBERN_HOME = previous; await rm(root, { recursive: true, force: true }); });
+  usePrivateHeavySlots(t, heavyLockDirectoryUnder(root));
+  const path = join(root, "library");
+  const { metadata: { workspaceId: libraryId } } = await initializeLibrary({ root: path, createdAt: at });
+  await declareChainIdentity(path, { role: "shared", coordinationLibraryId: libraryId }, { occurredAt: at });
+  const targets = [];
+  for (const role of ["shared", "project", "coordination"]) {
+    const state = await createProject(path, { externalKey: role, name: "Equal name", occurredAt: at });
+    const projectId = state.projects.find(p => !targets.some(target => target.projectId === p.id)).id;
+    if (role !== "shared") await setConfigRecord(path, { collection: "chain", key: "identity", projectId,
+      value: { role, coordinationLibraryId: libraryId }, occurredAt: at });
+    const repo = join(root, role);
+    await mkdir(repo);
+    await registerLibrary({ projectPath: repo, libraryPath: path, projectId, registeredAt: at });
+    targets.push({ libraryId, projectId });
+  }
+  const projectId = targets[2].projectId;
+  const listed = await cli(["project-list", "--workspace", path]);
+  const catalog = await cli(["settings-catalog", "--workspace", path, "--project-id", projectId]);
+  for (const projects of [listed.records, catalog.projects]) {
+    assert.deepEqual(targets.map(ref => projects.find(p => p.id === ref.projectId).role), ["shared", "project", "coordination"]);
+  }
+  const preview = await cli(["project-context", "--reference", JSON.stringify(targets[0])]);
+  assert.deepEqual([preview.role, preview.reason], ["shared", "coordination-is-not-development"]);
+  assert.match(preview.remedy, /development project/u);
+  let state;
+  for (let i = 0; i < 8; i++) {
+    state = await createWork(path, { projectId, externalKey: "ITEM-" + i, kind: "Initiative", parentId: null,
+      involvedProjects: { state: "selected", targets: i ? targets.slice(0, 1) : targets }, occurredAt: at });
+  }
+  const ids = state.work.map(w => w.id);
+  const args = ["--workspace", path, "--work-id", ids.join(","), "--release", "true"];
+  for (const result of [await cli(["gates-plan", ...args]), await cli(["gates-run", ...args, "--at", at])]) {
+    assert.equal(result.ok, false);
+    assert.equal(result.targets.length, 10);
+    assert.ok(result.targets.every(row => !row.ok && row.reasonCode === "PROJECT_GATE_CONFIGURATION_UNAVAILABLE" && !row.run));
+    assert.equal(result.targetIssues.length, 3);
+    const byRole = new Map(result.targetIssues.map(issue => [issue.role, issue]));
+    assert.deepEqual(byRole.get("shared").workIds.toSorted(), ids.toSorted());
+    assert.equal(byRole.get("shared").reason, "coordination-is-not-development");
+    assert.equal(byRole.get("coordination").workIds.length, 1);
+    assert.equal(byRole.get("project").reason, "gate.declarations");
+  }
+});
+
 test("existing gates consumers execute independent roots from a Cross Project work reference and retain per-target refusal", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "involved-consumers-")));
   const previous = process.env.EINZBERN_HOME;

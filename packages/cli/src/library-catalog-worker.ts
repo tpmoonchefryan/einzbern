@@ -14,7 +14,7 @@ type CatalogLibrary = {
 type CatalogBody = {
   ok?: boolean;
   entries?: CatalogLibrary[];
-  records?: { id: unknown; name?: unknown }[];
+  records?: { id: unknown; name?: unknown; role?: unknown }[];
   workspaceId?: unknown;
   libraryId?: unknown;
   identity?: unknown;
@@ -88,7 +88,8 @@ export async function runLibraryCatalogWorker(): Promise<void> {
         const [projects, identity] = await Promise.all([read(entry, "project-list"), read(entry, "chain-identity")]);
         if (projects.ok && projects.body.workspaceId !== entry.libraryId) throw startupError("PORTAL_LIBRARY_IDENTITY_MISMATCH", { expected: entry.libraryId, actual: projects.body.workspaceId }, "registered location holds a different library");
         const project = projects.body?.records?.find(project => project.id === entry.projectId);
-        return { ...entry, name: project?.name ?? null, chain: identity.ok ? identity.body.identity : null };
+        return { ...entry, name: project?.name ?? null, chain: identity.ok ? identity.body.identity : null,
+          targetRole: project?.role ?? null };
       }));
     }
     process.stdout.write(JSON.stringify({ ok: true, entries: await readLibraryCatalog() }));

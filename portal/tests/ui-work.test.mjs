@@ -5,7 +5,22 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { appendHistoricalGateCreate } from "../../tests/helpers/workspace-fixture.mjs";
-import { CLI, TEST_ACTOR, cli, execFileAsync, readBoot, readOptions, request, browserResources, browserScratch, launchBrowser, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
+import { CLI, TEST_ACTOR, asDevice, cli, execFileAsync, readBoot, readOptions, request, browserResources, browserScratch, launchBrowser, startPortal, test, writeFile, writeOptions } from "./portal-support.mjs";
+
+test("involved projects respect stable library identity, legacy lists and parent scope", async () => {
+  const { inScope, projectChoices } = await import("../atelier/views-memory.mjs");
+  const a = { libraryId: "one", projectId: "app" };
+  const b = { libraryId: "two", projectId: "app" };
+  const record = { projectId: "owner", involvedProjects: { state: "selected", targets: [a] } };
+  assert.ok(inScope(record, "owner", "one"));
+  assert.ok(inScope(record, "app", "one"));
+  assert.equal(inScope(record, "app", "two"), false);
+  assert.ok(inScope({ involvedProjects: ["app"] }, "app", "one"));
+  const catalog = { targets: [a, b] };
+  assert.deepEqual(projectChoices(catalog, record.involvedProjects, []), [a]);
+  assert.deepEqual(projectChoices(catalog, { state: "coordination-only" }, []), []);
+  assert.deepEqual(projectChoices({ targets: [a] }, null, [b]), [a, { ...b, unavailable: true }]);
+});
 
 test("STORY-763: accepted work stays unfinished until closure is read back", async () => {
   const { WorkDot } = await import("../atelier/ui.mjs");
@@ -42,6 +57,65 @@ async function loadChromium() {
 
 const chromium = await loadChromium();
 const EVIDENCE_DIRECTORY = process.env.TCRN_GATE_CONSISTENCY_EVIDENCE_DIR ?? null;
+
+test("Atelier keeps shared references visible and saves an explicit development target only on confirmation", {
+  skip: chromium ? false : "Playwright is not installed",
+}, async t => {
+  const fixture = await browserScratch(t, "involved-picker-", "OWNER");
+  const { workspace, deviceEnv, projectId, second } = fixture;
+  const { declareChainIdentity } = await import("../../dist/build/packages/core/src/index.js");
+  const libraryId = (await cli(["status", "--workspace", workspace], deviceEnv)).workspaceId;
+  const secondId = (await cli(["status", "--workspace", second.library], deviceEnv)).workspaceId;
+  const at = "2026-12-03T10:00:00Z";
+  await asDevice(fixture, async () => {
+    await declareChainIdentity(workspace, { role: "shared", coordinationLibraryId: libraryId }, { occurredAt: at });
+    await declareChainIdentity(second.library, { role: "project", coordinationLibraryId: libraryId }, { occurredAt: at });
+  });
+  const original = { state: "selected", targets: [{ libraryId, projectId }] };
+  const create = externalKey => cli(["work-create", "--workspace", workspace, "--project-id", projectId, "--actor", TEST_ACTOR,
+    "--at", at, "--external-key", externalKey, "--title", externalKey, "--kind", "Initiative", "--involved-projects", JSON.stringify(original)], deviceEnv);
+  const { record } = await create("PICKER-A");
+  await create("PICKER-B");
+  const { url } = await startPortal(fixture);
+  const browser = await launchBrowser(t, chromium, { headless: true,
+    ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
+  const page = await browser.newPage({ locale: "en-US" });
+  const writes = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/api/work/involved-projects") && request.method() === "POST") writes.push(request.postDataJSON());
+  });
+  await page.goto(url + "#/work/" + record.id);
+  await page.getByText(/Shared · Independent checks require/).waitFor();
+  await page.getByText(/Work items referencing this project · 2/).click();
+  await page.getByText(/PICKER-A · PICKER-B|PICKER-B · PICKER-A/).waitFor();
+  const edit = page.getByRole("button", { name: "Edit", exact: true });
+  await edit.click();
+  const dialog = page.getByRole("dialog");
+  const shared = dialog.getByRole("checkbox", { name: new RegExp(projectId) });
+  const development = dialog.getByRole("checkbox", { name: /OWNER-SECOND/ });
+  await development.waitFor();
+  assert.equal(await shared.isChecked(), true);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(writes.length, 0);
+  await edit.click();
+  await shared.waitFor();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(writes.length, 0, "confirming an unchanged selection does not revise the work item");
+  await edit.click();
+  await shared.click();
+  await dialog.getByText("Select at least one project.").waitFor();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  assert.equal(writes.length, 0, "a missing selection never removes the saved reference");
+  await development.click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await page.getByText(/No checks are enabled for this project/).waitFor();
+  const involvedProjects = { state: "selected", targets: [{ libraryId: secondId, projectId: second.projectId }] };
+  assert.deepEqual(writes, [{ id: record.id, revision: record.revision, involvedProjects }]);
+  const updated = await cli(["work-show", "--workspace", workspace, "--id", record.id], deviceEnv);
+  assert.deepEqual(updated.record.involvedProjects, involvedProjects);
+  assert.equal(updated.record.projectId, projectId);
+});
 
 test("INIT068: the rebuilt Work page shows the engine's opening guidance without enabling the policy", {
   skip: chromium ? false : "Playwright is not installed; run with TCRN_PLAYWRIGHT_MODULE from the host acceptance tools.",

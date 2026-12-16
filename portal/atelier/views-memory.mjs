@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ClipboardCopyButton, useEffect, useState } from "./ds/react.mjs";
+import { Checkbox, ClipboardCopyButton, useEffect, useState } from "./ds/react.mjs";
 import { queryPath } from "./api.mjs";
 import {
   h, Button, Badge, Input, Icon, InlineAlert, Tabs, Code, TextOrJson, Dot, WorkDot, Facts,
@@ -227,7 +227,7 @@ export function Overview({ ctx, primary }) {
         h(Button, { size: "sm", variant: "secondary",
           onClick: () => primary.error.reasonCode === "PORTAL_CONFIGURATION_TARGET_CHANGED" ? location.reload() : refresh() }, t("retry")),
         h(Button, { size: "sm", variant: "quiet", onClick: () => open("projects") }, t("manageProjects")))));
-  const statuses = rowsOf(work.data?.records).filter((item) => inScope(item, library?.configurationProjectId));
+  const statuses = rowsOf(work.data?.records).filter((item) => inScope(item, library?.configurationProjectId, work.data.workspaceId));
   const decide = (proposal, action) => ctx.ask({
     title: t(action), confirm: t(action), message: proposal.title ?? proposal.target,
     request: action, danger: action === "reject", className: "atelier-proposal-dialog",
@@ -313,8 +313,115 @@ export function Overview({ ctx, primary }) {
         h(Button, { size: "sm", variant: "quiet", onClick: () => open("rules") }, t("viewRules")))));
 }
 
-export function inScope(record, id) {
-  return !id || record.projectId === id || rowsOf(record.involvedProjects).some((member) => member === id || member?.projectId === id);
+function references(record) {
+  const relation = record?.involvedProjects;
+  return rowsOf(relation?.targets ?? relation);
+}
+
+export function inScope(record, id, libraryId) {
+  return !id || record.projectId === id || references(record).some((member) => member === id
+    || (member?.projectId === id && (!member.libraryId || member.libraryId === libraryId)));
+}
+
+const targetKey = (target) => JSON.stringify([target.libraryId, target.projectId ?? target]);
+const referenceOf = ({ libraryId, projectId }) => ({ libraryId, projectId });
+
+// A saved target may have disappeared from the catalog. Keep it visible until explicitly removed.
+export function projectChoices(catalog, parent, selected) {
+  const allowed = parent?.state === "selected" ? new Set(parent.targets.map(targetKey)) : null;
+  const options = new Map();
+  for (const item of rowsOf(catalog.targets)) {
+    if (parent?.state !== "coordination-only" && (!allowed || allowed.has(targetKey(item)))) options.set(targetKey(item), item);
+  }
+  for (const item of selected) {
+    const key = targetKey(item);
+    if (!options.has(key)) {
+      const excluded = rowsOf(catalog.excluded).find((entry) => targetKey(entry) === key);
+      options.set(key, { ...excluded, ...item, unavailable: true });
+    }
+  }
+  return [...options.values()];
+}
+
+function ProjectFields({ ctx, initial, parent }) {
+  const { api, version, t } = ctx;
+  const [mode, setMode] = useState(initial?.state ?? "undecided");
+  const [selected, setSelected] = useState(rowsOf(initial?.targets));
+  const choosing = mode === "selected";
+  const catalog = useRead(api, choosing ? "/api/project-targets" : null, version);
+  const valid = !choosing || (catalog.data && selected.length > 0);
+  const choices = [["undecided", t("projectUndecided")], ["coordination-only", t("coordinationOnly")]];
+  if (parent?.state !== "coordination-only" || initial?.state === "selected") choices.push(["selected", t("selectDevelopment")]);
+  return h("div", { className: "atelier-field" },
+    h(Options, { label: t("involvedProjects"), value: mode, onChange: setMode, choices }),
+    h("span", { className: "atelier-field-hint" }, t("projectTargetHint")),
+    !choosing && initial?.state === "selected" && h(InlineAlert, { tone: "warning" }, t("clearProjectLinks")),
+    valid && h("input", { type: "hidden", name: "involvedProjects", value: JSON.stringify({ state: mode, targets: choosing ? selected : [] }), readOnly: true }),
+    choosing && h(ReadState, { result: catalog, t }, (data) => {
+      const options = projectChoices(data, parent, initial?.targets ?? []);
+      return h("div", { className: "atelier-field" },
+        options.map((item) => {
+          const key = targetKey(item);
+          const checked = selected.some((ref) => targetKey(ref) === key);
+          const role = item.unavailable ? [t(item.role || "unavailableData"), t("savedReference")].join(" · ") : t("developmentProject");
+          return h("div", { key },
+            h("label", { className: "atelier-actions" },
+              h(Checkbox, { checked, "aria-label": [item.name, role, item.libraryId, item.projectId].filter(Boolean).join(" · "),
+                onChange: () => setSelected(checked ? selected.filter((ref) => targetKey(ref) !== key) : [...selected, referenceOf(item)]) }),
+              h("span", null, item.name ?? item.projectId), h("span", { className: "atelier-muted" }, role)),
+            h("details", { className: "atelier-muted" }, h("summary", null, t("detail")),
+              h(Code, null, item.libraryId), h("br"), h(Code, null, item.projectId)));
+        }),
+        !selected.length && h(InlineAlert, { tone: "warning" }, t(options.length ? "chooseTarget" : "noDevelopmentTargets")),
+        rowsOf(data.excluded).length > 0 && h("details", null, h("summary", null, t("excludedTargets")),
+          h("p", null, t("checkTargetRole")),
+          data.excluded.map((item) => h("div", { key: targetKey(item) },
+            [item.name, t(item.role || "unavailableData"), item.libraryId, item.projectId].filter(Boolean).join(" · ")))));
+    }));
+}
+
+function selectionFrom(form) {
+  const selection = form.get("involvedProjects");
+  return selection ? JSON.parse(selection) : null;
+}
+
+function WorkProjects({ ctx, record, records, data, projectName, disabled }) {
+  const { t, ask, save } = ctx;
+  const relation = data.projectContexts?.involvedProjects ?? record.involvedProjects;
+  const contexts = rowsOf(data.projectContexts?.contexts);
+  const parent = records.get(record.parentId)?.involvedProjects;
+  const edit = (event) => ask({
+    title: t("involvedProjects"), message: record.title,
+    beforeFields: h(ProjectFields, { ctx, initial: relation, parent }),
+    submit: (form) => {
+      const involvedProjects = selectionFrom(form);
+      if (!involvedProjects) return false;
+      const saved = new Set(relation.targets.map(targetKey));
+      if (relation.state === involvedProjects.state && saved.size === involvedProjects.targets.length
+        && involvedProjects.targets.every((item) => saved.has(targetKey(item)))) return true;
+      return save("/api/work/involved-projects", { id: record.id, revision: record.revision, involvedProjects });
+    },
+  }, event.currentTarget);
+  const editable = !["done", "cancelled"].includes(record.status) && relation?.state;
+  return h(Section, { title: t("involvedProjects"),
+    aside: editable && h(Button, { size: "sm", variant: "quiet", onClick: edit,
+      disabled: disabled || data.record?.revision !== record.revision, disabledReason: t("loading") }, t("edit")) },
+  !references(record).length && h("span", { className: "atelier-muted" },
+    t(relation?.state === "coordination-only" ? "coordinationOnly" : "projectUndecided")),
+  references(record).map((item) => {
+    const key = targetKey(item);
+    const context = contexts.find((entry) => entry.reference && targetKey(entry.reference) === key);
+    const roleProblem = context?.reason === "coordination-is-not-development" || context?.reason === "chain-role-unclassified";
+    const problem = roleProblem ? "checkTargetRole" : context?.readiness?.gates?.ready === false ? "missingTargetGates"
+      : context && !context.readiness ? "checkTargetRegistration" : null;
+    const related = problem && [...records.values()].filter((other) => references(other).some((ref) => targetKey(ref) === key));
+    return h("div", { key }, h("strong", null, context?.name ?? projectName(item)),
+      problem && h(InlineAlert, { tone: "warning" }, h("div", null,
+        context.role && t(context.role) + " · ", t(problem),
+        h("details", null, h("summary", null, t("targetReferences", { count: related.length })),
+          h(Code, null, [item.libraryId, item.projectId, context.readiness?.gates?.missing?.join(", ") || context.reason || context.status].join(" · ")),
+          h("p", null, related.map((work) => work.externalKey ?? work.id).join(" · "))))));
+  }));
 }
 
 export const differentStatus = {
@@ -367,14 +474,18 @@ function WorkDraft({ ctx, projectId, records, close }) {
 
   const save = (draft, trigger) => ctx.ask({
     title: t("workDraft"),
+    afterFields: h(ProjectFields, { ctx, parent: parents.find((item) => item.id === parentId)?.involvedProjects }),
     fields: [
       { name: "externalKey", label: t("workDraftExternalKey"), required: true },
       { name: "title", label: t("title"), required: true },
       { name: "content", label: t("content"), type: "textarea", rows: 10, required: true, value: JSON.stringify(draft.content, null, 2) },
     ],
     submit: async (form) => {
+      const involvedProjects = selectionFrom(form);
+      if (!involvedProjects) return false;
       const result = await ctx.save("/api/work/content", {
         projectId, kind, parentId, externalKey: form.get("externalKey").trim(), title: form.get("title").trim(),
+        ...(involvedProjects.state === "undecided" ? {} : { involvedProjects }),
         content: JSON.parse(form.get("content")),
       });
       if (result?.record?.id) ctx.open("work", result.record.id);
@@ -449,7 +560,8 @@ export function Work({ ctx, primary }) {
     return next;
   });
   const all = rowsOf(workData?.records);
-  const scoped = all.filter((record) => inScope(record, library?.configurationProjectId));
+  const libraryId = workData?.workspaceId ?? library?.libraryId;
+  const scoped = all.filter((record) => inScope(record, library?.configurationProjectId, libraryId));
   const recordsById = new Map(all.map((item) => [item.id, item]));
   const searchMatches = scoped.filter((record) => contains([record.title, record.externalKey, record.id].join(" "), filter)
     && (!kind || record.kind === kind) && differentStatus[tab](record.status));
@@ -460,7 +572,9 @@ export function Work({ ctx, primary }) {
   const record = searchMatches.find((item) => item.id === recordId) ?? (recordId ? undefined : rows[0]?.record);
   const read = useRead(api, record?.id ? queryPath("/api/work/content", { id: record.id }) : null, version);
   const projectNames = new Map(rowsOf(ctx.catalog.data?.projects).map((item) => [item.id, item.name]));
-  const involved = (item) => rowsOf(item.involvedProjects).map((member) => projectNames.get(member?.projectId ?? member) ?? member?.name ?? member?.projectId ?? member).join(" · ");
+  const projectName = (ref) => ref.libraryId && ref.libraryId !== libraryId
+    ? [ref.name ?? ref.projectId, ref.libraryId].join(" · ") : projectNames.get(ref.projectId ?? ref) ?? ref.name ?? ref.projectId ?? ref;
+  const involved = (item) => references(item).map(projectName).join(" · ");
   const validation = (status, trigger) => {
     const accepting = status === "validated";
     const criteria = accepting ? reviewCriteria(read.data) : [];
@@ -516,8 +630,9 @@ export function Work({ ctx, primary }) {
     ] },
     h(Facts, { entries: [
       [t("stage"), h(WorkDot, { status: record.status, closureReady: record.closureReady, t })], [t("kind"), record.kind],
-      [t("project"), involved(record) || projectNames.get(record.projectId)], [t("updated"), displayDate(record.updatedAt ?? record.createdAt, locale)],
+      [t("workOwner"), projectNames.get(record.projectId) ?? record.projectId], [t("updated"), displayDate(record.updatedAt ?? record.createdAt, locale)],
     ] }),
+    read.data && h(WorkProjects, { ctx, record, records: recordsById, data: read.data, projectName, disabled: primary.loading }),
     record.parentId && h(Section, { title: t("hierarchy") },
       h("div", { className: "atelier-actions atelier-work-parent" },
         h(Button, { size: "sm", variant: "quiet", onClick: () => open("work", record.parentId) },
@@ -597,7 +712,7 @@ export function Minutes({ ctx }) {
   const result = useRead(api, queryPath("/api/minutes", { q: search, offset, status: tab === "valid" ? "valid" : "all" }), version);
   const work = useRead(api, "/api/work", version);
   const workNames = new Map(rowsOf(work.data?.records).map((entry) => [entry.id, entry.title ?? entry.externalKey ?? entry.id]));
-  const all = rowsOf(result.data?.records).filter((record) => inScope(record, library?.configurationProjectId));
+  const all = rowsOf(result.data?.records).filter((record) => inScope(record, library?.configurationProjectId, library?.libraryId));
   const authors = [...new Set(all.flatMap((record) => rowsOf(record.decidedBy)))];
   const records = all.map((record) => ({ ...record, decisions: rowsOf(record.decisions).filter((decision) => tab === "all" || decisionState(decision) === tab) }))
     .filter((record) => record.decisions.length > 0 && (!author || rowsOf(record.decidedBy).includes(author)));
@@ -605,7 +720,7 @@ export function Minutes({ ctx }) {
   const directRead = useRead(api, recordId && !pageSelected
     ? queryPath("/api/minutes/detail", { id: recordId }) : null, version);
   const directRecord = directRead.data?.record;
-  const directSelected = directRecord && inScope(directRecord, library?.configurationProjectId)
+  const directSelected = directRecord && inScope(directRecord, library?.configurationProjectId, library?.libraryId)
     && (!author || rowsOf(directRecord.decidedBy).includes(author))
     ? { ...directRecord, decisions: rowsOf(directRecord.decisions).filter((decision) => tab === "all" || decisionState(decision) === tab) }
     : null;

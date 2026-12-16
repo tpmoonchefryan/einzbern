@@ -249,6 +249,20 @@ JSON stable reference. `project-context --reference` and
 `work-project-context --workspace --id` are read-only and never acquire write
 permission. The live command catalog specifies exact flags.
 
+Use the effective `role` on each `project-list` or `settings-catalog` project
+to distinguish the owner from development targets. A project-specific role
+takes precedence over its library default. Only a registered `project` can
+run independent target checks. Confirm the stable library and project pair
+with `project-context --reference`. A shared or coordination role returns
+`coordination-is-not-development` with its role and a remedy. An undeclared
+role returns `chain-role-unclassified`. Neither implies a failed command.
+
+When an involved project's checks cannot be configured, the optional
+`targetIssues` on `gates-plan` and `gates-run` groups affected work IDs by
+library, project and cause. `gate.declarations` means a development project
+has no enabled checks. The original `targets`, `library` and aggregate `ok`
+remain authoritative. The summary never grants execution or changes coverage.
+
 On an explicitly classified coordination chain, `gates-plan` / `gates-run` with
 `--work-id` resolve each selected stable target and apply the existing gate
 consumer to that target's own registered project root and local declarations.

@@ -123,7 +123,11 @@ async function resolveProjectTargetFromSnapshot(referenceInput: ProjectReference
   if (project.tombstone) return { ...base, status: "project-deleted" };
   try {
     const identity = chainIdentity(state, project.id);
-    if (identity?.role !== "project") return { ...base, status: "unconfigured", reason: identity === null ? "chain-role-unclassified" : "coordination-is-not-development", name: project.name };
+    if (identity?.role !== "project") return {
+      ...base, status: "unconfigured", name: project.name, role: identity?.role ?? null,
+      reason: identity === null ? "chain-role-unclassified" : "coordination-is-not-development",
+      remedy: "Check the project role in Atelier. Select a registered development project for independent checks. Keep the work owner separate.",
+    };
     const scoped = scopedWorkspaceState(state, project.id);
     const catalog = readSettingsCatalog(state.metadata.workspaceId, scoped.settings);
     const settings = catalog.settings.map(entry => ({ key: entry.key, value: entry.currentValue, source: { ...(scoped.settingSources[entry.key] ?? { kind: "default" as const, projectId: null, projectName: null, inherited: false }), libraryId: reference.libraryId } }));
