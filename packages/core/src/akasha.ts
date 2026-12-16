@@ -500,6 +500,94 @@ export async function readStreamEvents(libraryRoot: string, manifest: StreamMani
   return events;
 }
 
+export interface DeviceRetirement {
+  readonly libraryId: string;
+  readonly deviceId: string;
+  readonly manifestDigest: string;
+  readonly actor: string;
+  readonly evidenceRef: string;
+  readonly retiredAt: string;
+  readonly writeAccessRevoked: true;
+}
+
+function retirementPaths(root: string, deviceId: string): string[] {
+  return [join(streamDirectory(root, deviceId), "retirement.json"), join(root, `retired-${deviceId}.json`)];
+}
+
+function invalidRetirement(): never {
+  return fail("AKASHA_INPUT_INVALID", "invalid or incomplete device retirement evidence");
+}
+
+function validateRetirement(library: Library, deviceId: string, manifest: StreamManifest | null, proof: DeviceRetirement): void {
+  if (!manifest || !proof || proof.libraryId !== library.manifest.libraryId || proof.deviceId !== deviceId ||
+      proof.manifestDigest !== sha256(Buffer.from(canonicalJson(manifest))) || proof.writeAccessRevoked !== true ||
+      typeof proof.actor !== "string" || !proof.actor.trim() || typeof proof.evidenceRef !== "string" ||
+      !proof.evidenceRef.trim() || typeof proof.retiredAt !== "string" || !Number.isFinite(Date.parse(proof.retiredAt))) {
+    invalidRetirement();
+  }
+}
+
+async function retirementCopies(root: string, deviceId: string): Promise<(string | null)[]> {
+  return Promise.all(retirementPaths(root, deviceId).map(async path => {
+    try {
+      return (await readInternalFile(path, defaultReadBytes, invalidRetirement)).toString("utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }));
+}
+
+// The operator must stop all writers and verify revocation outside this library.
+// A partial commit fences the writer immediately. Retry with the identical receipt.
+export async function retireStreamDevice(
+  library: Library,
+  receipt: DeviceRetirement,
+  verifyRevocation: (receipt: DeviceRetirement) => Promise<boolean>,
+  options: { readonly home?: string } = {},
+): Promise<void> {
+  const proof = Object.freeze({ ...receipt });
+  const { deviceId } = proof;
+  if (!isDeviceId(deviceId)) invalidRetirement();
+  await withLibraryWriteLock(library, async () => {
+    const current = await openLibrary(library.root);
+    const manifest = await readStreamManifest(current.root, deviceId);
+    validateRetirement(current, deviceId, manifest, proof);
+    if (!manifest || (await readDevice(options.home))?.deviceId === deviceId) invalidRetirement();
+    await readStreamEvents(current.root, manifest);
+    const bytes = canonicalJson(proof);
+    const copies = await retirementCopies(current.root, deviceId);
+    if (copies.some(copy => copy !== null && copy !== bytes) || await verifyRevocation(proof) !== true) invalidRetirement();
+    validateRetirement(current, deviceId, await readStreamManifest(current.root, deviceId), proof);
+    for (const [index, path] of retirementPaths(current.root, deviceId).entries()) {
+      if (copies[index] === null) await writeFileAtomic(path, bytes);
+    }
+  }, options);
+}
+
+async function activeWriters(library: Library, self: string | null): Promise<DeviceEngine[]> {
+  const active: DeviceEngine[] = [];
+  const devices = await readStreamDevices(library.root);
+  const pending = new Set((await readdir(library.root)).filter(name => /^retired-.*[.]json$/u.test(name)));
+  for (const device of devices) {
+    const { deviceId } = device;
+    const [marker, audit] = await retirementCopies(library.root, deviceId);
+    if (marker === null && audit === null) {
+      active.push(device);
+      continue;
+    }
+    if (!marker || marker !== audit || self === deviceId) invalidRetirement();
+    const proof = assertCanonicalJson(marker) as unknown as DeviceRetirement;
+    const manifest = await readStreamManifest(library.root, deviceId);
+    validateRetirement(library, deviceId, manifest, proof);
+    if (!manifest) invalidRetirement();
+    await readStreamEvents(library.root, manifest);
+    pending.delete(`retired-${deviceId}.json`);
+  }
+  if (pending.size) invalidRetirement();
+  return active;
+}
+
 /**
  * Every device a library knows, from its akasha/ directories, with the engine version its stream
  * manifest records; a directory without a committed manifest is a device whose version is unknown
@@ -524,7 +612,7 @@ export async function libraryUpgradeReadiness(library: Library, options: { reado
   return upgradeReadiness({
     formatVersion: library.manifest.formatVersion,
     minEngineVersion: library.manifest.minEngineVersion,
-    devices: await readStreamDevices(library.root),
+    devices: await activeWriters(library, self?.deviceId ?? null),
   }, {
     engineVersion: FRAMEWORK_VERSION,
     selfDeviceId: self?.deviceId ?? null,
@@ -665,6 +753,9 @@ export async function appendStreamEventsWithFloor(
   if (events.length === 0) fail("AKASHA_INPUT_INVALID", "an append carries at least one event");
   // Direct callers must receive the same pre-write admission as manifest readers.
   manifest = validateStreamManifest(manifest, manifest.deviceId);
+  if ((await retirementCopies(library.root, manifest.deviceId)).some(copy => copy !== null)) {
+    fail("AKASHA_INPUT_INVALID", "retired device must reconnect with a new identity");
+  }
   const segmentBytes = options.segmentBytes ?? AKASHA_SEGMENT_BYTES_DEFAULT;
   const directory = streamDirectory(library.root, manifest.deviceId);
   const found = findStreamChainBreak(events, {
