@@ -5,11 +5,53 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
-## 5.10.1 (unreleased local candidate)
+Einzbern and Mana Orchestrate advance together. Work lists distinguish
+completed work from work eligible for closure. Governance queries can
+select a source, target and event head. A decision may apply to selected
+projects. Withdrawing a restriction grants no permission to publish.
 
-Work lists distinguish completion from eligibility for closure. Targeted
-decisions require format 4. See the [backup and recovery steps](docs/releases/5.10.1.md)
-before testing this local build.
+### Closing work across projects
+
+The selected projects and the owner each retain their own check results.
+A failed or missing required check blocks closure. Repeated preflight
+refusals are grouped by project and reason, with individual results retained.
+A known local shared or coordination project without enabled checks can
+be reported as unchecked when it has no local registration. A bound ordinary
+run with only release checks gives no passing evidence.
+
+### Before enabling project targets
+
+Stop writers and synchronization on every device. Preserve a complete
+backup and verify it by replay. Upgrade every reader and writer, including
+any program that consumes exported minutes. Check each older stream with
+an ordinary write from its own upgraded device before targeting a decision.
+Keep unavailable devices isolated until their history has been reconciled.
+
+New and consolidated libraries use format 4. Ordinary writes keep existing
+format 3 libraries at format 3. The first targeted decision raises the
+format before appending the event. Older engines then refuse to open the
+library. After an interruption, inspect the manifest, rejected events and
+decision addresses with the new engine before retrying.
+
+Ordinary minutes retain the v1 schema. A record containing any targeted
+decision uses the minutes v2 schema. Reject unknown
+versions. Removing project references can change where a restriction applies.
+The unpublished 5.10.1 development build used v1 for targeted decisions.
+Keep such trial streams isolated for review with their matching reader.
+
+### Recovery
+
+Stop writers and synchronization. Retain the entire current library and
+verify its newest events with the matching engine. Restore the pre-upgrade
+backup in another directory and check it with the earlier engine. Reconcile
+later events with a supporting reader before resuming shared use. Never
+lower a format number manually or overwrite the upgraded copy.
+
+Use the packaged `scripts/isolated-maintenance.mjs` for offline rehearsal.
+Inspect the backup with `previewMaintenance`. Only a new private copy can
+receive rehearsal receipts. Keep the copy, its dedicated device directory
+and both control files together for recovery. A rehearsal cannot establish
+that a real writer has stopped or that its access has been revoked.
 
 ## 5.10.0
 

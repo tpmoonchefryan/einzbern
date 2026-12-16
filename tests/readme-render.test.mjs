@@ -149,10 +149,19 @@ const ETHER_TEMPLATE_SHA256 = {
   "docs/README.ko.md": "becb678852280904e4ff128c01d15d5514f7feaea84e88d427e9d8bcf256f929",
   "docs/README.fr.md": "629a60e39661e8ea48bde29b8582ae4fef32929760b917504c0637f4681844d3"
 };
+const UPGRADE_LINKS = {
+  "README.md": "[5.11.0 · 升级与恢复](/docs/wiki/Release-Notes-5.11.0.md) · ",
+  "docs/README.en.md": "[5.11.0 · Upgrade and recovery](/docs/wiki/Release-Notes-5.11.0.md) · ",
+  "docs/README.fr.md": "[5.11.0 · Mise à niveau et restauration](/docs/wiki/Release-Notes-5.11.0.md) · ",
+  "docs/README.ja.md": "[5.11.0 · アップグレードと復旧](/docs/wiki/Release-Notes-5.11.0.md) · ",
+  "docs/README.ko.md": "[5.11.0 · 업그레이드 및 복구](/docs/wiki/Release-Notes-5.11.0.md) · "
+};
 test("MIN-337: current README templates retain the Ether naming baseline", async () => {
   for (const name of NAMES) {
     const text = await readFile(join(TEMPLATES, name), "utf8");
-    assert.equal(createHash("sha256").update(text).digest("hex"), ETHER_TEMPLATE_SHA256[name]);
+    const prefix = UPGRADE_LINKS[name];
+    assert.ok(text.includes(prefix + "[5.10.0 · "));
+    assert.equal(createHash("sha256").update(text.replace(prefix, "")).digest("hex"), ETHER_TEMPLATE_SHA256[name]);
     assert.equal(text.split(PLACEHOLDER).length - 1, 1);
   }
 });

@@ -78,7 +78,7 @@ carries a plain hint: `先把以下设备升级到 ≥<version> 再写入新格�
 Every write that raises a library's `formatVersion` MUST first call it with the new format and
 pass the answer to `assertUpgradeReady`, which refuses with `LIBRARY_UPGRADE_NOT_READY` (the
 hint as its message, `required`) while another device is behind; a write that keeps the format
-is never refused this way. In 5.10.1 the first decision with project targets raises a
+is never refused this way. In 5.11.0 the first decision with project targets raises a
 format 3 library to format 4 after this check. The engine commits the library floor, then
 the writing stream floor, before appending those events. For a new stream whose first
 append contains targets, the writer publishes a format 4 manifest at sequence zero

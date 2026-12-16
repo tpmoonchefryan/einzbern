@@ -279,8 +279,8 @@ the writer. The ledger does not enforce a use counter.
 Before enabling target writes, isolate older devices, back up the entire library
 and verify the backup by replay. Require a library minimum engine version that
 excludes all readers lacking target support before returning to shared operation.
-The local 5.10.1 candidate raises a legacy library to format 4 with a minimum
-engine of 5.10.1 before committing its first targeted decision. Keep older devices
+Einzbern 5.11.0 raises a legacy library to format 4 with a minimum
+engine of 5.11.0 before committing its first targeted decision. Keep older devices
 isolated. A pre-support reader can reject the entire event and still
 append conflicting records. Never write through that partial view.
 
