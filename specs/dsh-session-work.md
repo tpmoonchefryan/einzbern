@@ -4,7 +4,7 @@
 
 ## 本地准备
 
-使用可信安装的 Node 24.22.3 和解包后的配套包根目录（包含 packages、scripts 等运行时文件）。在该根的 node_modules 下准备完整可信的 @deepseek-ai/dsh 0.3.0-rc.2 依赖树和 dsh-mana-orchestrate 0.3.0 侧栏候选构建。控制器固定校验 CLI 和直接入口分块摘要，依据包内 plugin-lock.json 核验两份插件的 SHA-256，覆盖 profile 插件清单、补丁、服务端及浏览器构建。其余依赖、Node、控制器、终端、HOME 和安装树的完整性由本地安装者保障。只用受信来源构建，在干净环境下运行，禁用第三方加载器。
+使用可信安装的 Node 24.22.3 和解包后的配套包根目录（包含 packages、scripts 等运行时文件）。在该根的 node_modules 下准备完整可信的 @deepseek-ai/dsh 0.3.0-rc.2 依赖树和 dsh-mana-orchestrate 0.3.0 侧栏发行包。控制器固定校验 CLI 和直接入口分块摘要，依据包内 plugin-lock.json 核验两份插件的 SHA-256，覆盖 profile 插件清单、补丁、服务端及浏览器构建。其余依赖、Node、控制器、终端、HOME 和安装树的完整性由本地安装者保障。只用受信来源构建，在干净环境下运行，禁用第三方加载器。
 
 使用专用 HOME，设备须已在 ~/.einzbern 登记，当前真实项目根目录恰有一个匹配项，提供明确项目和工作库身份。专用 ~/.dsh/profiles/web/node_modules/dsh-mana-orchestrate 为上述构建的真实副本。该 profile 的 package.json 如下。
 

@@ -1,4 +1,20 @@
-# Einzbern 和 Mana Orchestrate 5.11.0
+# Einzbern 5.11.0
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.11.0.
+
+| Module | Release notes |
+| --- | --- |
+| Decisions | [Governance](Release-Notes-5.11.0-Governance.md) |
+| Work items | [Closing work across projects](Release-Notes-5.11.0-Closing-work-across-projects.md) |
+| Library upgrades | [Before enabling project targets](Release-Notes-5.11.0-Before-enabling-project-targets.md) |
+| Integrations | [Optional DeepSeek Harness integration](Release-Notes-5.11.0-Optional-DeepSeek-Harness-integration.md) |
+| Backup and restore | [Recovery](Release-Notes-5.11.0-Recovery.md) |
+
+The complete notes are retained in `docs/releases/5.11.0.md` at tag `v5.11.0`.
+
+[All releases](Release-Notes.md)
+
+## 升级前须知
 
 两者应使用同一版本。升级客户端前请备份整个工作库，确认能从备份重放事件，并为所有读写端安排升级。安装新版和允许共享库切换格式需要分别确认。
 
@@ -28,6 +44,6 @@
 
 ## 可选的 DeepSeek Harness 接入
 
-默认安装可以独立运行。受信 Linux x86-64 Web 环境如需只读工单侧栏和官方命令桥，请使用与引擎同版的独立配套包、匹配的运行环境和插件，并按配套包的校验清单逐一核对。只在获准读取和展示工单的项目上启用。缺少当前版本指针、引擎文件或版本不符时，先恢复整套同版安装。
+默认安装可以独立运行。受信 Linux x86-64 Web 环境如需只读工单侧栏和官方命令桥，请使用与引擎同版的独立配套包、运行锁和[插件 0.3.0](https://www.npmjs.com/package/dsh-mana-orchestrate/v/0.3.0)。按插件安装说明获取全部归档，依照配套包的校验清单逐一核对。只在获准读取和展示工单的项目上启用。缺少当前版本指针、引擎文件或版本不符时，先恢复整套同版安装。
 
 从旧版本迁移时先停用旧组合，保留原程序、配置和专用目录备份。在新目录和独立配置中验证新会话。折叠侧栏停止新增读取，停桥不会清空已交付的上下文。回退时先退出 Web，再按配套说明撤销新组合并核对备份，最后恢复旧入口。程序回退不会恢复旧库格式。
