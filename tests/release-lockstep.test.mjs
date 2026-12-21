@@ -33,6 +33,7 @@ import {
   runReleaseGates,
 } from "../scripts/lib/release-lockstep.mjs";
 import { classifyReleaseArtifacts } from "../scripts/lib/release-readiness.mjs";
+import { HELPER_SOURCE_PATH, helperChangesAtCommit, helperSourceBytes } from "../scripts/lib/helper-source.mjs";
 import { README_NAMES, renderReadmes } from "../scripts/render-readme.mjs";
 import { setGate } from "../dist/build/packages/core/src/gates-config.js";
 import { gateTreeState } from "../dist/build/packages/core/src/gates-run.js";
@@ -645,7 +646,8 @@ function releaseRunner(engineRoot, calls) {
       await writeText(out, "package.json", `${JSON.stringify({ name: "mana-orchestrate", version, private: true }, null, 2)}\n`);
       await writeText(out, "skill/mana-orchestrate/SKILL.md", `# Mana Orchestrate\n\nNavigation for Einzbern ${version}: generated for this version.\n`);
       for (const name of HELPER_READMES) await writeText(out, name, helperReadme(version));
-      const files = ["package.json", "skill/mana-orchestrate/SKILL.md", ...HELPER_READMES].sort();
+      await writeText(out, HELPER_SOURCE_PATH, helperSourceBytes(git(engineRoot, ["rev-parse", "HEAD"]), version));
+      const files = [HELPER_SOURCE_PATH, "package.json", "skill/mana-orchestrate/SKILL.md", ...HELPER_READMES].sort();
       const extraFiles = (await helperFiles(out)).filter((path) => !files.includes(path) && path !== "LICENSE" && path !== ".gitignore");
       return { status: 0, stdout: `${JSON.stringify({ ok: true, reasonCode: "HELPER_DOCS_RENDERED", version, files, extraFiles })}\n`, stderr: "" };
     }
@@ -792,6 +794,9 @@ test("SUB-357 R41 B1: generation plan validates release bytes and receipt withou
   assert.equal(finished.reasonCode, "RELEASE_COMMITS_VALIDATED");
   assert.deepEqual(finished.commits.engine.parent, heads.engine);
   assert.deepEqual(finished.commits.helper.parent, heads.helper);
+  const pinned = await readFile(join(fixture.helperRoot, HELPER_SOURCE_PATH));
+  assert.deepEqual(pinned, helperSourceBytes(finished.commits.engine.commit, NEXT_VERSION));
+  assert.deepEqual(JSON.parse(await readFile(fixture.receiptPath, "utf8")), receipt, "the original generate receipt is never rewritten");
   assert.deepEqual(finished.commitShape.changedPaths, receipt.engine.changes.map((change) => change.path).sort());
   assert.equal(finishCalls.some((call) => call.args[0]?.endsWith("pack-release.mjs")), false, "commit validation does not pack");
   assert.equal(finishCalls.some((call) => call.command === "gh" || call.args.includes("tag") || call.args.includes("push")), false);
@@ -898,6 +903,29 @@ test("SUB-357 R41 B1: finish refuses a missing, invalid or mismatched receipt an
   await writeFile(invalid, `${JSON.stringify({ ...receipt, schemaVersion: "other" })}\n`);
   await refusedWith("RELEASE_RECEIPT_INVALID", { receiptPath: invalid });
   await refusedWith("RELEASE_RECEIPT_MISMATCH", { version: OTHER_VERSION });
+
+  for (const content of [
+    helperSourceBytes(receipt.engine.head, NEXT_VERSION),
+    helperSourceBytes(release.helper, NEXT_VERSION),
+    helperSourceBytes(release.engine, OTHER_VERSION),
+    Buffer.concat([helperSourceBytes(release.engine, NEXT_VERSION), Buffer.from("\n")]),
+  ]) {
+    await writeText(fixture.helperRoot, HELPER_SOURCE_PATH, content);
+    amend(fixture.helperRoot);
+    const drift = await refusedWith("RELEASE_COMMIT_CONTENT_MISMATCH");
+    assert.ok(drift.some(violation => violation.path === HELPER_SOURCE_PATH));
+    git(fixture.helperRoot, ["reset", "-q", "--hard", release.helper]);
+  }
+  const invalidSource = structuredClone(receipt);
+  invalidSource.helper.changes.find(entry => entry.path === HELPER_SOURCE_PATH).sha256 = "0".repeat(64);
+  await writeFile(invalid, JSON.stringify(invalidSource));
+  await refusedWith("RELEASE_HELPER_SOURCE_MISMATCH", { receiptPath: invalid });
+  for (const copies of [0, 2]) {
+    const altered = structuredClone(receipt);
+    const source = altered.helper.changes.find(entry => entry.path === HELPER_SOURCE_PATH);
+    altered.helper.changes = altered.helper.changes.filter(entry => entry !== source).concat(Array(copies).fill(source));
+    assert.throws(() => helperChangesAtCommit(altered, release.engine), { reasonCode: "RELEASE_HELPER_SOURCE_MISMATCH" });
+  }
 
   git(fixture.engineRoot, ["reset", "-q", "--hard", receipt.engine.head]);
   await refusedWith("RELEASE_COMMIT_COUNT_INVALID");

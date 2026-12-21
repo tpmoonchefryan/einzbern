@@ -29,6 +29,7 @@ import { BRAND } from "../dist/build/packages/core/src/names.js";
 import { NODE_FLOOR } from "../dist/build/packages/core/src/node-floor.js";
 import { SKILL_DESCRIPTION } from "../dist/build/packages/core/src/skill-render.js";
 import { README_NAMES, renderReadme } from "./render-readme.mjs";
+import { HELPER_SOURCE_PATH, helperSourceBytes } from "./lib/helper-source.mjs";
 
 export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The finalized helper READMEs, one per language, each with the {{version}} slot.
@@ -152,11 +153,11 @@ export async function renderHelperDocs({ out, version = null, root = REPOSITORY_
   // silently list them as extras and remove the helper's only workflow again.
   generated.set(".github/workflows/ci.yml", await readFile(join(REPOSITORY_ROOT, "scripts/templates/helper/ci.yml")));
   generated.set(`${HELPER_SKILL_DIRECTORY}/scripts/create-skill-archive.mjs`, await readFile(join(REPOSITORY_ROOT, "scripts/templates/helper/create-skill-archive.mjs")));
-  // During release generation HEAD is the clean pre-version-bump commit.
-  // --version reproduces the target release with that immutable generator.
+  // Run again after committing the engine and before committing the helper.
+  // The release receipt checks both the original and the final source pointer.
   const commit = execFileSync("git", ["-C", REPOSITORY_ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   if (!/^[0-9a-f]{40}$/u.test(commit)) throw new RenderHelperDocsError("HELPER_SOURCE_COMMIT_INVALID");
-  generated.set(".github/engine-source.json", Buffer.from(`${JSON.stringify({ schemaVersion: "einzbern.helper-source.v1", repository: "tpmoonchefryan/einzbern", commit, renderVersion: resolved }, null, 2)}\n`));
+  generated.set(HELPER_SOURCE_PATH, helperSourceBytes(commit, resolved));
 
   for (const [path, bytes] of generated) await writeGenerated(target, path, bytes);
   const extraFiles = (await listFiles(target)).filter((path) => !generated.has(path) && !HELPER_KEPT_FILES.includes(path));

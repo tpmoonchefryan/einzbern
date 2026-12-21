@@ -140,11 +140,11 @@ function checkProvenance(proof, s) {
   const source = build.externalParameters.workflow;
   const github = build.internalParameters.github;
   const invocation = runDetails.metadata.invocationId;
-  requireProof(build.buildType === "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1" &&
+  requireProof(build.buildType === "https://actions.github.io/buildtypes/workflow/v1" &&
     source.repository === githubSource && source.path === workflow && source.ref === branch &&
     github.repository_id === s.repositoryId && github.repository_owner_id === ownerId &&
-    github.event_name === "workflow_dispatch" &&
-    runDetails.builder.id === "https://github.com/actions/runner/github-hosted" &&
+    github.event_name === "workflow_dispatch" && github.runner_environment === "github-hosted" &&
+    runDetails.builder.id === signerUri &&
     typeof invocation === "string" && invocation.startsWith(githubSource + "/actions/runs/") &&
     /^\d+\/attempts\/\d+$/u.test(invocation.slice((githubSource + "/actions/runs/").length)));
   const matches = build.resolvedDependencies.filter(d => d.uri === "git+" + githubSource + "@" + branch);
@@ -166,7 +166,7 @@ function checkProvenance(proof, s) {
 export function verifyOfficial(bytes, kind, digest, version = null) {
   try {
     requireProof(Buffer.isBuffer(bytes) && bytes.length <= OFFICIAL_RECEIPT_BYTES &&
-      ["engine", "skill", "manifest"].includes(kind));
+      ["engine", "skill", "manifest", "dependencies"].includes(kind));
     const record = JSON.parse(bytes.toString("utf8"));
     requireProof(Object.keys(record).length === 2 && record.bundle && record.statement);
     const s = readStatement(record.statement);

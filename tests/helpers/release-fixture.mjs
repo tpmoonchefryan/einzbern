@@ -3,13 +3,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync } from "node:fs";
+import { cpSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after } from "node:test";
 import { README_NAMES, renderReadmes } from "../../scripts/render-readme.mjs";
+import { HELPER_SOURCE_PATH, helperSourceBytes } from "../../scripts/lib/helper-source.mjs";
 import { FRAMEWORK_VERSION, initializeLibrary, materializeWorkspace } from "../../dist/build/packages/core/src/index.js";
 import { compareSemver, parseEngineVersion } from "../../dist/build/packages/core/src/format-version.js";
 import { ATELIER_SURFACE, SURFACE_ENVIRONMENT_VARIABLE } from "../../dist/build/packages/cli/src/index.js";
@@ -157,9 +158,26 @@ export async function createReleaseFixture(name, { red = false, ignoredExtra = f
 export function commitRelease(fixture, receipt) {
   git(fixture.engineRoot, ["add", "-A"]);
   git(fixture.engineRoot, ["commit", "-q", "-m", "release engine"]);
+  const commit = git(fixture.engineRoot, ["rev-parse", "HEAD"]);
+  const native = receipt.generated.helperDocs.skillInstallTreeDigest !== null;
+  const run = (script, args) => JSON.parse(execFileSync(process.execPath, [join(fixture.engineRoot, "scripts", script), ...args],
+    { cwd: fixture.engineRoot, env: fixture.environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  if (native) {
+    const rendered = run("render-helper-docs.mjs", ["--out", fixture.helperRoot, "--version", receipt.version]);
+    assert.equal(rendered.skillInstallTreeDigest, receipt.generated.helperDocs.skillInstallTreeDigest);
+  } else {
+    // Small validation fixtures use a controlled renderer with only a subset of the skill.
+    writeFileSync(join(fixture.helperRoot, HELPER_SOURCE_PATH), helperSourceBytes(commit, receipt.version));
+  }
   if (receipt.helper.removeFiles.length > 0) git(fixture.helperRoot, ["rm", "-q", "--", ...receipt.helper.removeFiles]);
   git(fixture.helperRoot, ["add", "-A"]);
   git(fixture.helperRoot, ["commit", "-q", "-m", "release helper"]);
+  if (native) {
+    const checked = run("verify-helper-generated.mjs", ["--helper", fixture.helperRoot]);
+    assert.equal(checked.reasonCode, "HELPER_GENERATED_VERIFIED");
+    assert.equal(checked.source.commit, commit);
+    assert.equal(checked.source.renderVersion, receipt.version);
+  }
 }
 
 // SUB-544: configuration scope is independent of the registered filesystem root. These

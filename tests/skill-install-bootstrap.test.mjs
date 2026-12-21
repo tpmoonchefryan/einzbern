@@ -4,7 +4,7 @@
 // INSTALL_ARCHIVE_DIGEST_MISMATCH and the device directory gets no file (AC2). A local --archive
 // installs while every fetch throws: engine/current names its version and both stable launchers
 // are in engine/ (AC3). Installing the same version again changes nothing. --version downloads the
-// archive and its .sha256 from the version's release and nothing else, and the script imports
+// archive and its required integrity records from the version's release, and the script imports
 // node: built-ins only, so it runs from the skill before any engine is on the device.
 
 import "./helpers/device-home.mjs";
@@ -19,10 +19,12 @@ import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { FRAMEWORK_VERSION, computeInstallTreeDigest } from "../dist/build/packages/core/src/index.js";
 import { BRAND } from "../dist/build/packages/core/src/names.js";
 import { requiresOfficialSignature } from "../skill/mana-orchestrate/scripts/install.mjs";
+import { readUstar, writeUstar } from "../scripts/lib/tar.mjs";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const installScript = join(repositoryRoot, "skill/mana-orchestrate/scripts/install.mjs");
@@ -36,6 +38,12 @@ const release = join(base, "release");
 const packed = spawnSync(process.execPath, [join(repositoryRoot, "scripts/pack-release.mjs"), "--out", release], { encoding: "utf8" });
 assert.equal(packed.status, 0, packed.stderr);
 const releaseSha256 = JSON.parse(packed.stdout).sha256;
+// The local pack is unsigned even when FRAMEWORK_VERSION is past the historical boundary.
+// Preserve the canonical download names separately for the simulated release server.
+const communityName = `einzbern-${FRAMEWORK_VERSION}.community.tar.gz`;
+const community = join(release, communityName);
+await copyFile(join(release, ARCHIVE), community);
+await writeFile(community + ".sha256", `${releaseSha256}  ${communityName}\n`);
 
 // Every fetch throws: a run that reaches for the network fails.
 const noFetch = join(base, "no-fetch.mjs");
@@ -125,12 +133,39 @@ test("481-AC2: an archive with one byte changed is refused and the device direct
   assert.equal(await listing(untouched), null, "no device directory was created");
 });
 
+test("935: a new local release needs proof even with a pinned digest, and a bad proof blocks a community install", async () => {
+  const { home, device } = await user("proof-required");
+  // Exercise the first signed version even when testing a pre-signing checkout.
+  // Keep the packed tree intact and change only its enclosing directory and manifest version.
+  const version = "5.11.1";
+  const files = readUstar(gunzipSync(await readFile(community))).map(file => {
+    const path = file.path.slice(file.path.indexOf("/") + 1);
+    const bytes = path === "manifest.json" ? Buffer.from(JSON.stringify({ ...JSON.parse(file.bytes), version })) : file.bytes;
+    return { ...file, path: `einzbern-${version}/${path}`, bytes };
+  });
+  const archive = join(home, `einzbern-${version}.tar.gz`);
+  const bytes = gzipSync(writeUstar(files));
+  await writeFile(archive, bytes);
+  const pinned = ["--sha256", sha256(bytes)];
+  const assertRefused = async source => {
+    assert.equal(refusal(install(["--archive", source, ...pinned], { home })).reasonCode, "OFFICIAL_SIGNATURE_INVALID");
+    assert.equal(await listing(device), null);
+  };
+  await assertRefused(archive);
+  const local = join(home, `einzbern-${version}.community.tar.gz`);
+  await copyFile(archive, local);
+  await assertRefused(local + ".sig.json");
+  await writeFile(local + ".sig.json", "{}");
+  await assertRefused(local);
+});
+
 test("481-AC3, R3: a local archive installs while every fetch throws, and installing it again changes nothing", async () => {
   const { home, device } = await user("ac3");
-  const first = install(["--archive", join(release, ARCHIVE)], { home });
+  const first = install(["--archive", community], { home });
   assert.equal(first.status, 0, first.stderr);
   const report = JSON.parse(first.stdout);
   assert.equal(report.reasonCode, "INSTALL_ENGINE_READY");
+  assert.equal(report.officialSignatureVerified, false);
   assert.deepEqual([report.version, report.installed, report.archiveSha256], [FRAMEWORK_VERSION, "copied", releaseSha256]);
   assert.ok(report.next.includes("setup --mode fresh"), "it names the next step");
 
@@ -166,7 +201,7 @@ test("481-AC3, R3: a local archive installs while every fetch throws, and instal
   assert.deepEqual((await readdir(device)).filter((name) => name.startsWith("tmp-")), []);
 
   const engineBefore = await listing(engine);
-  const second = install(["--archive", join(release, ARCHIVE), "--sha256", releaseSha256, "--version", FRAMEWORK_VERSION], { home });
+  const second = install(["--archive", community, "--sha256", releaseSha256, "--version", FRAMEWORK_VERSION], { home });
   assert.equal(second.status, 0, second.stderr);
   const again = JSON.parse(second.stdout);
   assert.deepEqual([again.version, again.installed], [FRAMEWORK_VERSION, "reused"]);
@@ -182,7 +217,7 @@ test("481-AC3, R3: a local archive installs while every fetch throws, and instal
 test("Windows installation tolerates a held unchanged launcher and reports a held changed launcher with a clean retry", { skip: process.platform !== "win32" }, async () => {
   const { home, device } = await user("windows-held-launcher");
   const options = { home };
-  const args = ["--archive", join(release, ARCHIVE)];
+  const args = ["--archive", community];
   const first = install(args, options);
   assert.equal(first.status, 0, first.stderr);
   const engine = join(device, "engine");
@@ -288,7 +323,7 @@ test("INIT113 HOME: next preserves the selected device directory when the enviro
   await mkdir(deviceA, { recursive: true });
   await mkdir(project, { recursive: true });
 
-  const installed = install(["--archive", join(release, ARCHIVE), "--home", deviceB], { home, env: { EINZBERN_HOME: deviceA } });
+  const installed = install(["--archive", community, "--home", deviceB], { home, env: { EINZBERN_HOME: deviceA } });
   assert.equal(installed.status, 0, installed.stderr);
   const report = JSON.parse(installed.stdout);
   assert.equal(JSON.parse(await readFile(join(deviceB, "engine", "current"), "utf8")).version, FRAMEWORK_VERSION);
@@ -313,7 +348,7 @@ test("INIT113 HOME: next preserves the selected device directory when the enviro
   if (process.platform === "win32") assert.match(report.next, /^\$env:EINZBERN_HOME = '/u);
   else assert.match(report.next, /^EINZBERN_HOME='/u);
 
-  const defaultInstall = install(["--archive", join(release, ARCHIVE)], { home, env: { EINZBERN_HOME: deviceA } });
+  const defaultInstall = install(["--archive", community], { home, env: { EINZBERN_HOME: deviceA } });
   assert.equal(defaultInstall.status, 0, defaultInstall.stderr);
   const defaultNext = consumeNext(JSON.parse(defaultInstall.stdout).next);
   assert.equal(defaultNext.status, 0, defaultNext.stderr);
@@ -337,7 +372,7 @@ test("INIT065 normal candidate archive installs matching Skill and discoverable 
   // bundled Skill, not a read from the separately checked-out Helper repository.
   const fixture = await user("init065-native-pair");
   const { home, device } = fixture;
-  const result = install(["--archive", join(release, ARCHIVE)], { home }); assert.equal(result.status, 0, result.stderr);
+  const result = install(["--archive", community], { home }); assert.equal(result.status, 0, result.stderr);
   const installed = join(fixture.device, "engine", FRAMEWORK_VERSION);
   assert.equal(await realpath(installed), installed, "normal archive installs a real owned version directory");
   assert.equal(relative(await realpath(fixture.device), await realpath(installed)), join("engine", FRAMEWORK_VERSION));

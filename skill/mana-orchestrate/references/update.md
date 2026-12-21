@@ -18,10 +18,13 @@ never guess an answer.
 
 1. Action. Update to a newer engine, repair this device's wiring, or roll back to the previous
    engine? Flags: `--mode update`, `--mode repair`, or `--mode update --rollback true`.
-2. Source, for an update only. Is there a release archive on this device, a file named
-   `einzbern-<version>.tar.gz` with its `.sha256` file beside it, or the directory it unpacks to?
-   If so, pass it with `--archive <local archive>`. If not, getting one is a separate step: name
-   the file and where it would come from, and fetch it only after the user agrees.
+2. For an update, which archive should the wizard use? Pass its path with
+   `--archive <local archive>`. Keep the matching `.sha256` file beside it. Official
+   versions after 5.11.0 also require the matching `.tar.gz.sig.json` proof at
+   planning and application time. Stop on verification failure. Use a local
+   `.community.tar.gz` archive or unpacked directory only for an independently
+   trusted build. Never rename or unpack a failed official download to retry.
+   If a download is needed, name the files and source and ask before fetching.
 
 Repair and rollback ask nothing more unless the plan reports an open question: a repair may take
 the cloud-drive and navigation answers again (`--cloud`, `--navigation`).

@@ -12,6 +12,24 @@ export const digest = path => sha(readFileSync(path));
 export const archiveNames = version => [`einzbern-${version}.tar.gz`, `mana-orchestrate-${version}.json`];
 export const subjectNames = version => ["release-inputs.json", ...archiveNames(version), "dependency-materialization.json", "dependencies.tar.gz"];
 
+export function releaseProofPath(oid) {
+  assert.match(oid, /^[a-f0-9]{40}$/u);
+  return "attestations/sha1:" + oid + "?per_page=100&predicate_type=release";
+}
+
+export function releaseAssets(statement, checksum, receipt) {
+  const [engine, skill] = archiveNames(statement.version);
+  const shared = {
+    [skill]: statement.skillSha256,
+    "release-inputs.json": sha(JSON.stringify(statement)),
+    [engine + ".sig.json"]: sha(receipt),
+  };
+  return [{
+    ...shared, [engine]: statement.engineSha256, [engine + ".sha256"]: sha(checksum),
+    "dependency-materialization.json": statement.manifestSha256, "dependencies.tar.gz": statement.dependenciesSha256,
+  }, shared];
+}
+
 export function checkTag(repo, metadata, ref, tag, version, commit) {
   assert.equal(metadata.full_name, owner + "/" + repo);
   assert.equal(metadata.visibility, "public");

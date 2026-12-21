@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { compareSemver } from "../packages/core/src/format-version.ts";
 
+import { checkAssets, releaseAssets, releaseProofPath } from "./signing/statement.mjs";
 import { requiresOfficialSignature, verifyOfficial, verifyImmutableRelease } from "../skill/mana-orchestrate/scripts/install.mjs";
 
 const engineRepo = "tpmoonchefryan/einzbern";
@@ -64,18 +65,18 @@ async function downloadPackages(root, version, artifacts) {
     execFileSync("gh", ["release", "download", tag, "--repo", engineRepo, "--pattern", name + ".sig.json", "--dir", root], limits);
     const receipt = await readFile(archive + ".sig.json");
     signed = verifyOfficial(receipt, "engine", engineDigest, version);
-    for (const [repo, published, oid, commit, asset, hash] of [
-      [engineRepo, engine, signed.tagOid, signed.commit, name, engineDigest],
-      [manaRepo, mana, signed.helperTagOid, signed.helperCommit, "mana-orchestrate-" + version + ".json", signed.skillSha256],
+    const [engineAssets, helperAssets] = releaseAssets(signed, checksum, receipt);
+    for (const [repo, published, oid, commit, assets] of [
+      [engineRepo, engine, signed.tagOid, signed.commit, engineAssets],
+      [manaRepo, mana, signed.helperTagOid, signed.helperCommit, helperAssets],
     ]) {
       assert.equal(published.info.immutable, true);
       assert.equal(published.refSha, oid);
       assert.equal(published.tagCommit, commit);
-      const assets = Object.fromEntries(published.info.assets.map(item => [item.name, item.digest.slice(7)]));
-      assert.equal(assets[asset], hash);
-      assert.equal(assets[name + ".sig.json"], sha256(receipt));
-      const result = github("repos/" + repo + "/attestations/sha256:" + hash);
-      assert.ok(result.attestations.some(({ bundle }) => {
+      checkAssets(published.info, assets, false);
+      const result = github("repos/" + repo + "/" + releaseProofPath(oid));
+      assert.ok(result.attestations.some(({ bundle, initiator }) => {
+        if (initiator !== "github") return false;
         try { return verifyImmutableRelease(bundle, repo.split("/")[1], signed, assets); } catch { return false; }
       }));
     }

@@ -204,6 +204,8 @@ npx skills add ./mana-orchestrate
 
 If you have the matching Einzbern release, give the wizard the local archive and its `.sha256` file. After updating the skill, check the engine version as well.
 
+For official releases after 5.11.0, include the matching `.tar.gz.sig.json` file. Stop if offline verification fails.
+
 </details>
 
 In a new chat, check that the assistant can read the skill.

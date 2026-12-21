@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
-import { requiresOfficialSignature, verifyImmutableRelease, verifyOfficial } from "../skill/mana-orchestrate/scripts/install.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { OFFICIAL_RECEIPT_BYTES, requiresOfficialSignature, verifyImmutableRelease, verifyOfficial } from "../skill/mana-orchestrate/scripts/install.mjs";
 import { BRAND, LEGACY_REPOSITORY_NAMES } from "../scripts/lib/names.mjs";
 
 const source = new URL("../skill/mana-orchestrate/scripts/install.mjs", import.meta.url);
@@ -43,12 +44,12 @@ function claims() {
       }).map(([name, sha256]) => ({ name, digest: { sha256 } })),
       predicate: {
         buildDefinition: {
-          buildType: "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1",
+          buildType: "https://actions.github.io/buildtypes/workflow/v1",
           externalParameters: { workflow: { repository: repo, path: workflow, ref } },
-          internalParameters: { github: { repository_id: release.repositoryId, repository_owner_id: "253097889", event_name: "workflow_dispatch" } },
+          internalParameters: { github: { repository_id: release.repositoryId, repository_owner_id: "253097889", event_name: "workflow_dispatch", runner_environment: "github-hosted" } },
           resolvedDependencies: [{ uri: "git+" + repo + "@" + ref, digest: { gitCommit: release.commit } }],
         },
-        runDetails: { builder: { id: "https://github.com/actions/runner/github-hosted" }, metadata: { invocationId: run } },
+        runDetails: { builder: { id: uri }, metadata: { invocationId: run } },
       },
     },
   };
@@ -78,6 +79,8 @@ test("935: authenticated claim policy requires exact issuer, workflow, release i
     p => { p.statement.predicate.buildDefinition.externalParameters.workflow.ref = "refs/heads/other"; },
     p => { p.statement.predicate.buildDefinition.externalParameters.workflow.repository = repo + "-fork"; },
     p => { p.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit = release.helperCommit; },
+    p => { p.statement.predicate.buildDefinition.internalParameters.github.runner_environment = "self-hosted"; },
+    p => { p.statement.predicate.buildDefinition.buildType = "other"; },
     p => { p.statement.predicate.runDetails.builder.id = "other"; },
   ]) {
     const proof = claims();
@@ -89,7 +92,7 @@ test("935: authenticated claim policy requires exact issuer, workflow, release i
 test("935: synthetic claims never replace cryptographic proof or authorize new official releases", () => {
   assert.equal(requiresOfficialSignature("5.11.0"), false);
   for (const version of ["5.11.1", "5.12.0", "6.0.0"]) assert.equal(requiresOfficialSignature(version), true);
-  for (const kind of ["engine", "manifest", "skill"]) {
+  for (const kind of ["engine", "manifest", "skill", "dependencies"]) {
     for (const bundle of [null, {}, claims(), { dsseEnvelope: {} }]) {
       assert.throws(() => verifyOfficial(Buffer.from(JSON.stringify({ statement: release, bundle })), kind, release[kind + "Sha256"], release.version),
         { reasonCode: "OFFICIAL_SIGNATURE_INVALID" });
@@ -97,4 +100,22 @@ test("935: synthetic claims never replace cryptographic proof or authorize new o
   }
   assert.throws(() => verifyImmutableRelease({}, "einzbern", release, { file: release.engineSha256 }),
     { reasonCode: "OFFICIAL_SIGNATURE_INVALID" });
+});
+
+test("935: the standalone verifier admits a full bundle to verification and refuses oversized receipts", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "receipt-limit-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tool = fileURLToPath(new URL("./verify-official.mjs", source));
+  const artifact = join(dir, "artifact"), receipt = join(dir, "proof.json");
+  await writeFile(artifact, "local");
+  const record = JSON.stringify({ statement: { ...release, engineSha256: sha("local"), dependenciesSha256: sha("local") }, bundle: {} });
+  for (const [size, reason] of [[12_000, "OFFICIAL_SIGNATURE_INVALID"],
+    [OFFICIAL_RECEIPT_BYTES, "OFFICIAL_SIGNATURE_INVALID"], [OFFICIAL_RECEIPT_BYTES + 1, "OFFICIAL_FILE_INVALID"]]) {
+    await writeFile(receipt, record.padEnd(size));
+    const kind = size === 12_000 ? "dependencies" : "engine";
+    const run = spawnSync(process.execPath, [tool, kind, artifact, receipt], { encoding: "utf8" });
+    assert.equal(run.status, 1, run.stderr);
+    assert.equal(run.stdout, "");
+    assert.deepEqual(JSON.parse(run.stderr), { ok: false, error: reason });
+  }
 });

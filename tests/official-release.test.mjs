@@ -4,7 +4,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, checkAssets, checkTag, sha, subjectNames } from "../scripts/signing/statement.mjs";
+import { assemble, checkAssets, checkTag, releaseAssets, releaseProofPath, sha, subjectNames } from "../scripts/signing/statement.mjs";
 
 test("935: annotated tags bind the public repository and peeled commit independently", () => {
   const sha = "a".repeat(40);
@@ -37,6 +37,18 @@ test("935: assemble the exact draft and refuse changed archives, pointer, lock o
   const statement = assemble(args);
   assert.equal(statement.dependenciesSha256, sha(dependencies));
   assert.equal(statement.skillSha256, sha(m));
+  const checksum = sha(e) + "  " + e + "\n";
+  const [engine, helper] = releaseAssets(statement, checksum, "receipt");
+  assert.deepEqual(Object.keys(helper).sort(), [m, record, e + ".sig.json"].sort());
+  assert.deepEqual(engine, {
+    ...helper, [e]: sha(e), [e + ".sha256"]: sha(checksum), [manifest]: sha(manifest),
+    [dependencies]: sha(dependencies),
+  });
+  assert.equal(helper[m], sha(m));
+  assert.equal(helper[record], sha(JSON.stringify(statement)));
+  assert.equal(helper[e + ".sig.json"], sha("receipt"));
+  assert.equal(releaseProofPath(statement.tagOid), "attestations/sha1:" + args.tagOid + "?per_page=100&predicate_type=release");
+  assert.throws(() => releaseProofPath(engine[e]));
   assert.equal(statement.installTreeDigest, sha("tree"));
   assert.throws(() => assemble({ ...args, commit: args.helperCommit }));
   for (const name of [e, m, manifest, "lock"]) {

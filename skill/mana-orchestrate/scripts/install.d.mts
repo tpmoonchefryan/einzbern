@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 export const OFFICIAL_RECEIPT_BYTES: number;
 export function requiresOfficialSignature(version: string): boolean;
-export function verifyOfficial(bytes: Buffer, kind: "engine" | "skill" | "manifest", digest: string, version?: string | null): {
+export function verifyOfficial(bytes: Buffer, kind: "engine" | "skill" | "manifest" | "dependencies", digest: string, version?: string | null): {
   version: string;
   commit: string;
   helperCommit: string;

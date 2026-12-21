@@ -79,8 +79,18 @@ The helper has one lightweight workflow: reproduce the generated distribution,
 check its version and JavaScript syntax, and check the skill archive. It builds
 the pinned generator but does not run the engine's core or Portal suites.
 `.github/engine-source.json` names an immutable engine commit and an explicit
-render version. The generator can reproduce a new release version from the clean
-commit before the release version bump by passing `--version`.
+render version. During `release:generate`, the engine release commit does not
+exist yet. Keep the generated receipt unchanged. Commit the engine once, then
+run `node scripts/render-helper-docs.mjs --out <helper> --version <version>`
+from that engine checkout before committing the helper. Only the source
+pointer's commit should change between renders. Apply the receipt's
+`removeFiles` list and commit the helper once.
+
+`release:finish` checks the original pointer digest against the engine parent
+and the final pointer against the exact new engine commit. It also compares
+the generated tree with a fresh render. Run
+`node scripts/verify-helper-generated.mjs --helper <helper>` from the tagged
+engine checkout to reproduce the helper CI check before publication.
 
 The workflow, source reference and archive script are generated outputs owned by
 `render-helper-docs.mjs`. They therefore survive `release generate` without a

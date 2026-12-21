@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 
 import { README_NAMES, VERSION_PLACEHOLDER, renderReadme, renderReadmes } from "../render-readme.mjs";
 import { checkReleaseReadiness } from "./release-readiness.mjs";
+import { helperChangesAtCommit } from "./helper-source.mjs";
 import { canonicalJson } from "./canonical-json.mjs";
 import { assertReleaseCommitShape } from "./release-tag-gate.mjs";
 
@@ -694,8 +695,8 @@ export async function prepareRelease({ engineRoot, helperRoot, version, workspac
 // TCRN-CROSS-SUB-357 rev4, Owner 2026-10-08 item 4 (Method6): a release is prepared in two
 // phases around one local release commit per repository. `generate` writes the release files and
 // a receipt, and commits nothing and runs no gate. The caller then commits each tree exactly once:
-// the engine commit is the receipt's changes, the helper commit is the receipt's changes plus
-// `git rm` of its removeFiles. `finish` proves those two commits are the receipt before it moves
+// after committing the engine, render the helper once more to pin its source to that commit.
+// The helper also removes exactly removeFiles. `finish` proves both commits before it moves
 // stale release artifacts aside, runs the release gates and packs. Both refuse with every failed
 // condition of a step at once (details.violations, the first one's reason code on top).
 
@@ -1104,7 +1105,8 @@ export async function validateReleaseCommits({ engineRoot, helperRoot, version, 
     }));
   }
   if (commits.helper !== null) {
-    committedChangeViolations({ repository: "helper", root: helper.root, parent: commits.helper.parent, recorded: receipt.helper.changes, removeFiles: receipt.helper.removeFiles, env, violations });
+    const recorded = await collect(violations, () => helperChangesAtCommit(receipt, commits.engine?.commit ?? receipt.engine.head));
+    committedChangeViolations({ repository: "helper", root: helper.root, parent: commits.helper.parent, recorded: recorded ?? receipt.helper.changes, removeFiles: receipt.helper.removeFiles, env, violations });
     for (const path of sortedPaths(new Set([...receipt.helper.keptFiles, ...receipt.helper.keptExtraFiles]))) {
       const recordedBlob = blobId(helper.root, commits.helper.parent, path, env);
       const committedBlob = blobId(helper.root, "HEAD", path, env);
@@ -1131,7 +1133,7 @@ export async function finishRelease(options) {
   const projectId = releaseProjectId(options.projectId ?? null);
   const workIds = releaseWorkIds(options.workIds ?? []);
   const { engine, helper, location, receipt, commits, commitShape, violations } = await validateReleaseCommits(options);
-  const readiness = await checkReleaseReadiness({ engineRoot: engine.root, helperRoot: helper.root, version, receipt, env });
+  const readiness = await checkReleaseReadiness({ engineRoot: engine.root, helperRoot: helper.root, version, receipt, engineCommit: commits.engine?.commit, env });
   violations.push(...readiness.violations);
   refuseViolations(violations, "the release commits do not match the generate receipt; no gate ran and nothing was packed");
 
@@ -1216,13 +1218,13 @@ async function releaseNotes(engineRoot, version) {
   return `${headline}\n\nRelease notes, by functional module: ${await releaseWikiNotesAddress(version)}\n\nAttachments: \`${asset}\` and its SHA-256 file \`${asset}.sha256\`.\n`;
 }
 
-// TCRN-CROSS-MIN-277 D4: the helper repository gets its own GitHub Release for the same tag, with no
-// attachments: the skill is the tree at the tag. Its body names the lockstep, links the engine's
+// TCRN-CROSS-MIN-277 D4: the helper repository gets its own GitHub Release for the same tag, as a
+// draft. Attested assets are added before locking the release. Its body names the lockstep, links the engine's
 // Release and gives the install line; the addresses are composed from the names module, as above.
 async function helperReleaseNotes(version) {
   const { BRAND, LEGACY_REPOSITORY_NAMES } = await import("./names.mjs");
   const engineRelease = `https://github.com/${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.engine.id}/releases/tag/v${version}`;
-  return `${BRAND.helper.name} ${version} ships in lockstep with ${BRAND.engine.name} ${version}.\n\nEngine release and notes: ${engineRelease}\n\nInstall: \`npx skills add ${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}\`\n\nThis release adds no assets; the skill is the tree at tag \`v${version}\`.\n`;
+  return `${BRAND.helper.name} ${version} ships in lockstep with ${BRAND.engine.name} ${version}.\n\nEngine release and notes: ${engineRelease}\n\nInstall: \`npx skills add ${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}\`\n\nThe skill source is pinned at tag \`v${version}\`. For official releases after 5.11.0, verify the skill archive with the matching engine signature receipt.\n`;
 }
 
 export async function buildPublishPlan({ engineRoot, helperRoot, version, wikiDirectory, env = process.env }) {

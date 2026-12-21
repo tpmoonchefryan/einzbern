@@ -204,6 +204,8 @@ npx skills add ./mana-orchestrate
 
 Si vous disposez de la même version d’Einzbern, donnez à l’assistant d’installation l’archive locale et son fichier `.sha256`. Après une mise à jour de la compétence, vérifiez aussi la version du moteur.
 
+Pour les versions officielles postérieures à 5.11.0, ajoutez le fichier `.tar.gz.sig.json` correspondant. Arrêtez l’installation si la vérification hors ligne échoue.
+
 </details>
 
 Dans une nouvelle session, vérifiez que l’assistant peut lire la compétence.

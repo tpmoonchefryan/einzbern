@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { requiresOfficialSignature, verifyImmutableRelease, verifyOfficial } from "../../skill/mana-orchestrate/scripts/install.mjs";
-import { archiveNames, assemble, checkAssets, checkTag, digest, names, owner, subjectNames } from "./statement.mjs";
+import { archiveNames, assemble, checkAssets, checkTag, digest, names, owner, releaseAssets, releaseProofPath, subjectNames } from "./statement.mjs";
 
 const [mode, directory, proof] = process.argv.slice(2);
 const dir = resolve(directory);
@@ -67,10 +67,12 @@ if (mode === "assemble") {
 
 async function deliver(statement) {
   const drafts = [];
+  const inventories = releaseAssets(statement, readFileSync(join(dir, e + ".sha256")), readFileSync(receipt));
   for (const repo of names) {
     const engine = repo === names[0];
-    const files = engine ? [...subjectNames(version), e + ".sha256", e + ".sig.json"] : [m, "release-inputs.json", e + ".sig.json"];
-    const assets = Object.fromEntries(files.map(name => [name, digest(join(dir, name))]));
+    const assets = inventories[names.indexOf(repo)];
+    const files = Object.keys(assets);
+    for (const file of files) assert.equal(digest(join(dir, file)), assets[file]);
     const initial = engine ? { [e]: assets[e], [e + ".sha256"]: assets[e + ".sha256"] } : {};
     const matches = api(repo, "releases?per_page=100", ["--paginate", "--slurp"]).flat().filter(item => item.tag_name === statement.tag);
     assert.equal(matches.length, 1);
@@ -89,19 +91,27 @@ async function deliver(statement) {
         ...files.filter(name => !Object.hasOwn(initial, name)).map(name => join(dir, name))]);
       inspect(assets);
     }
-    drafts.push({ repo, id, assets, inspect, subject: engine ? e : m });
+    drafts.push({ repo, id, assets, inspect, oid: engine ? statement.tagOid : statement.helperTagOid });
   }
   if (mode === "stage") return;
   // Both drafts must pass before either one is locked. Never append after publication.
-  for (const { repo, id, assets, inspect, subject } of drafts.reverse()) {
+  for (const { repo, id, assets, inspect, oid } of drafts.reverse()) {
     inspect(assets);
     api(repo, "releases/" + id, ["--method", "PATCH", "-F", "draft=false"]);
     inspect(assets, false);
     let verified = false;
     for (let retry = 0; retry < 12 && !verified; retry++) {
       if (retry) await wait(5000);
-      const results = api(repo, "attestations/sha256:" + assets[subject]);
-      for (const { bundle } of results.attestations) {
+      let results;
+      try {
+        results = api(repo, releaseProofPath(oid));
+      } catch (error) {
+        // The release can be visible before its attestation is indexed.
+        if (retry < 11 && /\bHTTP (?:404|502|503|504)\b/u.test(String(error.stderr))) continue;
+        throw error;
+      }
+      for (const { bundle, initiator } of results.attestations) {
+        if (initiator !== "github") continue;
         try { verifyImmutableRelease(bundle, repo, statement, assets); } catch { continue; }
         verified = true;
         break;

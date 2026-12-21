@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CONTRACT_DOCUMENTS, SPECIFICATIONS, verifySkillSpecifications } from "./release-package-inputs.mjs";
+import { HELPER_SOURCE_PATH, helperChangesAtCommit } from "./helper-source.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const moduleAt = (root, path) => import(pathToFileURL(join(root, path)).href);
@@ -33,7 +34,7 @@ export async function classifyReleaseArtifacts({ engineRoot, version }) {
   return { version, stale, unknown: [...new Set(unknown)].sort(), complete: p8.p8ReleaseArtifactSetMatches(remaining), pending: p8.P8_RELEASE_ARTIFACTS.filter((name) => !remaining.includes(name)) };
 }
 
-export async function checkReleaseReadiness({ engineRoot, helperRoot, version, receipt, env = process.env }) {
+export async function checkReleaseReadiness({ engineRoot, helperRoot, version, receipt, engineCommit = receipt?.engine?.head, env = process.env }) {
   engineRoot = resolve(engineRoot);
   helperRoot = resolve(helperRoot);
   const checks = [], violations = [], unverified = [];
@@ -70,7 +71,8 @@ export async function checkReleaseReadiness({ engineRoot, helperRoot, version, r
     requireThat(receipt?.generated?.readme?.reasonCode === "README_RENDERED" && receipt.generated.cliReference?.checked === true && receipt.generated.helperDocs?.reasonCode === "HELPER_DOCS_RENDERED", "RELEASE_GENERATED_PROOF_MISSING");
     const changed = [];
     for (const name of ["engine", "helper"]) {
-      for (const entry of receipt[name].changes) {
+      const changes = name === "helper" ? helperChangesAtCommit(receipt, engineCommit) : receipt.engine.changes;
+      for (const entry of changes) {
         const root = name === "engine" ? engineRoot : helperRoot;
         try {
           const metadata = await lstat(join(root, entry.path));
@@ -104,8 +106,8 @@ export async function checkReleaseReadiness({ engineRoot, helperRoot, version, r
       return { tree };
     });
     await check("helperGenerated", async () => {
-      const source = JSON.parse(await readFile(join(helperRoot, ".github/engine-source.json"), "utf8"));
-      requireThat(source.schemaVersion === "einzbern.helper-source.v1" && source.repository === "tpmoonchefryan/einzbern" && source.commit === receipt?.engine?.head && source.renderVersion === version, "RELEASE_HELPER_SOURCE_MISMATCH", { source });
+      const source = JSON.parse(await readFile(join(helperRoot, HELPER_SOURCE_PATH), "utf8"));
+      requireThat(source.schemaVersion === "einzbern.helper-source.v1" && source.repository === "tpmoonchefryan/einzbern" && source.commit === engineCommit && source.renderVersion === version, "RELEASE_HELPER_SOURCE_MISMATCH", { source });
       const out = join(scratch, "helper");
       await mkdir(out);
       const { renderHelperDocs } = await moduleAt(engineRoot, "scripts/render-helper-docs.mjs");
@@ -113,8 +115,6 @@ export async function checkReleaseReadiness({ engineRoot, helperRoot, version, r
       requireThat(report.skillInstallTreeDigest === receipt?.generated?.helperDocs?.skillInstallTreeDigest, "RELEASE_HELPER_GENERATION_STALE");
       const drifted = [];
       for (const path of report.files) {
-        // The renderer records current HEAD; release generation recorded its parent.
-        if (path === ".github/engine-source.json") continue;
         try {
           const metadata = await lstat(join(helperRoot, path));
           if (!metadata.isFile() || !(await readFile(join(helperRoot, path))).equals(await readFile(join(out, path)))) drifted.push(path);
