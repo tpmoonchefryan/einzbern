@@ -19,8 +19,8 @@ never guess an answer.
 1. Action. Update to a newer engine, repair this device's wiring, or roll back to the previous
    engine? Flags: `--mode update`, `--mode repair`, or `--mode update --rollback true`.
 2. For an update, which archive should the wizard use? Pass its path with
-   `--archive <local archive>`. Keep the matching `.sha256` file beside it. Official
-   versions after 5.11.0 also require the matching `.tar.gz.sig.json` proof at
+   `--archive <local archive>`. Keep the matching `.sha256` file beside it. Signed official
+   releases also require the matching `.tar.gz.sig.json` proof at
    planning and application time. Stop on verification failure. Use a local
    `.community.tar.gz` archive or unpacked directory only for an independently
    trusted build. Never rename or unpack a failed official download to retry.

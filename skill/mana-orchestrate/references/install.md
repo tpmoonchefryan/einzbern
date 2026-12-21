@@ -35,8 +35,9 @@ the user already has and fetches nothing, and `--version <version>` downloads th
 download is the only network use of the whole installation, so ask the user before it. The step
 answers `INSTALL_ENGINE_READY`; then plan as below.
 
-Keep the .sha256 file beside the local archive. For official versions after
-5.11.0, also keep the matching .tar.gz.sig.json proof beside it. The trusted
+Keep the .sha256 file beside the local archive. For signed official releases,
+also keep the matching .tar.gz.sig.json proof beside it. Only legacy releases
+predating the signing policy use the historical checksum check alone. The trusted
 installer checks the signature offline even when --sha256 is supplied.
 Stop if verification fails. A .community.tar.gz archive is for an explicitly
 chosen, independently trusted local build. Never rename or unpack a failed
