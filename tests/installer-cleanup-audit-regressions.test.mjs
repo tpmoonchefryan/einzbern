@@ -5,9 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import test from 'node:test';
+import { computeInstallTreeDigest } from '../dist/build/packages/core/src/index.js';
 function archive(entries) {
  const blocks = [];
  for (const [name, source] of Object.entries(entries)) {
@@ -22,10 +23,20 @@ function archive(entries) {
 test('installer staging preservation failure retains primary engine refusal and residual path', async t => {
  const base = await mkdtemp(join(tmpdir(), 'installer-cleanup-audit-')); t.after(() => rm(base, { recursive: true, force: true }));
  const home = join(base, 'device'); await mkdir(home); await writeFile(join(home, 'trash'), 'occupied, preserve me');
- const bytes = archive({
+ const files = {
   'scripts/einzbern.mjs': 'process.stderr.write(JSON.stringify({ok:false,reasonCode:"AUDIT_ENGINE_REFUSED",error:"primary refusal",required:"fixture"})+"\\n"); process.exitCode=1;\n',
   'launchers/einzbern.mjs': '// fixture\n', 'launchers/hook.mjs': '// fixture\n',
-  'manifest.json': JSON.stringify({ schemaVersion: 'einzbern.release-manifest.v1', version: '1.0.0', installTreeDigest: '0'.repeat(64) }),
+ };
+ // Pass the real tree check before testing the engine and cleanup failures.
+ const tree = join(base, 'tree');
+ for (const [name, source] of Object.entries(files)) {
+  await mkdir(dirname(join(tree, name)), { recursive: true });
+  await writeFile(join(tree, name), source);
+ }
+ const { sha256: installTreeDigest } = await computeInstallTreeDigest(tree);
+ const bytes = archive({
+  ...files,
+  'manifest.json': JSON.stringify({ schemaVersion: 'einzbern.release-manifest.v1', version: '1.0.0', installTreeDigest }),
  });
  const path = join(base, 'release.tar.gz'); await writeFile(path, bytes);
  const script = process.env.AUDIT_INSTALL_SCRIPT ?? resolve('skill/mana-orchestrate/scripts/install.mjs');

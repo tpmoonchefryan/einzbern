@@ -89,9 +89,29 @@ test("bad complete records and inconsistent cursors fail, partial records remain
 test("wait continuation keeps counters, identity, partial bytes and bounded backoff", async (t) => {
   const path = await fixture(t);
   await writeFile(path, line("selected"));
-  const first = await waitForProgress(path, { timeoutMs: 25, pollMs: 5, maxPollMs: 20 });
+  // Advance only by the requested waits. A slow filesystem must not consume the
+  // whole deadline before the first unchanged poll exercises the backoff.
+  let elapsed = 0;
+  const delays = [];
+  const clock = t.mock.method(Date, "now", () => elapsed);
+  const timer = t.mock.method(globalThis, "setTimeout", (callback, ms) => {
+    delays.push(ms);
+    elapsed += ms;
+    queueMicrotask(callback);
+  });
+  let first;
+  try {
+    first = await waitForProgress(path, { timeoutMs: 25, pollMs: 5, maxPollMs: 20 });
+  } finally {
+    timer.mock.restore();
+    clock.mock.restore();
+  }
+  assert.deepEqual(delays, [5, 5, 10, 5]);
+  assert.equal(first.elapsedMs, 25);
+  assert.equal(first.polls, 5);
+  assert.equal(first.unchangedPolls, 4);
   assert.equal(first.status, "timeout");
-  assert.ok(first.nextPollMs > 5 && first.nextPollMs <= 20);
+  assert.equal(first.nextPollMs, 20);
   const idle = await waitForProgress(path, resume(first));
   assert.equal(idle.state.identity, first.state.identity);
   assert.equal(idle.nextPollMs, first.nextPollMs);
