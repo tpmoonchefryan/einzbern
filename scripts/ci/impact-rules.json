@@ -2456,7 +2456,7 @@
     "scripts/init033-residence-probe.mjs": "65bf96b08c6a18e76a79bbeb734ae88d9b1dd63cf646481d5041cedb80dc98b0",
     "scripts/init034-manifest-mutation-proof.mjs": "88197d8d93e9560551f6897849431b66fe909e475e416e9606b8d6d8e3a0f863",
     "scripts/isolated-maintenance.mjs": "6dc3b3c0296dc636234673085779b45626f04ba56e8fdbe4c79d4a26443c9056",
-    "scripts/isolated-proof.mjs": "c8dd0113319c95282916bc20202541db808a639458313659afdf0c703d0737fc",
+    "scripts/isolated-proof.mjs": "5c95db6f3acc69b844f010157f4d363d7c0d6dfee14b1bbdb8812f631702758d",
     "scripts/knowledge-language.mjs": "aafd6e07d9c039a9b7f1d43536b45ac96e3dc2adfa9c16d673146957fd283a98",
     "scripts/lib/bundle.mjs": "a518d354e0fe3a9f3b913c886a0e3986e8bab3f6358906e20fdfd13c6a55e5c5",
     "scripts/lib/canonical-json.mjs": "b3ac35e2314516b5ec9907e4020587217079138ebfd137342e8474037735b84f",

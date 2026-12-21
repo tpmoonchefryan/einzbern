@@ -121,7 +121,11 @@ try {
   }
   const store = resolve(temporary, "pnpm-store");
   const materialization = await populateDependencyStore(checkout, dependencyMaterialization, store, trustedDigest);
-  run("pnpm", ["install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store, `--config.cache-dir=${resolve(store, "verification")}`], checkout, {
+  // Release tests need the native per-checkout record pnpm appends at install.
+  // Keep that cache private to this proof and available to every P1 subprocess.
+  delete checkoutEnvironment.PNPM_CONFIG_CACHE_DIR;
+  checkoutEnvironment.pnpm_config_cache_dir = resolve(store, "verification");
+  run("pnpm", ["install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store, `--config.cache-dir=${checkoutEnvironment.pnpm_config_cache_dir}`], checkout, {
     env: checkoutEnvironment,
   });
   const proof = run("pnpm", ["--silent", "verify:p1"], checkout, {
