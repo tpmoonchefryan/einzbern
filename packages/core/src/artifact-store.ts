@@ -47,7 +47,8 @@ import { RUNTIME_CAPACITY } from "../../../scripts/lib/runtime-capacity.mjs";
 import { createHash } from "node:crypto";
 import { access, constants, lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { deflateSync, inflateSync } from "node:zlib";
+import { deflateSync } from "node:zlib";
+import { COMPRESSED_BYTES_MAX, DECODED_BYTES_MAX, decodeBounded, readLimited } from "./bounded-decode.js";
 
 import { assertCanonicalJson, assertStrictInstant, canonicalJson, compareCanonicalText } from "../../protocol/src/index.js";
 import type { JsonValue } from "../../protocol/src/index.js";
@@ -181,7 +182,10 @@ async function boundFileBytes(path: string, maximumBytes: number): Promise<Buffe
     if (stats.size > maximumBytes) {
       fail("ARTIFACT_INPUT_INVALID", `${path} is ${String(stats.size)} bytes, over the ${String(maximumBytes)} byte ceiling`);
     }
-    return await handle.readFile();
+    return await readLimited(handle, maximumBytes).catch((error: unknown) => {
+      if (error instanceof RangeError) fail("ARTIFACT_INPUT_INVALID", path + " exceeds byte ceiling");
+      throw error;
+    });
   } finally {
     await handle.close();
   }
@@ -192,11 +196,11 @@ async function boundFileBytes(path: string, maximumBytes: number): Promise<Buffe
  *
  * A relative value is workspace-relative, which is what the setting has always meant
  * and what its default (`artifacts` inside the control directory) still is. An absolute value is
- * taken as written.
+ * usable only when it matches this device’s artifact binding.
  */
-export function resolveGeneratedArtifactsRoot(workspaceRoot: string, value: string): string {
-  const resolved = resolvePortablePath(workspaceRoot, value);
-  if (value.startsWith("binding:")) validateSettingValue(ARTIFACT_ROOT_SETTING_KEY, resolved, workspaceRoot);
+export function resolveGeneratedArtifactsRoot(workspaceRoot: string, value: string, device?: string): string {
+  const resolved = resolvePortablePath(workspaceRoot, value, device, "paths.artifacts");
+  if (value.startsWith("binding:") || isAbsolute(value)) validateSettingValue(ARTIFACT_ROOT_SETTING_KEY, resolved, workspaceRoot);
   return resolved;
 }
 
@@ -235,14 +239,25 @@ export async function assertGeneratedArtifactsRoot(
     fail("ARTIFACT_INPUT_INVALID", ARTIFACT_ROOT_SETTING_KEY);
   }
   const workspace = resolve(workspaceRoot);
-  const root = resolveGeneratedArtifactsRoot(workspace, value);
+  const device = home === undefined ? deviceHome() : resolve(home, MACHINE_SETTINGS_DIRECTORY);
+  const root = resolveGeneratedArtifactsRoot(workspace, value, device);
   if (!isAbsolute(value) && !value.startsWith("binding:")) {
     await mkdir(root, { recursive: true });
     return boundDirectory(root);
   }
-  // The device directory (TCRN-CROSS-STORY-469 R3): EINZBERN_HOME, or <home>/.einzbern when a
-  // user home is named.
-  const device = home === undefined ? deviceHome() : resolve(home, MACHINE_SETTINGS_DIRECTORY);
+  return checkExternalDirectory(workspace, root, device, writable);
+}
+
+// Only the explicit project-setting operation validates a new local binding. It
+// cannot require the binding it is about to create. Never resolve shared records here.
+export async function validateProjectArtifactBindingCandidate(workspaceRoot: string, candidate: string): Promise<void> {
+  if (!isAbsolute(candidate)) fail("ARTIFACT_INPUT_INVALID", ARTIFACT_ROOT_SETTING_KEY);
+  const workspace = resolve(workspaceRoot);
+  validateSettingValue(ARTIFACT_ROOT_SETTING_KEY, candidate, workspace);
+  await checkExternalDirectory(workspace, resolve(candidate), deviceHome(), true);
+}
+
+async function checkExternalDirectory(workspace: string, root: string, device: string, writable: boolean): Promise<string> {
   if (pathIsInside(device, root)) {
     fail("ARTIFACT_PATH_INVALID", `${ARTIFACT_ROOT_SETTING_KEY} must be outside the machine control home`);
   }
@@ -425,9 +440,9 @@ function blobPath(root: string, digest: string): string {
 // The single reader every path uses, so "what is in this blob" has one answer. A flipped
 // byte usually breaks the deflate stream outright and occasionally survives it with
 // different plaintext; both are the same finding to a caller, so both come back as one.
-function inflateStoredBlob(stored: Buffer): { readonly plaintext: Buffer } | { readonly error: string } {
+async function inflateStoredBlob(stored: Buffer): Promise<{ readonly plaintext: Buffer } | { readonly error: string }> {
   try {
-    return { plaintext: inflateSync(stored) };
+    return { plaintext: await decodeBounded(stored, "deflate") };
   } catch (error) {
     return { error: String((error as { message?: string }).message ?? error) };
   }
@@ -523,7 +538,7 @@ async function blobInPlace(blob: CopiedArtifact): Promise<boolean> {
 // bytes are read back from disk before the put goes on.
 async function copyArtifactBlob(root: string, file: string): Promise<CopiedArtifact> {
   const source = resolve(file);
-  const plaintext = await boundFileBytes(source, ARTIFACT_BYTES_MAX);
+  const plaintext = await boundFileBytes(source, DECODED_BYTES_MAX);
   const digest = sha256(plaintext);
   const name = basename(source);
   const target = blobPath(root, digest);
@@ -541,8 +556,8 @@ async function copyArtifactBlob(root: string, file: string): Promise<CopiedArtif
     if (!existing.isFile() || existing.isSymbolicLink()) {
       fail("ARTIFACT_PATH_INVALID", `${target} exists and is not a regular file`);
     }
-    stored = await boundFileBytes(target, ARTIFACT_BYTES_MAX);
-    const readBack = inflateStoredBlob(stored);
+    stored = await boundFileBytes(target, COMPRESSED_BYTES_MAX);
+    const readBack = await inflateStoredBlob(stored);
     if ("error" in readBack || sha256(readBack.plaintext) !== digest) {
       fail("ARTIFACT_MISMATCH", `${digest}${BLOB_SUFFIX} already present and does not match its digest`);
     }
@@ -552,8 +567,8 @@ async function copyArtifactBlob(root: string, file: string): Promise<CopiedArtif
     await writeAtomic(target, stored);
     // The read-back. Written and read as two separate operations against the real path,
     // because the thing being tested is the storage layer between them.
-    const verified = await boundFileBytes(target, ARTIFACT_BYTES_MAX);
-    const readBack = inflateStoredBlob(verified);
+    const verified = await boundFileBytes(target, COMPRESSED_BYTES_MAX);
+    const readBack = await inflateStoredBlob(verified);
     if ("error" in readBack || sha256(readBack.plaintext) !== digest) {
       await rm(target, { force: true });
       fail("ARTIFACT_MISMATCH", `${digest}${BLOB_SUFFIX} did not read back as written`);
@@ -692,12 +707,12 @@ async function verifyArtifactManifest(root: string, manifest: ArtifactManifestDo
     }
     let stored: Buffer;
     try {
-      stored = await boundFileBytes(target, ARTIFACT_BYTES_MAX);
+      stored = await boundFileBytes(target, COMPRESSED_BYTES_MAX);
     } catch (error) {
       findings.push({ sha256: entry.sha256, finding: "unreadable", detail: String(error).replaceAll(target, `${entry.sha256}${BLOB_SUFFIX}`) });
       continue;
     }
-    const readBack = inflateStoredBlob(stored);
+    const readBack = await inflateStoredBlob(stored);
     if ("error" in readBack) {
       findings.push({ sha256: entry.sha256, finding: "unreadable", detail: readBack.error });
       continue;

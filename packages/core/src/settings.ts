@@ -966,8 +966,8 @@ export function validateSettingValue(key: unknown, value: unknown, workspaceRoot
 
 /** Resolve the article directory using the setting's explicit workspace-anchor contract. */
 export function resolveKnowledgeArticlesPath(workspaceRoot: string, value: string): string {
-  const resolved = resolvePortablePath(workspaceRoot, value);
-  if (value.startsWith("binding:")) validateSettingValue("knowledge.articlesPath", resolved, workspaceRoot);
+  const resolved = resolvePortablePath(workspaceRoot, value, undefined, "paths.knowledgeArticles");
+  if (value.startsWith("binding:") || isAbsolute(value)) validateSettingValue("knowledge.articlesPath", resolved, workspaceRoot);
   return resolved;
 }
 

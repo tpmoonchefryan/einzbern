@@ -2,14 +2,15 @@
 import { RUNTIME_CAPACITY } from "../scripts/lib/runtime-capacity.mjs";
 // SPDX-License-Identifier: Apache-2.0
 //
-// Atelier — Einzbern's zero-dependency local portal, a projection of the public CLI.
+// Atelier â€” Einzbern's zero-dependency local portal, a projection of the public CLI.
 // The portal owns no governance state. Chain reads and writes go through the
 // bundled CLI; AGENTS.md is ordinary workspace prose and is handled with fs.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, fstatSync } from "node:fs";
+import { open, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +97,8 @@ try { deviceHomePath(); } catch (error) { failStartup(error); }
 const libraryArgument = argument("library", process.env.TCRN_PORTAL_LIBRARY ?? "");
 const portArgument = argument("port", process.env.TCRN_PORTAL_PORT ?? "");
 const TOKEN = randomBytes(24).toString("hex");
+let launchKey = randomBytes(32).toString("hex");
+let launchDeadline = 0;
 let lastWriteAt = 0;
 const ACTIVITY_RECEIPT_CAPACITY = 256;
 const ACTIVITY_RECEIPT_SCHEMA = "atelier.activity-receipts.v1";
@@ -155,7 +158,7 @@ async function cli(args, environment = {}) {
 }
 
 // STORY-281: machine preferences are read through the engine, never by parsing the
-// file here — the engine owns validation, and a second reader would be a second set of
+// file here â€” the engine owns validation, and a second reader would be a second set of
 // rules. An unreadable layer degrades to "no preference" rather than refusing to open
 // the portal: these are conveniences, and none of them is worth a startup failure.
 async function machineSettings() {
@@ -1387,7 +1390,7 @@ function proseTarget(name = PROSE_FILES[0], root = currentProseRoot()) {
 
 const KEY_PATTERN = /\b([a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)\b/gu;
 
-async function reconcile(root = currentProseRoot(), verifiedText = null) {
+async function reconcile(root, verifiedText) {
   const [catalog, variables] = await Promise.all([
     settingsCatalog(),
     cli(["variable-list", "--workspace", currentLibrary().libraryPath, ...scopeArguments()]),
@@ -1400,11 +1403,7 @@ async function reconcile(root = currentProseRoot(), verifiedText = null) {
   for (const name of PROSE_FILES) {
     const path = proseTarget(name, root);
     if (!path) continue;
-    let text = verifiedText;
-    try { text ??= await readFile(path, "utf8"); } catch (error) {
-      if (error?.code === "ENOENT") continue;
-      return { ok: false, reasonCode: "PORTAL_PROSE_READ_FAILED", file: name, errorCode: error?.code ?? "UNKNOWN", rows: [], findings: [] };
-    }
+    const text = verifiedText;
     for (const [lineIndex, line] of text.split("\n").entries()) {
       for (const match of line.matchAll(KEY_PATTERN)) {
         const key = match[1];
@@ -1475,6 +1474,48 @@ const ambiguousProse = (file) => {
   return binding.status !== "ambiguous" ? null : { status: 409, body: { ...bindingRefusal(binding, currentLibrary()), file } };
 };
 
+// Open without truncating. Check the same file and directory identities before
+// using the descriptor, and again before returning anything to the browser.
+const proseEscape = () => Object.assign(new Error("Invalid project file"), { code: "PORTAL_PATH_ESCAPE" });
+const sameIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino;
+async function withProseFile(path, write, action, expectedDirectory) {
+  const root = dirname(path);
+  const directory = await lstat(root, { bigint: true });
+  if (!directory.isDirectory() || (expectedDirectory && !sameIdentity(expectedDirectory, directory)) ||
+      await realpath(root) !== root) throw proseEscape();
+  const before = await lstat(path, { bigint: true }).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (before && (!before.isFile() || before.nlink !== 1n || await realpath(path) !== path)) throw proseEscape();
+  const checkDirectory = async () => {
+    const parent = await lstat(root, { bigint: true }).catch(error => {
+      if (error.code === "ENOENT") throw proseEscape();
+      throw error;
+    });
+    if (!parent.isDirectory() || !sameIdentity(directory, parent) || await realpath(root) !== root) throw proseEscape();
+  };
+  await checkDirectory();
+  if (!before && !write) return "";
+  const flags = write ? constants.O_RDWR | (before ? 0 : constants.O_CREAT | constants.O_EXCL) : constants.O_RDONLY;
+  const handle = await open(path, flags | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || (before && !sameIdentity(before, opened))) throw proseEscape();
+    const check = async () => {
+      await checkDirectory();
+      const file = await lstat(path, { bigint: true });
+      if (!file.isFile() || file.nlink !== 1n ||
+          !sameIdentity(opened, file) || await realpath(path) !== path) throw proseEscape();
+    };
+    await check();
+    const value = await action(handle, check);
+    await check();
+    return value;
+  } finally { await handle.close(); }
+}
+const readProse = (path, directory) => withProseFile(path, false, handle => handle.readFile("utf8"), directory);
+
 async function agentsRead(name, managed = false) {
   const output = managed ? await managedOutputProjection() : null;
   if (output?.ok === false) return { status: 409, body: output };
@@ -1483,14 +1524,10 @@ async function agentsRead(name, managed = false) {
   if (ambiguous !== null) return ambiguous;
   const path = proseTarget(name, root);
   if (!path) return { status: root === null ? 200 : 404, body: { ok: root === null, reasonCode: root === null ? "PORTAL_PROJECT_BINDING_UNCONFIGURED" : "PORTAL_PATH_ESCAPE", file: name, text: "", outputBindingStatus: "unconfigured" } };
-  if (managed) {
-    const actual = await realpath(path).catch((error) => { if (error.code === "ENOENT") return path; throw error; });
-    if (!output.directoryExists || actual !== path || await realpath(root) !== root) {
-      return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE", file: name } };
-    }
-  }
+  if (managed && !output.directoryExists) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE", file: name } };
   let text = "";
-  try { text = await readFile(path, "utf8"); } catch (error) {
+  try { text = await readProse(path); } catch (error) {
+    if (error.code === "PORTAL_PATH_ESCAPE") return { status: 409, body: { ok: false, reasonCode: error.code, file: name } };
     // Only absence is an empty editor. Never return file contents or raw filesystem errors.
     if (error?.code !== "ENOENT") return { status: 500, body: { ok: false, reasonCode: "PORTAL_INTERNAL_ERROR", file: name, error: "Unable to read project instructions." } };
   }
@@ -1579,11 +1616,8 @@ async function agentsWrite(body, managed = false) {
   if (!path) return { status: 404, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE", file } };
   if (managed && body.expectedPath !== path) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PROSE_REVISION_CHANGED", file } };
   const text = String(body.text ?? "");
-  // Refuse symlinked files as well as a replaced project root before opening.
-  if (await realpath(dirname(path)) !== dirname(path)) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE" } };
-  const existing = await realpath(path).catch(error => { if (error.code === "ENOENT") return path; throw error; });
-  if (existing !== path) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PATH_ESCAPE" } };
-  const previous = await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; });
+  const directory = await lstat(dirname(path), { bigint: true });
+  const previous = await readProse(path, directory);
   if (typeof body.expectedText === "string" && previous !== body.expectedText) {
     return { status: 409, body: { ok: false, reasonCode: "PORTAL_PROSE_REVISION_CHANGED" } };
   }
@@ -1601,8 +1635,20 @@ async function agentsWrite(body, managed = false) {
       .filter((id) => before.find((section) => section.id === id)?.raw !== after.find((section) => section.id === id)?.raw);
     return { status: 409, body: { ok: false, reasonCode: "PORTAL_MANAGED_CONTENT_CONFLICT", sections: changed } };
   }
-  await writeFile(path, text, "utf8");
-  const readback = await readFile(path, "utf8");
+  const readback = await withProseFile(path, true, async (handle, check) => {
+    if (await handle.readFile("utf8") !== previous) return null;
+    await check();
+    const bytes = Buffer.from(text);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset, offset);
+      if (!bytesWritten) throw new Error("Project write interrupted");
+      offset += bytesWritten;
+    }
+    await handle.truncate(bytes.length);
+    return readProse(path, directory);
+  }, directory);
+  if (readback === null) return { status: 409, body: { ok: false, reasonCode: "PORTAL_PROSE_REVISION_CHANGED" } };
   const saved = { file, path, saved: true, matches: readback === text, text: readback };
   const judged = await rulesProjection();
   if (!judged.ok) {
@@ -1635,6 +1681,20 @@ function isLoopbackHost(hostHeader) {
 const TARGET_EXEMPT_READS = Object.freeze(["/api/config-backups", "/api/libraries", "/api/project-targets", "/api/machine-settings", "/api/model-policy", "/api/vocabulary", "/api/commands"]);
 const TARGET_EXEMPT_WRITES = Object.freeze(["/api/library", "/api/configuration-scope", "/api/machine-settings", "/api/model-policy"]);
 
+// Only share concurrent page reads. A later navigation must see updated settings.
+const publicShell = (await readFile(join(portalRoot, "index.html"), "utf8")).replace("__ATELIER_BOOTSTRAP__", "{}");
+let pageLoad = null;
+const recentPages = [];
+function pageSnapshot() {
+  if (!pageLoad) pageLoad = (async () => {
+    const [html, settings] = await Promise.all([readFile(join(portalRoot, "index.html"), "utf8"), machineSettings()]);
+    const value = key => settings?.settings?.find(entry => entry.key === key)?.currentValue ?? null;
+    const catalogRead = await refreshLibraryCatalog();
+    return { html, locale: value("portal.defaultLocale"), theme: value("portal.defaultTheme"), catalogRead };
+  })().finally(() => { pageLoad = null; });
+  return pageLoad;
+}
+
 const server = createServer((request, response) => requestContext.run({ epoch: selectionEpoch, library: selectedLibrary === null ? null : { ...selectedLibrary, configurationProjectId: selectedConfigurationProjectId }, authenticated: false }, async () => {
   if (!isLoopbackHost(request.headers.host)) {
     send(response, 403, { ok: false, reasonCode: "PORTAL_HOST_REJECTED" });
@@ -1644,14 +1704,41 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     const url = new URL(request.url, "http://127.0.0.1");
     const pathname = apiAlias(url.pathname);
     if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-      const html = await readFile(join(portalRoot, "index.html"), "utf8");
-      // Preferences may take time to read. Refresh the directory after those awaits so the
-      // HTML snapshot cannot pair an old selection/epoch with a newer registry observed meanwhile.
-      const [locale, theme] = await Promise.all([
-        machineValue("portal.defaultLocale"),
-        machineValue("portal.defaultTheme"),
-      ]);
-      const catalogRead = await refreshLibraryCatalog();
+      response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+      response.setHeader("X-Frame-Options", "DENY");
+      const dest = request.headers["sec-fetch-dest"];
+      if ((dest && dest !== "document" && dest !== "empty") ||
+          (request.headers["sec-fetch-site"] === "cross-site" && dest !== "document")) {
+        send(response, 403, { ok: false, reasonCode: "PORTAL_NAVIGATION_REQUIRED" });
+        return;
+      }
+      response.setHeader("Referrer-Policy", "no-referrer");
+      response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+      response.setHeader("Cache-Control", "no-store");
+      const now = performance.now();
+      const launch = request.headers["x-portal-launch"];
+      const session = request.headers["x-portal-token"];
+      if (launch === undefined && session === undefined) {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end(publicShell);
+        return;
+      }
+      if (session !== TOKEN) {
+        if (!launchKey || now >= launchDeadline || launch !== launchKey) {
+          send(response, 403, { ok: false, reasonCode: "PORTAL_TOKEN_REQUIRED" });
+          return;
+        }
+        // Consume synchronously before any asynchronous configuration or registry reads.
+        launchKey = null;
+      }
+      while (recentPages.length && now - recentPages[0] >= 10_000) recentPages.shift();
+      if (recentPages.length >= 24) {
+        response.setHeader("Retry-After", "10");
+        send(response, 429, { ok: false, reasonCode: "PORTAL_PAGE_BUSY" });
+        return;
+      }
+      recentPages.push(now);
+      const { html, locale, theme, catalogRead } = await pageSnapshot();
       const libraries = catalogRead.entries;
       const library = catalogRead.selected;
       const boot = JSON.stringify({
@@ -1672,6 +1759,11 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
         defaultLocale: "en",
         fallbackLocale: "en",
       });
+      if (request.headers.accept === "application/json") {
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        response.end(boot);
+        return;
+      }
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       response.end(html.replace("__ATELIER_BOOTSTRAP__", boot.replace(/</gu, "\\u003c")));
       return;
@@ -2655,13 +2747,9 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
       return;
     }
     if (request.method === "GET" && pathname === "/api/agents-md/reconcile") {
-      if (url.searchParams.get("scope") === "managed-output") {
-        const source = await agentsRead(PROSE_FILES[0], true);
-        if (!source.body.ok) { send(response, source.status, source.body); return; }
-        send(response, 200, await reconcile(source.body.path ? dirname(source.body.path) : null, source.body.text));
-        return;
-      }
-      send(response, 200, await reconcile());
+      const source = await agentsRead(PROSE_FILES[0], url.searchParams.get("scope") === "managed-output");
+      if (!source.body.ok) { send(response, source.status, source.body); return; }
+      send(response, 200, await reconcile(source.body.path ? dirname(source.body.path) : null, source.body.text));
       return;
     }
     // TCRN-CROSS-STORY-482 R4, AC3: every other API path is unknown, the retired ones included:
@@ -2669,6 +2757,10 @@ const server = createServer((request, response) => requestContext.run({ epoch: s
     // The host-probe verb stays in the CLI; only its page route is gone.
     send(response, 404, { ok: false, reasonCode: "PORTAL_ROUTE_UNKNOWN" });
   } catch (error) {
+    if (error?.code === "PORTAL_PATH_ESCAPE") {
+      send(response, 409, { ok: false, reasonCode: error.code });
+      return;
+    }
     send(response, 500, { ok: false, reasonCode: error?.reasonCode ?? "PORTAL_INTERNAL_ERROR", error: String(error?.message ?? error) });
   }
 }));
@@ -2681,11 +2773,16 @@ const reportListenFailure = (error) => {
 server.on("error", reportListenFailure);
 if (!Number.isSafeInteger(port) || port < 0 || port > 65535) {
   reportListenFailure({ code: "PORTAL_PORT_INVALID" });
+} else if (fstatSync(1).isFile()) {
+  // The launch fragment is a credential. Never persist it in redirected stdout.
+  process.stderr.write(JSON.stringify({ ok: false, reasonCode: "PORTAL_PRIVATE_OUTPUT_REQUIRED" }) + "\n");
+  process.exitCode = 2;
 } else server.listen(port, "127.0.0.1", () => {
   const bound = server.address().port;
+  launchDeadline = performance.now() + 5 * 60_000;
   process.stdout.write(`${JSON.stringify({
     reasonCode: "PORTAL_LISTENING",
-    url: `http://127.0.0.1:${bound}/`,
+    url: `http://127.0.0.1:${bound}/#launch=${launchKey}`,
     workspace: currentLibrary().libraryPath,
     library: publicLibrary(currentLibrary()),
     selectedBy,

@@ -107,7 +107,8 @@ export async function browserScratch(t, ...args) {
 
 export function launchBrowser(t, chromium, options) {
   const resources = browserResources(t);
-  const launching = chromium.launch(options);
+  const executablePath = process.env.TCRN_CHROMIUM_EXECUTABLE_PATH;
+  const launching = chromium.launch(executablePath ? { ...options, executablePath } : options);
   resources.defer(async () => (await launching).close());
   return launching;
 }
@@ -143,10 +144,34 @@ const visibleTarget = (library, epoch) => ({
   epoch, libraryId: library?.libraryId ?? null,
   projectId: library && Object.hasOwn(library, "configurationProjectId") ? library.configurationProjectId : library?.projectId ?? null,
 });
+const sessions = new Map();
+const fixtureDialogs = new WeakSet();
+// Browser fixtures also issue direct API calls. Redeem the one-time key once and
+// share that session only with the matching disposable test origin.
+export async function openTestPage(page, address) {
+  const match = /^(.*#launch=[a-f0-9]{64})(#.*)?$/u.exec(address);
+  if (!match) return page.goto(address);
+  const url = match[1];
+  if (!sessions.has(url)) await readBoot(url);
+  const origin = new URL(url).origin;
+  if (!fixtureDialogs.has(page)) {
+    fixtureDialogs.add(page);
+    page.on("dialog", dialog => {
+      if (dialog.type() === "confirm" && /\n(?:POST|DELETE|PUT) \/api\//u.test(dialog.message())) return dialog.accept();
+      return dialog.dismiss();
+    });
+  }
+  await page.addInitScript(({ origin, token }) => {
+    if (location.origin === origin) sessionStorage.setItem("atelier.session", token);
+  }, { origin, token: sessions.get(url) });
+  return page.goto(origin + "/" + (match[2] ?? ""));
+}
 async function readBoot(url) {
-  const page = await (await fetch(url)).text();
+  const headers = sessions.has(url) ? readOptions(sessions.get(url)).headers : { "x-portal-launch": new URL(url).hash.slice(8) };
+  const page = await (await fetch(url, { headers })).text();
   assert.ok(!page.includes("__ATELIER_BOOTSTRAP__"));
   const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
+  sessions.set(url, boot.token);
   clientTargets.set(boot.token, visibleTarget(boot.library, boot.epoch));
   return { page, boot };
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "tcrn.retrieval-eval-thresholds.v1",
   "note": "Measured on the corpus this digest names, with no margin, per Owner ruling TCRN-CROSS-MIN-164 D4. Every floor here is the value scripts/retrieval-eval.mjs produced on this corpus when TCRN-CROSS-SUB-303 re-recorded it under recall-inputs.ts, at the strong-hit threshold strong-threshold.json holds; none was rounded, and none carries headroom. The historical development set keeps the floors it was frozen with, and the pre-registered holdout keeps its pre-registered floors. A number that moves in either direction is a fact about the scorer or the corpus, which is what this gate exists to surface. MIN-235 D9 (TCRN-CROSS-SUB-303): small-library.json joined the corpus and the strong-hit threshold is counted in recallScoreUnit, becoming each index's own bm25 floor; re-measured at 3 (a floor of 17.9719 on the 600-record mixed index), every floor below is unchanged and only the corpus digest moved.",
-  "corpusDigest": "e6e2e223e515872bd76b8e4730d32576b8d9443584fe201e44e2cbc54bd56fe5",
+  "corpusDigest": "be501da24e13f3fc7bdc8e4404235bed353792513a0658fa3f1ca75c0b7f4fab",
   "cardsOnly": {
     "hitAt1": 21,
     "hitAt3": 28,
@@ -26,7 +26,7 @@
   },
   "incidentReplayIndependent": {
     "fixture": "incident-replay-frozen.json",
-    "fixtureDigest": "07c4b499c4eafe6183bee92478231f8b17403e35119675e9677e967fae5039a3",
+    "fixtureDigest": "b623c9333190597e4775dff138b0bd234a0de2e1eaab071bba55e198ac16b2b3",
     "role": "development-seen-after-scoring",
     "pairsAtLeast": 20,
     "hitAt1": 19,

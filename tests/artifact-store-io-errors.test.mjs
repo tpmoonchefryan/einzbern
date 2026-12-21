@@ -26,8 +26,9 @@ async function fixture(t) {
 }
 
 async function withFailure(method, target, code, operation) {
-  const filesystemMethod = method === "readFile" ? "open" : method;
+  const filesystemMethod = method === "read" ? "open" : method;
   const original = fsPromises[filesystemMethod];
+  const opened = [];
   let hits = 0;
   const fail = () => {
     hits += 1;
@@ -35,9 +36,10 @@ async function withFailure(method, target, code, operation) {
   };
   fsPromises[filesystemMethod] = async (path, ...args) => {
     if (String(path) === target) {
-      if (method === "readFile") {
+      if (method === "read") {
         const handle = await original(path, ...args);
-        handle.readFile = async () => fail();
+        opened.push(handle);
+        handle.read = async () => fail();
         return handle;
       }
       return fail();
@@ -47,6 +49,7 @@ async function withFailure(method, target, code, operation) {
   syncBuiltinESMExports();
   try {
     await operation();
+    for (const handle of opened) assert.equal(handle.fd, -1, "read failures release the blob handle");
     assert.ok(hits > 0, "the exact-path filesystem failure was exercised");
   } finally {
     fsPromises[filesystemMethod] = original;
@@ -73,7 +76,7 @@ for (const code of ["EIO", "EACCES"]) {
   }
 }
 
-for (const method of ["lstat", "open", "readFile"]) {
+for (const method of ["lstat", "open", "read"]) {
   test(`artifact verification aggregates ${method} EIO and continues to another damaged blob`, async (t) => {
     const fx = await fixture(t);
     const entries = [...fx.receipts].sort((a, b) => a.sha256.localeCompare(b.sha256));

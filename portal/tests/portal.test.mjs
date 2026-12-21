@@ -163,7 +163,7 @@ test("the page boots with the shipped locale contract and needs nothing outside 
   const fixture = await scratch("tcrn-portal-conservation-locale-", "TCRN-PORTAL-CONSERVATION-LOCALE");
   const { child, url } = await startPortal(fixture);
   t.after(async () => { child.kill(); await rm(fixture.base, { recursive: true, force: true }); });
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: { "x-portal-launch": new URL(url).hash.slice(8) } });
   assert.equal(response.status, 200);
   const page = await response.text();
   assert.ok(!page.includes("__ATELIER_BOOTSTRAP__"));

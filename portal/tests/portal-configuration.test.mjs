@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
 import { R46_AT, R47_COORDINATION_KEYS, RETIRED_PERSONA_ACTIONS, TEST_ACTOR, appendHistoricalAttestationEnable, asDevice, assert, cli, cliRefusal, ensureProjectCoordination, execFileAsync, forgeOwnStream, join, managedSection, mkdir, mkdtemp, normalizedSection, portalRoot, readBoot, readFile, readOptions, realpath, registeredLibrary, request, rm, scratch, sectionDigest, startPortal, test, tmpdir, unordered, unregisterLibrary, withoutSource, writeFile, writeOptions } from "./portal-support.mjs";
+import { link } from "node:fs/promises";
 import { dirname } from "node:path";
 import { cachePath, lockPath, withFileLock } from "../../scripts/lib/registry-lock.mjs";
 
@@ -36,6 +37,21 @@ test("AGENTS.md read/write is allow-listed and reconciliation reports line-level
   const escapedWrite = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "../AGENTS.md", text: "no" }));
   assert.equal(escapedWrite.response.status, 404);
   assert.equal(escapedWrite.body.reasonCode, "PORTAL_PATH_ESCAPE");
+  const page = await fetch(url);
+  assert.equal(page.headers.get("content-security-policy"), "frame-ancestors 'none'");
+  assert.equal(page.headers.get("x-frame-options"), "DENY");
+  await page.text();
+  const framed = await fetch(url, { headers: { "Sec-Fetch-Dest": "iframe" } });
+  assert.equal(framed.status, 403);
+  const readback = await request(url, "/api/agents-md", readOptions(boot.token));
+  await link(readback.body.path, join(fixture.base, "alias.md"));
+  const denied = await request(url, "/api/agents-md", readOptions(boot.token));
+  assert.deepEqual([denied.response.status, denied.body.reasonCode], [409, "PORTAL_PATH_ESCAPE"]);
+  const deniedReconcile = await request(url, "/api/agents-md/reconcile", readOptions(boot.token));
+  assert.deepEqual([deniedReconcile.response.status, deniedReconcile.body.reasonCode], [409, "PORTAL_PATH_ESCAPE"]);
+  const deniedWrite = await request(url, "/api/agents-md", writeOptions(boot.token, "PUT", { file: "AGENTS.md", text: "blocked" }));
+  assert.equal(deniedWrite.response.status, 409);
+  assert.equal(await readFile(readback.body.path, "utf8"), readback.body.text);
 });
 
 test("E01/E05/E13: Atelier edits a custom library rule and routes navigation through the shared setting", async (t) => {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { openTestPage } from "./portal-support.mjs";
 // Browser configuration checks run when the host supplies its existing Playwright module.
 import assert from "node:assert/strict";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -186,7 +187,7 @@ async function exerciseModelPage(t, browser, label, legacyEngineCli = null) {
   const { decisionId, portal, boot, context } = await openSeededPortal(t, browser, label, { legacyEngineCli });
   const page = await context.newPage();
   const traffic = captureApi(page);
-  await page.goto(`${portal.url}#/models`);
+  await openTestPage(page, `${portal.url}#/models`);
   await page.getByRole("tab", { name: "Codex", exact: true }).waitFor();
   await page.getByText("audit-model-one", { exact: true }).first().waitFor();
 
@@ -234,9 +235,9 @@ async function exerciseModelPage(t, browser, label, legacyEngineCli = null) {
   await page.getByRole("tab", { name: "Kiro", exact: true }).click();
   await page.getByRole("tab", { name: "DeepSeek Harness", exact: true }).click();
   await page.getByText("Unsaved local note for audit", { exact: true }).waitFor();
-  await page.goto(`${portal.url}#/settings`);
+  await openTestPage(page, `${portal.url}#/settings`);
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-  await page.goto(`${portal.url}#/models`);
+  await openTestPage(page, `${portal.url}#/models`);
   await page.getByText("Unsaved local note for audit", { exact: true }).waitFor({ timeout: 8000 });
   pageEvidence.captures.draftAfterNavigation = await capturePage(page, `models-dsh-draft-return-${label}`);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -244,9 +245,9 @@ async function exerciseModelPage(t, browser, label, legacyEngineCli = null) {
   await page.getByText("seed", { exact: true }).first().waitFor();
 
   await editTier(page, "audit-model-spare", `Saved ${label} note`);
-  await page.goto(`${portal.url}#/settings`);
+  await openTestPage(page, `${portal.url}#/settings`);
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-  await page.goto(`${portal.url}#/models`);
+  await openTestPage(page, `${portal.url}#/models`);
   await page.getByText(`Saved ${label} note`, { exact: true }).waitFor();
   const saveButton = page.getByRole("button", { name: "Save", exact: true });
   await saveButton.click();
@@ -287,7 +288,7 @@ test("STORY-045 AC1/AC2: model tabs read and write v1/v2 host keys, keep drafts,
   }
 
   const port = v2.page.locator('[data-setting="portal.port"]');
-  await v2.page.goto(`${v2.portal.url}#/settings`);
+  await openTestPage(v2.page, `${v2.portal.url}#/settings`);
   await v2.page.getByRole("tab", { name: "Atelier", exact: true }).click();
   await port.waitFor();
   assert.equal(await port.locator("input").inputValue(), "9014");
@@ -370,7 +371,7 @@ test("STORY-036: model groups retain categories, host overrides and Codex condit
   const modelTab = (name) => page.getByRole("tab", { name, exact: true });
   const setting = (key) => page.locator(`[data-setting="${key}"]`);
   const snapshots = {};
-  await page.goto(`${portal.url}#/models`);
+  await openTestPage(page, `${portal.url}#/models`);
   const dual = setting("execution.codexDualConversation");
   const polling = setting("execution.codexAllowNonCoordinatorPolling");
   await polling.waitFor();
@@ -433,9 +434,9 @@ test("STORY-036: model groups retain categories, host overrides and Codex condit
   assert.equal(draftCodex.selectedPolicy.categories.some((row) => row.id === "review"), false);
   assert.equal(traffic.rows.filter((event) => event.kind === "request" && event.method === "POST"
     && new URL(event.url).pathname === "/api/model-policy").length, writesBeforeDraft, "Add to draft sends no persistence request");
-  await page.goto(`${portal.url}#/settings`);
+  await openTestPage(page, `${portal.url}#/settings`);
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-  await page.goto(`${portal.url}#/models`);
+  await openTestPage(page, `${portal.url}#/models`);
   await page.getByText("Review model group", { exact: true }).waitFor();
   await categories.getByRole("button", { name: "Undo changes", exact: true }).click();
   await page.getByText("Review model group", { exact: true }).waitFor({ state: "hidden" });
@@ -463,7 +464,7 @@ test("STORY-036: model groups retain categories, host overrides and Codex condit
   const french = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fr-FR" });
   browserResources(t).defer(() => french.close());
   const frenchPage = await french.newPage();
-  await frenchPage.goto(`${portal.url}#/models`);
+  await openTestPage(frenchPage, `${portal.url}#/models`);
   await frenchPage.getByRole("tab", { name: "Codex", exact: true }).waitFor();
   await frenchPage.getByText("audit-model-one", { exact: true }).waitFor();
   const frenchWidth = await frenchPage.evaluate(() => ({
@@ -502,7 +503,7 @@ test("STORY-034: Rules saves AGENTS.md in its managed output scope from All proj
     response.request().method() === method && new URL(response.url()).pathname === "/api/agents-md");
 
   const loading = agentsResponse("GET");
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   const loaded = await loading;
   assert.equal(new URL(loaded.url()).searchParams.get("scope"), "managed-output");
   const readback = await loaded.json();
@@ -545,7 +546,7 @@ test("AC-034: Rules stores both library switches through the browser, API, and C
     { key: "agents.sharedNavigation", label: "Write navigation", on: "written", off: "declined" },
   ];
   const evidence = { initial: {}, writes: [], reread: {}, cliReadback: {}, browserApiTraffic: traffic.rows };
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   for (const item of cases) {
     const initial = settings.body.settings.find((entry) => entry.key === item.key);
     assert.ok(initial, `${item.key} is available on Rules`);
@@ -556,6 +557,19 @@ test("AC-034: Rules stores both library switches through the browser, API, and C
     const control = page.getByRole("switch", { name: item.label, exact: true });
     await control.waitFor();
     assert.equal(await control.isChecked(), startValue === item.on, `${item.key} starts at its read value`);
+    const writes = () => traffic.rows.filter(row => row.kind === "request" && row.method === "POST").length;
+    const count = writes();
+    await page.evaluate(() => {
+      window.nativeConfirm = window.confirm;
+      window.cancelled = [];
+      window.confirm = message => { window.cancelled.push(message); return false; };
+    });
+    await control.click();
+    const cancelled = await page.evaluate(() => { window.confirm = window.nativeConfirm; return window.cancelled; });
+    assert.equal(cancelled.length, 1);
+    assert.ok(cancelled[0].includes(item.key));
+    assert.equal(writes(), count);
+    assert.equal(await control.isChecked(), startValue === item.on);
     evidence.initial[item.key] = { value: startValue, layer: initial.layer, scope: initial.scope,
       checked: await control.isChecked() };
 
@@ -613,7 +627,7 @@ test("STORY-060: rule drops back into the same displayed position do not write o
   const page = await context.newPage();
   const traffic = captureApi(page);
   const evidence = { story: "060", seedWrites, initial: null, noops: [], afterDelta: null, actualMove: null, lostResponseRetry: null, browserApiTraffic: null };
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   const row = (title) => page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
   await row("Alpha").waitFor();
   await row("Beta").waitFor();
@@ -741,7 +755,7 @@ test("STORY-061: stale reorder feedback follows the latest GET and disabled reas
   const traffic = captureApi(page);
   const evidence = { story: "061", seedWrites, beforeConflict: null, competingWrite: null, staleResponse: null, conflictRead: null,
     retry: null, afterRetry: null, failedRead: null, recoveredRead: null, disabledReasons: null, browserApiTraffic: null };
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   const row = (title) => page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
   await row("Alpha").waitFor();
   await row("Beta").waitFor();
@@ -907,7 +921,7 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
     await route.fulfill(response);
     activeGate = null;
   });
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   const row = (title) => page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
   await row("Alpha").waitFor();
   await row("Beta").waitFor();
@@ -1153,7 +1167,7 @@ test("STORY-064: supported legacy and current rule hashes settle 200, real 409, 
 
   for (const [index, hash] of hashes.entries()) {
     const routeStart = traffic.rows.length;
-    await page.goto(`${portal.url}${hash}`);
+    await openTestPage(page, `${portal.url}${hash}`);
     if (index > 0) await page.reload();
     await row("Alpha").waitFor();
     await row("Beta").waitFor();
@@ -1274,7 +1288,7 @@ test("STORY-064: supported legacy and current rule hashes settle 200, real 409, 
   }
 
   const failedReadStart = traffic.rows.length;
-  await page.goto(`${portal.url}#prose`);
+  await openTestPage(page, `${portal.url}#prose`);
   await page.reload();
   await row("Alpha").waitFor();
   const { boot: failedReadBootB } = await readBoot(portalB.url);
@@ -1402,7 +1416,7 @@ test("STORY-065: all health details keep positive token spacing and localized ke
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const traffic = captureApi(page);
-    await page.goto(`${portal.url}#/health`);
+    await openTestPage(page, `${portal.url}#/health`);
     try {
       await page.locator(".atelier-checks > li").first().waitFor();
     } catch (error) {
@@ -1560,7 +1574,7 @@ test("STORY-040: settings read back scoped edits, keyboard help, authority retri
   const setting = (key) => page.locator(`[data-setting="${key}"]`);
   const tab = (name) => page.getByRole("tab", { name, exact: true });
   const snapshots = {};
-  await page.goto(`${portal.url}#/settings`);
+  await openTestPage(page, `${portal.url}#/settings`);
   await chooseProject(page, "TCRN-ATELIER-CONFIG-SETTINGS");
   const authority = setting("design.authority");
   await authority.waitFor();
@@ -1693,7 +1707,7 @@ test("Gates and Rules show proposal previews with stored rejection reasons", { s
     },
   });
   const page = await context.newPage();
-  await page.goto(`${portal.url}#/gates`);
+  await openTestPage(page, `${portal.url}#/gates`);
   await chooseProject(page, "All projects");
   const proposals = page.locator(".atelier-system-proposal");
   const gate = proposals.filter({ hasText: "audit-gate" });
@@ -1719,7 +1733,7 @@ test("Gates and Rules show proposal previews with stored rejection reasons", { s
     ["legacy-gate", "rejected", undefined, undefined],
   ]);
 
-  await page.goto(`${portal.url}#/rules`);
+  await openTestPage(page, `${portal.url}#/rules`);
   const rule = proposals.filter({ has: page.getByRole("button", { name: "Reject", exact: true }) });
   await rule.getByRole("button", { name: "Reject", exact: true }).click();
   await dialog.getByText(/Enabled/u).waitFor();
@@ -1733,4 +1747,42 @@ test("Gates and Rules show proposal previews with stored rejection reasons", { s
   if (EVIDENCE_DIRECTORY) await writeFile(join(EVIDENCE_DIRECTORY, "proposal-results.json"), JSON.stringify({
     pending, rejected, gateReceipt, reread, rulePreview, ruleReceipt, ruleReadback,
   }, null, 2) + "\n");
+});
+
+test("920: cancelling either rule toggle sends no write and accepting updates the rule", { skip: PLAYWRIGHT_SKIP }, async t => {
+  const fixture = await browserScratch(t, "tcrn-rule-confirm-", "RULE-CONFIRM");
+  const portal = await startPortal(fixture);
+  const { boot } = await readBoot(portal.url);
+  await createOrderRule(portal, boot, { id: "custom-confirm", title: "Confirm rule", order: 80 });
+  const browser = await launchBrowser(t, chromium, { headless: true });
+  const page = await browser.newPage({ locale: "en-US" });
+  const endpoint = "/api/rules/custom-confirm";
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === endpoint) writes.push(request.postDataJSON().action);
+  });
+  await openTestPage(page, portal.url + "#/rules");
+  const control = page.getByRole("switch", { name: "Confirm rule", exact: true });
+  await control.waitFor();
+  const initial = await control.isChecked();
+  for (const checked of [initial, !initial]) {
+    const action = checked ? "disable" : "enable";
+    const count = writes.length;
+    await page.evaluate(() => {
+      window.nativeConfirm = window.confirm;
+      window.confirm = message => { window.promptText = message; return false; };
+    });
+    await control.click();
+    const message = await page.evaluate(() => { window.confirm = window.nativeConfirm; return window.promptText; });
+    assert.ok(message.includes(action) && message.includes(endpoint));
+    assert.equal(await control.isChecked(), checked);
+    assert.equal(writes.length, count);
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === endpoint);
+    await control.click();
+    const receipt = await saved;
+    assert.equal(receipt.status(), 200, (await receipt.json()).reasonCode);
+    assert.equal(writes.at(-1), action);
+    await page.reload();
+    assert.equal(await control.isChecked(), !checked);
+  }
 });

@@ -4,7 +4,7 @@
   "unit": "recallScoreUnit (packages/core/src/recall.ts): the bm25 weight of a word exactly one of a library's N indexed records carries, ln((N - 0.5) / 1.5), floored at 1e-6 as FTS5 floors a non-positive inverse document frequency. The threshold is counted in this unit and becomes the bm25 floor tau x unit in the library a prompt is put to (recallStrongHitFloor); a score below is divided by the unit of its own index.",
   "method": "The smallest whole number strictly above the best score, in that unit, any unrelated prompt reaches -- the recorded cross-project corpus's unrelated group (negative-queries.json) on the mixed index of this corpus (cards, minutes and work records, built as recall-inputs.ts builds them) and the small library's unrelated group (small-library.json) -- provided it is no higher than the lowest score a query of the small library's related group reaches for its own Story. Whole numbers, because retrieval.tau takes whole numbers. No margin beyond the step (TCRN-CROSS-MIN-164 D4). Recompute with node scripts/retrieval-eval.mjs --calibrate; the gate refuses a threshold the rule does not give on the corpus it names or a window the corpus no longer gives, and when no whole number separates the two groups it fails rather than pick one, because that trade-off belongs to the Owner (MIN-235 D9).",
   "calibration": {
-    "corpusDigest": "8ab57dd9d916a3968a0a93ea719fa2f2eddcbed5fa79eeb570bdb6c90fe6d182",
+    "corpusDigest": "47acefe68c38e274bce7d5ec529ceed48f12677cffa353d80acc4af8ad913029",
     "files": [
       "cards-compact.json",
       "minutes-compact.json",
@@ -14,15 +14,15 @@
     ],
     "step": 1,
     "window": {
-      "above": 2.8339,
+      "above": 2.8338,
       "atMost": 3.5184
     },
     "large": {
       "index": "mixed",
       "documents": 600,
       "unit": 5.9906,
-      "maximumUnrelated": 2.8339,
-      "maximumUnrelatedScore": 16.9767,
+      "maximumUnrelated": 2.8338,
+      "maximumUnrelatedScore": 16.9765,
       "unrelatedScores": [
         {
           "query": "how do I cook the rice and the beans",
@@ -41,18 +41,18 @@
         },
         {
           "query": "what is the weather like in Paris today",
-          "best": 1.5139,
-          "bm25": 9.069
+          "best": 1.5138,
+          "bm25": 9.0689
         },
         {
           "query": "write a short poem about the sea and the sky",
           "best": 1.7796,
-          "bm25": 10.6612
+          "bm25": 10.6611
         },
         {
           "query": "name the capital of Australia and the capital of Peru",
           "best": 1.0004,
-          "bm25": 5.9929
+          "bm25": 5.9928
         },
         {
           "query": "how many calories are in a banana",
@@ -61,23 +61,23 @@
         },
         {
           "query": "recommend a good novel for a long train ride",
-          "best": 2.8339,
-          "bm25": 16.9767
+          "best": 2.8338,
+          "bm25": 16.9765
         },
         {
           "query": "今天的天气怎么样",
           "best": 2.5153,
-          "bm25": 15.0682
+          "bm25": 15.068
         },
         {
           "query": "推荐一部好看的电影",
-          "best": 1.8092,
-          "bm25": 10.8381
+          "best": 1.8091,
+          "bm25": 10.8377
         },
         {
           "query": "红烧肉怎么做才好吃",
           "best": 1.1764,
-          "bm25": 7.0476
+          "bm25": 7.0474
         },
         {
           "query": "周末去爬山要带些什么",
@@ -87,12 +87,12 @@
         {
           "query": "帮我写一首关于春天的诗",
           "best": 1.4894,
-          "bm25": 8.9226
+          "bm25": 8.9225
         },
         {
           "query": "北京到上海的高铁要多久",
           "best": 1.3983,
-          "bm25": 8.3769
+          "bm25": 8.3768
         },
         {
           "query": "猫咪不爱喝水怎么办",
@@ -102,7 +102,7 @@
         {
           "query": "明天早上七点叫我起床",
           "best": 1.9091,
-          "bm25": 11.437
+          "bm25": 11.4369
         }
       ]
     },
@@ -210,7 +210,7 @@
       "chainVersion": 9124,
       "headEventHash": "c0ca7416385150e2eb1a00e35c15dac0b0c433884c3f7770e32ed3100e9d9366"
     },
-    "recordingDigest": "8c4fe40692a836635c90083dfff6815b968f2a44987e6638ab90a63095551942"
+    "recordingDigest": "a27b5bd183fc97752a018ba11025535599218040b53153dd4bf818ad62b0a1cc"
   },
   "smallLibrary": {
     "file": "small-library.json",

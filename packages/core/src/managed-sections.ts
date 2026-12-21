@@ -22,11 +22,11 @@
 
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
+import { lstat, readFile, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { parseStrictInstant } from "../../protocol/src/index.js";
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { backupsPath } from "./device-home.js";
 import type { ConfigRecord } from "./config-records.js";
 
@@ -530,8 +530,7 @@ export async function applyManagedWrite(plan: ManagedWritePlan, options: { reado
     backupPath = join(options.backupRoot ?? backupsPath(), stamp, "managed-sections",
       createHash("sha256").update(dirname(plan.filePath)).digest("hex").slice(0, 16), plan.file);
     if (!await exists(backupPath)) {
-      await mkdir(dirname(backupPath), { recursive: true });
-      await writeFileAtomic(backupPath, plan.before);
+      await writePrivateBackup(backupPath, plan.before);
     }
   }
   await writeFileAtomic(plan.filePath, plan.after);

@@ -35,7 +35,8 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { COMPRESSED_BYTES_MAX, decodeBounded, readBoundedFile } from "./bounded-decode.js";
+import { verifyOfficial } from "../../../skill/mana-orchestrate/scripts/install.mjs";
 
 import { canonicalJson, compareCanonicalText } from "../../protocol/src/index.js";
 import { AGENTS_FILE, CLAUDE_FILE, resolveSection } from "./agents-sections.js";
@@ -108,6 +109,7 @@ export const RELEASE_REASON_CODES = Object.freeze([
   "INSTALL_ARCHIVE_INVALID",
   "INSTALL_ARCHIVE_UNREADABLE",
   "INSTALL_SHA256_MISSING",
+  "OFFICIAL_SIGNATURE_INVALID",
   "INSTALL_TREE_DIGEST_MISMATCH",
 ] as const);
 export type ReleaseReasonCode = typeof RELEASE_REASON_CODES[number];
@@ -251,16 +253,16 @@ function checkedRelease(source: string, version: string, files: readonly Release
   return { source, version, installTreeDigest: stated, files: tree, manifest: manifestFile.bytes };
 }
 
-async function releaseFromArchive(source: string): Promise<Release> {
+async function releaseFromArchive(source: string, requireReceipt = false): Promise<Release> {
   let bytes: Buffer;
   try {
-    bytes = await readFile(source);
+    bytes = await readBoundedFile(source, COMPRESSED_BYTES_MAX);
   } catch (error) {
     return releaseFail("INSTALL_ARCHIVE_UNREADABLE", `${source} cannot be read (${String((error as { code?: string }).code ?? "error")})`, { file: source });
   }
   let stated: string;
   try {
-    stated = await readFile(`${source}.sha256`, "utf8");
+    stated = (await readBoundedFile(`${source}.sha256`, 65536)).toString("utf8");
   } catch {
     return releaseFail("INSTALL_SHA256_MISSING", `${source}.sha256 cannot be read: an archive is installed only with the sha256 it was published with`, { file: `${source}.sha256` });
   }
@@ -268,11 +270,22 @@ async function releaseFromArchive(source: string): Promise<Release> {
   if (!DIGEST.test(expected)) releaseFail("INSTALL_SHA256_MISSING", `${source}.sha256 does not state a sha256`, { file: `${source}.sha256` });
   const actual = sha256(bytes);
   if (actual !== expected) releaseFail("INSTALL_ARCHIVE_DIGEST_MISMATCH", `${source} does not have the sha256 it was published with`, { required: expected, actual });
+  let signedVersion: string | null = null;
+  try {
+    const sidecar = source + ".sig.json";
+    const stats = await lstat(sidecar);
+    if (!stats.isFile()) throw new Error("Invalid sidecar");
+    signedVersion = verifyOfficial(await readBoundedFile(sidecar, 8192), "engine", actual).version;
+  } catch (error) {
+    if (requireReceipt || (error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return releaseFail("OFFICIAL_SIGNATURE_INVALID", "The release signature could not be verified");
+    }
+  }
   let tar: Buffer;
   try {
-    tar = gunzipSync(bytes);
+    tar = await decodeBounded(bytes, "gzip");
   } catch {
-    return releaseFail("INSTALL_ARCHIVE_INVALID", "the archive is not gzip data", { file: source });
+    return releaseFail("INSTALL_ARCHIVE_INVALID", "the archive is not gzip data or exceeds the decoded byte ceiling", { file: source });
   }
   const entries = readUstar(tar);
   const top = entries[0]?.path.split("/")[0] ?? "";
@@ -280,6 +293,7 @@ async function releaseFromArchive(source: string): Promise<Release> {
   if (!isEngineVersion(version) || !entries.every((entry) => entry.path.startsWith(`${top}/`))) {
     releaseFail("INSTALL_ARCHIVE_INVALID", `the archive is not one ${BRAND.engine.id}-<version>/ directory`, { file: source });
   }
+  if (signedVersion !== null && version !== signedVersion) releaseFail("OFFICIAL_SIGNATURE_INVALID", "The signed version differs from the archive");
   return checkedRelease(source, version, entries.map((entry) => ({ ...entry, path: entry.path.slice(top.length + 1) })));
 }
 
@@ -318,6 +332,9 @@ async function readRelease(source: string): Promise<Release> {
   }
   if (stats.isDirectory()) return releaseFromDirectory(source);
   if (!stats.isFile()) releaseFail("INSTALL_ARCHIVE_INVALID", `${source} is neither a release archive nor an unpacked release`, { file: source });
+  // Plan and apply keep the original .sig.json path, so removing a required
+  // receipt between them cannot silently turn the operation into a local build.
+  if (source.endsWith(".sig.json")) return releaseFromArchive(source.slice(0, -9), true);
   return releaseFromArchive(source);
 }
 

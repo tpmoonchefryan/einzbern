@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 
 import { spawnCommandSync as spawnSync } from "../../../skill/mana-orchestrate/scripts/process-launch.mjs";
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { backupsPath, deviceHome, ensureDeviceDirectory, userDisabled } from "./device-home.js";
 import { utcStamp } from "./host-writable-roots.js";
 import type { ModelsTierRecord } from "./models-tiers.js";
@@ -396,8 +396,7 @@ export async function applyOpenCodePlugin(plan: OpenCodePluginPlan, input: { rea
   if (plan.before !== null) {
     const backup = join(backupsPath(input.deviceHome), stamp, "host-plugins", OPENCODE_HOST, OPENCODE_PLUGIN_ENTRY);
     if (entryKind(backup) === null) {
-      await ensureDeviceDirectory(dirname(backup));
-      await writeFileAtomic(backup, plan.before);
+      await writePrivateBackup(backup, plan.before);
     }
   }
   if (plan.after === null) {
@@ -563,8 +562,7 @@ export async function applyOpenCodeProfiles(plan: OpenCodeProfilesPlan, input: {
     if (file.before !== null) {
       const backup = join(backupsPath(input.deviceHome), stamp, "host-profiles", OPENCODE_HOST, `${file.name}.md`);
       if (entryKind(backup) === null) {
-        await ensureDeviceDirectory(dirname(backup));
-        await writeFileAtomic(backup, file.before);
+        await writePrivateBackup(backup, file.before);
       }
     }
     if (file.after === null) await rm(file.path, { force: true });

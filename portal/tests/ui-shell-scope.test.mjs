@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { openTestPage } from "./portal-support.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -124,7 +125,7 @@ test("a rebuilt Atelier preserves preferences and follows only a confirmed libra
     localStorage.setItem("tcrn.workflow.portal.locale", "en");
     localStorage.setItem("tcrn.workflow.portal.theme", "dark");
   });
-  await page.goto(portal.url + "#/projects");
+  await openTestPage(page, portal.url + "#/projects");
   const projects = page.locator("[data-page=projects]");
   await projects.locator(".atelier-project-layout").waitFor();
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
@@ -229,8 +230,8 @@ test("an old scope error defers directory refresh until the registration switch 
         return send(path, options);
       };
     }, trusted);
-    await page.goto(portal.url + "#/projects");
-    const button = (path) => page.locator(`[data-atelier-unregister-trigger="${path}"]`)
+    await openTestPage(page, portal.url + "#/projects");
+    const button = (path) => page.locator(`[data-atelier-unregister-trigger=${JSON.stringify(path)}]`)
       .locator("xpath=ancestor::*[@role='row'][1]").locator(".atelier-actions button").first();
     await button(fixture.second.project).click();
     await page.waitForFunction(() => window.scopeErrorObserved);
@@ -271,7 +272,7 @@ test("Atelier applies board defaults, remembered choices, and real shell state t
     await writeEvidence("working-directory-portal.json", { startup: portal.listening, stdout: portalStdout, stderr: portalStderr });
   });
 
-  const overview = await nextPending(page, () => page.goto(portal.url), null);
+  const overview = await nextPending(page, () => openTestPage(page, portal.url), null);
   assert.equal(overview.counts.workValidation, 2);
   await projectButton(page).getByText("All projects", { exact: true }).waitFor();
   await page.locator(".atelier-pending").getByText(betaWork.title, { exact: true }).waitFor();
@@ -411,7 +412,7 @@ test("a new explicitly launched Atelier also reads the whole library on Overview
   page.setDefaultTimeout(15_000);
   const traffic = recordTraffic(page, "explicit-library");
   t.after(() => traffic.retain());
-  const pending = await nextPending(page, () => page.goto(portal.url), null);
+  const pending = await nextPending(page, () => openTestPage(page, portal.url), null);
   assert.equal(pending.counts.workValidation, 2);
   await projectButton(page).getByText("All projects", { exact: true }).waitFor();
   assert.deepEqual(traffic.errors, []);
@@ -440,7 +441,7 @@ test("STORY-063: selected registration actions explain their disabled reasons in
     ko: { switchLabel: "전환", removeLabel: "삭제", switchReason: "이미 선택된 등록입니다.", removeReason: "사용 중인 등록은 이 행에서 삭제할 수 없습니다." },
     fr: { switchLabel: "Sélectionner", removeLabel: "Supprimer", switchReason: "Cette inscription est déjà sélectionnée.", removeReason: "Cette inscription est utilisée et ne peut pas être supprimée depuis cette ligne." },
   };
-  const rowFor = (path) => page.locator(`[data-atelier-unregister-trigger="${path}"]`).locator("xpath=ancestor::*[@role='row'][1]");
+  const rowFor = (path) => page.locator(`[data-atelier-unregister-trigger=${JSON.stringify(path)}]`).locator("xpath=ancestor::*[@role='row'][1]");
   const actionButtons = (row) => row.locator(".atelier-actions button");
   const reasonEvidence = async (button) => button.evaluate((element) => {
     const describedBy = (element.getAttribute("aria-describedby") ?? "").split(/\s+/u).filter(Boolean);
@@ -493,7 +494,7 @@ test("STORY-063: selected registration actions explain their disabled reasons in
     return { request: response.request().postDataJSON(), status: response.status(), receipt: body };
   };
 
-  await page.goto(`${portal.url}#/projects`);
+  await openTestPage(page, `${portal.url}#/projects`);
   await page.locator(".atelier-project-layout").waitFor();
   await rowFor(fixture.proseRoot).waitFor();
   await rowFor(betaRoot).waitFor();
@@ -538,8 +539,8 @@ test("STORY-063: selected registration actions explain their disabled reasons in
   assert.equal(unregisterRequests.length, 1);
   assert.equal(unregisterRequests[0].body?.confirm, undefined, "cancellation never sends the confirm:true write");
   const registryAfter = await cli(["library-list"], fixture.deviceEnv);
-  assert.ok(JSON.stringify(registryBefore).includes(betaRoot));
-  assert.ok(JSON.stringify(registryAfter).includes(betaRoot), "the registration remains after canceling the preview");
+  assert.ok(registryBefore.entries.some(entry => entry.projectPath === betaRoot));
+  assert.ok(registryAfter.entries.some(entry => entry.projectPath === betaRoot), "the registration remains after canceling the preview");
   evidence.removalPreview = { request: unregisterRequests[0].body, status: unregisterResponse.status(), receipt: unregisterPlan,
     registryBefore, registryAfter, rowAfterCancel, remainingRegisteredRowCount: await rowFor(betaRoot).count() };
   await traffic.retain();
@@ -557,7 +558,7 @@ test("the mobile navigation sheet keeps the group control and pin independently 
   const browser = await launchBrowser(t, chromium, { headless: true });
   const page = await browser.newPage({ viewport: { width: 390, height: 900 }, locale: "en-US" });
   page.setDefaultTimeout(10_000);
-  await page.goto(portal.url + "#/work");
+  await openTestPage(page, portal.url + "#/work");
   await projectButton(page).getByText("ATELIER-VISUAL", { exact: true }).waitFor();
   for (const [trigger, panel] of [["[data-shell-bell]", ".atelier-notification-popover"], ["[data-shell-avatar]", "[data-panel='account']"]]) {
     await page.locator(trigger).click();
@@ -674,7 +675,7 @@ test("Repair-06 modal widths and unregister cancellation preserve the registrati
       (message.type() === "error" ? browserStderr : browserStdout).push({ theme, ...row });
     });
     page.on("pageerror", (error) => browserStderr.push({ theme, type: "pageerror", text: error.message }));
-    await page.goto(portal.url + "#/variables");
+    await openTestPage(page, portal.url + "#/variables");
     await page.locator('[data-page="variables"]').waitFor();
     const captures = [];
     const themeMeasurements = {};

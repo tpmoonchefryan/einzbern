@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -127,13 +127,25 @@ test("INIT115-2: probe reads CLI version and macOS Desktop bundle without claimi
   assert.equal(mismatched.desktop.status, "unknown");
 });
 
+test("INIT115-3: equivalent Windows and POSIX paths render the same portable bridge", () => {
+  const windows = { platform: "win32", home: "C:\\fixture", deviceHome: "C:\\fixture\\data\\.einzbern" };
+  const linux = { platform: "linux", home: "/fixture", deviceHome: "/fixture/data/.einzbern" };
+  const rendered = renderOpenCodePlugin(linux);
+  assert.ok(rendered.includes('DEFAULT_DEVICE = "data/.einzbern"'));
+  assert.equal(renderOpenCodePlugin(windows), rendered);
+  for (const input of [windows, linux]) {
+    assert.throws(() => renderOpenCodePlugin({ ...input, deviceHome: "relative" }), { reasonCode: "OPENCODE_PLUGIN_PATH_UNSUPPORTED" });
+  }
+  assert.throws(() => renderOpenCodePlugin({ ...linux, deviceHome: windows.deviceHome }), { reasonCode: "OPENCODE_PLUGIN_PATH_UNSUPPORTED" });
+});
+
 test("INIT115-3: managed local bridge plugin is portable, tamper-checked, backed up and never edits opencode.jsonc", async (t) => {
   const f = await fixture(t);
   await mkdir(f.config, { recursive: true });
   const userJsonc = "// user comment preserved\n{\n  \"model\": \"openai/gpt-5.4\",\n}\n";
   await writeFile(join(f.config, "opencode.jsonc"), userJsonc);
 
-  const rendered = renderOpenCodePlugin({ deviceHome: f.deviceHome, home: f.home, platform: "linux" });
+  const rendered = renderOpenCodePlugin({ deviceHome: f.deviceHome, home: f.home });
   assert.equal(opencodePluginOwnership(rendered), "owned");
   assert.equal(rendered.includes(f.home), false, "no absolute home path embedded");
   assert.equal(rendered.includes(f.deviceHome), false, "no absolute device path embedded");
@@ -480,7 +492,8 @@ test("OpenCode sidebar binds only the local session it created for admitted work
     if (previous === undefined) delete process.env.EINZBERN_HOME;
     else process.env.EINZBERN_HOME = previous;
   });
-  process.env.EINZBERN_HOME = f.home;
+  // Windows TEMP can contain an 8.3 alias. Give the sidebar watcher the long path.
+  process.env.EINZBERN_HOME = join(await realpath(f.root), basename(f.home));
   const directory = process.cwd();
   const location = { directory, project: { id: "local" } };
   const sessions = new Map();

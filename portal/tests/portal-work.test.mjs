@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { runHookEvent } from "../../scripts/einzbern-hook.mjs";
+import { execFileSync } from "node:child_process";
 import { canonicalDocumentBytes } from "../../scripts/lib/canonical-json.mjs";
 // Tests in this file run sequentially; Node isolates each file in a process.
 import { LARGE_STORIES, TEST_ACTOR, appendHistoricalAttestationEnable, asDevice, assert, cli, join, largeLibrary, mkdir, pageOf, pagedWork, portalRoot, readBoot, readFile, readOptions, request, rm, scratch, startPortal, test, unordered, workPagesHarness, writeFile, writeOptions } from "./portal-support.mjs";
@@ -476,19 +476,13 @@ test("INIT-004: recall preview reports hook usage from the same snapshot without
   assert.equal(preview.body.injectedBytes, Buffer.byteLength(hook.context.join("\n"), "utf8"));
   assert.equal(preview.body.injectionNeeded, hook.context.length > 0);
   assert.equal(preview.body.injectionReasonCode, hook.reasonCode);
-  const invokePromptHook = async () => {
-    const prior = { EINZBERN_HOME: process.env.EINZBERN_HOME, EINZBERN_HOST: process.env.EINZBERN_HOST };
-    process.env.EINZBERN_HOME = fixture.deviceEnv.EINZBERN_HOME;
-    process.env.EINZBERN_HOST = "codex";
-    try {
-      return await runHookEvent({ event: "user-prompt-submit", libraryPath: fixture.workspace, cwd: fixture.proseRoot, payload: { prompt: query } });
-    } finally {
-      for (const [key, value] of Object.entries(prior)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
-  };
+  // Match the host's process lifetime. SQLite handles must close before fixture cleanup on Windows.
+  const invokePromptHook = () => JSON.parse(execFileSync(process.execPath, [
+    "--input-type=module", "--eval",
+    "const { runHookEvent } = await import(process.argv[1]); process.stdout.write(JSON.stringify(await runHookEvent(JSON.parse(process.argv[2]))));",
+    new URL("../../scripts/einzbern-hook.mjs", import.meta.url).href,
+    JSON.stringify({ event: "user-prompt-submit", libraryPath: fixture.workspace, cwd: fixture.proseRoot, payload: { prompt: query } }),
+  ], { encoding: "utf8", env: { ...process.env, ...fixture.deviceEnv, EINZBERN_HOST: "codex" } }));
   const actual = JSON.parse(await invokePromptHook()).hookSpecificOutput;
   assert.equal(actual.hookEventName, "UserPromptSubmit");
   assert.equal(actual.additionalContext, hook.context.join("\n"));

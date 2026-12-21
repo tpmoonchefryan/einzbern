@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { spawnCommandSync as spawnSync } from "../../../skill/mana-orchestrate/scripts/process-launch.mjs";
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { backupsPath, ensureDeviceDirectory } from "./device-home.js";
 import { HOST_HOOK_FILES, isEinzbernHookCommand, planHostHooks, readHostHooks } from "./host-hooks.js";
 import type { HostHooksPlan } from "./host-hooks.js";
@@ -339,8 +339,7 @@ export async function applyDevinProfiles(plan: DevinProfilesPlan, input: { reado
     if (file.before !== null) {
       const backup = join(backupsPath(input.deviceHome), stamp, "host-profiles", DEVIN_HOST, `${file.name}.md`);
       if (entryKind(backup) === null) {
-        await ensureDeviceDirectory(dirname(backup));
-        await writeFileAtomic(backup, file.before);
+        await writePrivateBackup(backup, file.before);
       }
     }
     if (file.after === null) await rm(file.path, { force: true });

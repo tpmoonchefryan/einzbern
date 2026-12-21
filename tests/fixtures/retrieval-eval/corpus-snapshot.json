@@ -52,13 +52,13 @@
     "login": 3,
     "ip": 0,
     "secret": 2,
-    "threadId": 0,
+    "threadId": 6,
     "user": 9,
     "host": 8
   },
   "files": {
-    "work-compact.json": "ed68f27f439a4a4983eb6326ae62c74aec44e547c95892efa2c9f395110d17d9",
-    "minutes-compact.json": "f209e1d750357a53268a14fc9b112dbd8d0e9df20897935e4760be2a3bb57d36",
+    "work-compact.json": "ee6625698907d5e0cf3e0823079b708cbb4a3e24b2466463297c3762e1ad39f5",
+    "minutes-compact.json": "b4b1b80aff96f467957a4be8ad804732de518eb68d70c1e376951161435dea0f",
     "cards-compact.json": "47f6cd30f6650c9e7e1c428e9b3adad0d482968509ab883f64e1827bf8574ee5"
   },
   "records": [

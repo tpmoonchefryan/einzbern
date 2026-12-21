@@ -3,8 +3,8 @@
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -77,7 +77,7 @@ function evidenceForProjects(source, rootId, projects, selectedProjectId) {
 
 test("registered Economy root can start with a Main action and resumes only its live native child", async t => {
   const f = await nativeFixture(t);
-  const fixtureCodexCwd = join(f.root, "codex-project");
+  const fixtureCodexCwd = join(await realpath(f.root), "codex-project");
   await mkdir(fixtureCodexCwd, { recursive: true });
 
   let state = await createWork(f.workspace, {
@@ -153,7 +153,7 @@ test("registered Economy root can start with a Main action and resumes only its 
     : "fixture-appserver-root-thread";
   assert.equal(startupEvidence.conversationId, rootThreadId, "injected raw evidence names the actual root thread ID");
   const codexCwd = startupEvidence.startupRequest.raw.params.cwd;
-  assert.ok(typeof codexCwd === "string" && codexCwd.startsWith("/"), "startup evidence supplies an absolute root cwd");
+  assert.ok(typeof codexCwd === "string" && isAbsolute(codexCwd), "startup evidence supplies an absolute root cwd");
   const request = {
     schemaVersion: "tcrn.host-execution-request.v1",
     workId: work.id,
@@ -225,7 +225,7 @@ test("registered Economy root can start with a Main action and resumes only its 
   });
   assert.ok(preparation.rootScopeRegistration.scopeFileRef.includes("codex-root-scopes"));
   const stored = JSON.parse(await readFile(preparation.rootScopeRegistration.scopeFileRef, "utf8"));
-  assert.equal(stored.engineLibraryRoot, f.workspace, "Engine library path remains independent from the Codex project cwd");
+  assert.equal(stored.engineLibraryRoot, await realpath(f.workspace), "Engine library path remains independent from the Codex project cwd");
   assert.equal(stored.engine.workspaceId, state.metadata.workspaceId);
   assert.equal(stored.engine.projectId, work.projectId);
   assert.equal(stored.engine.workId, work.id);

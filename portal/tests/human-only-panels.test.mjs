@@ -66,7 +66,7 @@ async function fixture(context, prefix) {
   const { url } = await start([join(portalRoot, "portal.mjs"), "--library", first.library, "--port", "0"], {
     env: { ...process.env, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: ACTOR, ...deviceEnv, HOME: home, USERPROFILE: home },
   });
-  const page = await (await loopback(url)).text();
+  const page = await (await loopback(url, { headers: { "x-portal-launch": new URL(url).hash.slice(8) } })).text();
   const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   // The target the page names, as the page keeps it: taken again from every switch it makes.
   let target = { epoch: boot.epoch, libraryId: boot.library.libraryId, projectId: boot.library.configurationProjectId ?? null };

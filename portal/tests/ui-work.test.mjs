@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { openTestPage } from "./portal-support.mjs";
 // STORY-049: both release entry points use the same required fields and the engine's persisted evidence.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
@@ -84,7 +85,7 @@ test("Atelier keeps shared references visible and saves an explicit development 
   page.on("request", request => {
     if (request.url().endsWith("/api/work/involved-projects") && request.method() === "POST") writes.push(request.postDataJSON());
   });
-  await page.goto(url + "#/work/" + record.id);
+  await openTestPage(page, url + "#/work/" + record.id);
   await page.getByText(/Shared · Independent checks require/).waitFor();
   await page.getByText(/Work items referencing this project · 2/).click();
   await page.getByText(/PICKER-A · PICKER-B|PICKER-B · PICKER-A/).waitFor();
@@ -126,7 +127,7 @@ test("INIT068: the rebuilt Work page shows the engine's opening guidance without
   const browser = await launchBrowser(t, chromium, { headless: true,
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
   const page = await browser.newPage({ locale: "en-US" });
-  await page.goto(`${url}#/work`);
+  await openTestPage(page, `${url}#/work`);
   await page.getByRole("button", { name: "Draft work", exact: true }).click();
   const guidance = page.locator("[data-work-opening]");
   await guidance.waitFor();
@@ -285,7 +286,7 @@ test("AC-028: Overview shows every pending action kind in one browser round", {
   browserResources(t).defer(() => context.close());
   const page = await context.newPage();
   const traffic = captureApiTraffic(page);
-  await page.goto(`${url}#/overview`);
+  await openTestPage(page, `${url}#/overview`);
   const pendingRows = page.locator(".atelier-pending > li");
   await pendingRows.first().waitFor();
   await page.getByText("AC-028 review item", { exact: true }).waitFor();
@@ -334,7 +335,7 @@ test("STORY-049 AC1: Overview and Gates releases require matching fields, suppor
   const before = await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv);
   const totalEvents = async () => (await cli(["event-list", "--workspace", fixture.workspace, "--limit", "1"], fixture.deviceEnv)).total;
 
-  await page.goto(`${url}#/overview`);
+  await openTestPage(page, `${url}#/overview`);
   const overviewItem = page.locator(".atelier-pending > li").filter({ hasText: "Overview migration gate" });
   await overviewItem.waitFor();
   const { dialog: overviewDialog, required: overviewRequired } = await openReleaseDialog(page, overviewItem.getByRole("button", { name: "Release", exact: true }));
@@ -372,7 +373,7 @@ test("STORY-049 AC1: Overview and Gates releases require matching fields, suppor
   const overviewEvidence = overviewReadback.extensions["gate-evidence:atelier-release"].value;
   assert.deepEqual([overviewEvidence.actor, overviewEvidence.reason, overviewEvidence.releasedAt], [TEST_ACTOR, expectedOverviewReason, overviewReadback.updatedAt]);
 
-  await page.goto(`${url}#/gates`);
+  await openTestPage(page, `${url}#/gates`);
   await page.getByText("Settings migration gate", { exact: true }).waitFor();
   const releaseButtons = page.getByRole("button", { name: "Release", exact: true });
   assert.equal(await releaseButtons.count(), 1, "the Gates page offers one pending migration release");
@@ -447,7 +448,7 @@ test("STORY-046: reloading an open activity page shows another instance's settin
     ...(process.env.TCRN_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.TCRN_CHROMIUM_EXECUTABLE_PATH } : {}) });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
   const activity = page.locator('[data-page="activity"]');
-  await page.goto(`${viewer.url}#/activity/mine`);
+  await openTestPage(page, `${viewer.url}#/activity/mine`);
   await activity.getByText("No results", { exact: true }).waitFor();
 
   const write = await request(writer.url, "/api/settings", writeOptions(boot.token, "POST", {
@@ -464,8 +465,8 @@ test("STORY-046: reloading an open activity page shows another instance's settin
   await visibleReceipt.waitFor();
   assert.deepEqual(JSON.parse(await visibleReceipt.innerText()), receipt);
 
-  await page.goto(viewer.url);
-  await page.goto(viewer.url + detailHref);
+  await openTestPage(page, viewer.url);
+  await openTestPage(page, viewer.url + detailHref);
   await visibleReceipt.waitFor();
   assert.deepEqual(JSON.parse(await visibleReceipt.innerText()), receipt);
 });
@@ -556,7 +557,7 @@ test("INIT-004 STORY-031: a removed superseded card shows removal provenance und
       await page.screenshot({ path: join(evidenceDirectory, `knowledge-${name}.png`), fullPage: true, animations: "disabled" });
     }
   };
-  await page.goto(`${url}#/knowledge/${encodeURIComponent(successor.id)}`);
+  await openTestPage(page, `${url}#/knowledge/${encodeURIComponent(successor.id)}`);
   await category.selectOption("workflow");
   await inspector.getByRole("heading", { name: "Current workflow card", exact: true }).waitFor();
   assert.equal(traffic.some(row => new URL(row.url).pathname === "/api/knowledge/body"), false);

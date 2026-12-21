@@ -66,7 +66,7 @@ async function startPortal(fixture, engine = CLI) {
   const listening = await fixture.start([join(portalRoot, "portal.mjs"), "--library", fixture.workspace, "--port", "0"], {
     env: { ...process.env, TCRN_WORKFLOW_CLI: engine, TCRN_PORTAL_ACTOR: TEST_ACTOR, ...fixture.deviceEnv, HOME: fixture.home, USERPROFILE: fixture.home },
   });
-  const page = await (await loopback(listening.url)).text();
+  const page = await (await loopback(listening.url, { headers: { "x-portal-launch": new URL(listening.url).hash.slice(8) } })).text();
   const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   let target = { epoch: boot.epoch, libraryId: boot.library.libraryId, projectId: Object.hasOwn(boot.library, "configurationProjectId") ? boot.library.configurationProjectId : boot.library.projectId ?? null };
   const call = async (path, method = "GET", body = undefined) => {

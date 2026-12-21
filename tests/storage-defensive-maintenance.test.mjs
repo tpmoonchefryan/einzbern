@@ -14,7 +14,9 @@ import { importLegacyWorkspace, readAllStreams, initializeLibrary, createProject
 import { userCrestSnapshotPath } from '../dist/build/packages/core/src/device-home.js';
 import { runCli } from '../dist/build/packages/cli/src/index.js';
 import { planCommand, migrateCommand } from '../scripts/knowledge-language.mjs';
-import { recordCorpus } from '../scripts/retrieval-eval-record.mjs';
+import { scanPrivacyEntries } from '../scripts/lib/privacy.mjs';
+import { writeUstar } from '../scripts/lib/tar.mjs';
+import { recordCorpus, redactor } from '../scripts/retrieval-eval-record.mjs';
 const at = '2026-09-26T06:00:00Z';
 async function scratch(t) { const p = await mkdtemp(join(tmpdir(), 'storage-maintenance-')); t.after(() => rm(p, {recursive:true,force:true})); return p; }
 async function cli(args) { let out=''; await runCli(args,{write: s=>{out+=s;}}); return JSON.parse(out); }
@@ -103,4 +105,29 @@ test('recorder refuses a dot-prefix output descendant before source access',asyn
 test('recorder all-card request explicitly overrides the default page',async()=>{
  const source=await readFile(new URL('../scripts/retrieval-eval-record.mjs',import.meta.url),'utf8');
  assert.match(source,/listKnowledgeMetadata\(options\.source,\s*\{[^}]*limit:\s*Number\.MAX_SAFE_INTEGER/u);
+});
+
+test('retrieval recorder and source archives reject residual session identifiers', () => {
+  const { deep, counts } = redactor([], []);
+  const path = 'tests/fixtures/retrieval-eval/minutes-compact.json';
+  const owner = 'synthetic-owner';
+  for (const version of ['4', '7']) {
+    const token = ['abcdef12', 'abcd', version + 'abc', '8000', 'a'.repeat(12)].join('-');
+    const input = { records: [{ body: token.toUpperCase() + ' ' + token }] };
+    const cleaned = deep(input);
+    assert.equal(cleaned.records[0].body, '[thread-id] [thread-id]');
+    for (const value of [input, cleaned]) {
+      const content = JSON.stringify(value);
+      const archive = writeUstar([{ path, bytes: Buffer.from(content) }]);
+      for (const entry of [
+        { kind: 'source', label: path, content },
+        { kind: 'release', label: 'dist/release/einzbern-1.2.1-source.tar', content: archive },
+      ]) {
+        const findings = scanPrivacyEntries([entry], { owner });
+        if (value === cleaned) assert.deepEqual(findings, []);
+        else assert.ok(findings.some((finding) => finding.startsWith('RETRIEVAL_IDENTIFIER:')));
+      }
+    }
+  }
+  assert.equal(counts.threadId, 4);
 });

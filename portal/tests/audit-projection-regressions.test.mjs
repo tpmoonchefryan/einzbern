@@ -34,10 +34,25 @@ test("knowledge inventory reads every page and refuses incomplete or changing in
     assert.equal((await bad()).ok,false);
   }
 });
-test("reconciliation treats only missing prose as absent and does not leak raw errors", async () => {
-  for (const code of ['ENOENT','EACCES','EIO','EISDIR']) {
-    const reconcile = extract(server,'reconcile',{settingsCatalog:async()=>({settings:[]}),cli:async()=>({variables:[]}),currentLibrary:()=>({libraryPath:'/fixture'}),scopeArguments:()=>[],PROSE_FILES:['AGENTS.md'],proseTarget:()=>'/fixture/AGENTS.md',readFile:async()=>{throw Object.assign(new Error('PRIVATE'),{code});},KEY_PATTERN:/\b(a.b)\b/gu});
-    const result=await reconcile('/fixture'); assert.equal(result.ok,code==='ENOENT'); assert.ok(!JSON.stringify(result).includes('PRIVATE'));
+test("reconciliation consumes verified text only and never rereads the path", async () => {
+  const project = { currentProseRoot: () => "/fixture", ambiguousProse: () => null, proseTarget: () => "/fixture/AGENTS.md" };
+  const reconcile = extract(server, "reconcile", {
+    ...project, settingsCatalog: async () => ({ settings: [{ key: "a.c" }] }), cli: async () => ({ variables: [] }),
+    currentLibrary: () => ({ libraryPath: "/fixture" }), scopeArguments: () => [], PROSE_FILES: ["AGENTS.md"],
+    readFile: () => assert.fail("unexpected second read"), KEY_PATTERN: /\b(a\.b)\b/gu,
+  });
+  for (const code of ["ENOENT", "EACCES", "EIO", "EISDIR", null]) {
+    const read = extract(server, "agentsRead", { ...project, readProse: async () => {
+      if (code) throw Object.assign(new Error("PRIVATE"), { code });
+      return "a.b";
+    } });
+    const source = await read("AGENTS.md");
+    assert.equal(source.status, !code || code === "ENOENT" ? 200 : 500);
+    assert.ok(!JSON.stringify(source).includes("PRIVATE"));
+    if (!source.body.ok) continue;
+    const result = await reconcile("/fixture", source.body.text);
+    assert.equal(result.ok, code === "ENOENT");
+    assert.equal(result.mismatchCount, code ? 0 : 1);
   }
 });
 test("Portal gate projection shares strict shape and nanosecond ordering with engine",async()=>{

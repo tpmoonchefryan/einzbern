@@ -183,6 +183,22 @@ async function current(f) {
 
 const exists = async (path) => (await lstat(path).catch(() => null)) !== null;
 
+test("928: oversized checksum refuses update before staging or switching the installed engine", async (context) => {
+  const f = await installed(context);
+  const pointer = join(f.deviceHome, "engine", "current");
+  const before = await readFile(pointer);
+  const archive = join(f.base, "oversized.tar.gz");
+  const bytes = gzipSync("fixture");
+  await writeFile(archive, bytes);
+  await writeFile(archive + ".sha256", createHash("sha256").update(bytes).digest("hex").padEnd(65537));
+  const blocked = await plan(f, "update", { archive });
+  assert.deepEqual(blocked.blockers.map(b => b.reasonCode), ["INSTALL_SHA256_MISSING"]);
+  await assert.rejects(applySetup(blocked), { reasonCode: "SETUP_BLOCKED" });
+  assert.equal(await exists(join(f.deviceHome, "trash", "setup-update-" + stampOf(blocked.at))), false);
+  assert.deepEqual(await readFile(pointer), before);
+  assert.deepEqual(await readFile(archive), bytes);
+});
+
 test("480-R4: update installs a newer release, switches engine/current and lays one copy and one hook per host again; a rollback goes back", async (context) => {
   const f = await installed(context);
   const sections = await Promise.all(["AGENTS.md", "CLAUDE.md"].map((file) => readFile(join(f.project, file))));

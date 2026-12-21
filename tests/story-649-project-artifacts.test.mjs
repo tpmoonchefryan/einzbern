@@ -6,7 +6,7 @@ import { standInForAtelier } from "./helpers/workspace-fixture.mjs";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -111,7 +111,7 @@ test("Story649: project binding has independent locations on two device homes an
 });
 
 test("F649-1: a new device can read all settings and repair only its missing artifact binding", async () => {
-  const base = await mkdtemp(join(tmpdir(), "story649-repair-"));
+  const base = await realpath(await mkdtemp(join(tmpdir(), "story649-repair-")));
   const workspace = join(base, "library");
   const targets = [join(base, "first"), join(base, "second")];
   for (const target of targets) await mkdir(target);
@@ -169,7 +169,15 @@ test("Story649: historical absolute records, relative roots and existing machine
     }
     const file = join(base, `source-${index}.txt`);
     await writeFile(file, `compatibility artifact ${index}`);
-    const fresh = spawnSync(process.execPath, [resolve("scripts/einzbern.mjs"), "artifact-put", ...args, "--file", file, "--at", at], { encoding: "utf8", env: process.env });
+    const putFile = () => spawnSync(process.execPath, [resolve("scripts/einzbern.mjs"), "artifact-put", ...args, "--file", file, "--at", at], { encoding: "utf8", env: process.env });
+    if (index === 0) {
+      const denied = putFile();
+      assert.equal(denied.status, 1);
+      assert.match(denied.stderr, /PATH_BINDING_UNCONFIGURED/);
+      assert.deepEqual(await readdir(absolute), []);
+      await cli(["machine-settings-set", "--at", at, "--key", "paths.artifacts", "--value", absolute]);
+    }
+    const fresh = putFile();
     assert.equal(fresh.status, 0, fresh.stderr);
     const put = JSON.parse(fresh.stdout);
     assert.equal(inflateSync(await readFile(join(destination, put.blobName))).toString(), `compatibility artifact ${index}`);
@@ -179,6 +187,16 @@ test("Story649: historical absolute records, relative roots and existing machine
     const row = (await cli(["settings-catalog", ...args])).settings.find(setting => setting.key === "workspace.generatedArtifactsPath");
     assert.equal(row.currentValue, value);
     assert.equal(row.source.projectId, id);
+    if (index === 0) {
+      await cli(["machine-settings-remove", "--at", at, "--key", "paths.artifacts"]);
+      const before = await readdir(absolute);
+      await writeFile(file, "new content after revocation");
+      const revoked = putFile();
+      assert.equal(revoked.status, 1);
+      assert.match(revoked.stderr, /PATH_BINDING_UNCONFIGURED/);
+      assert.deepEqual(await readdir(absolute), before);
+      await cli(["machine-settings-set", "--at", at, "--key", "paths.artifacts", "--value", bound]);
+    }
   }
 });
 

@@ -5,11 +5,11 @@
   "sourceFiles": [
     {
       "path": "tests/fixtures/retrieval-eval/work-compact.json",
-      "sha256": "ed68f27f439a4a4983eb6326ae62c74aec44e547c95892efa2c9f395110d17d9"
+      "sha256": "ee6625698907d5e0cf3e0823079b708cbb4a3e24b2466463297c3762e1ad39f5"
     },
     {
       "path": "tests/fixtures/retrieval-eval/minutes-compact.json",
-      "sha256": "f209e1d750357a53268a14fc9b112dbd8d0e9df20897935e4760be2a3bb57d36"
+      "sha256": "b4b1b80aff96f467957a4be8ad804732de518eb68d70c1e376951161435dea0f"
     }
   ],
   "labelPolicy": {

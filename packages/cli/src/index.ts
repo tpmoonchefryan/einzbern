@@ -243,7 +243,7 @@ import type {
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cp, lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ProtocolError, assertProtocolId, assertStrictInstant, canonicalExternalKey, canonicalJson, canonicalSha256, compareCanonicalText, deriveStableId, parseStrictInstant } from "../../protocol/src/index.js";
@@ -4115,7 +4115,11 @@ async function dispatchCli(arguments_: readonly string[], io: CliIo): Promise<vo
       // meet again later. validateSettingValue is the same pure function setWorkspaceSetting
       // is about to call, so calling it here costs a second pass over one string and buys a
       // stable reason code rather than whichever check happened to be reached first.
-      await assertGeneratedArtifactsRoot(workspace, validateSettingValue(values.key, values.value ?? "", workspace), undefined, true);
+      const candidate = validateSettingValue(values.key, values.value ?? "", workspace);
+      // An explicit absolute selection creates or repairs a project binding. The locked
+      // setWorkspaceSetting validates its live directory before persisting the binding.
+      // Resolving it as a historical value here would require the binding in advance.
+      if (!isAbsolute(candidate)) await assertGeneratedArtifactsRoot(workspace, candidate, undefined, true);
     }
     const state = await withWriteLock(workspace, at, async () => setWorkspaceSetting(workspace, {
       occurredAt: at, ...configurationOptions(values),

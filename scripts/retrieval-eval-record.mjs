@@ -54,7 +54,7 @@ import {
   replayLegacyWorkspace,
 } from "../dist/build/packages/core/src/index.js";
 import { recallInputsFromState } from "../dist/build/packages/core/src/recall-inputs.js";
-import { scanPrivacyEntries } from "./lib/privacy.mjs";
+import { RETRIEVAL_IDENTIFIER, scanPrivacyEntries } from "./lib/privacy.mjs";
 import { privateRuntimeConfig } from "./lib/private-token-roster.mjs";
 
 export const RECORD_SCHEMA_VERSION = "einzbern.retrieval-eval-corpus.v1";
@@ -146,7 +146,7 @@ const LOGIN_PATTERN = /\b(?:deploy|root|tcrn|ubuntu)@([A-Za-z0-9][A-Za-z0-9.-]*[
 const SSH_TARGET_PATTERN = /\bssh\s+(?:-[A-Za-z]\s+\S+\s+)*([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)\b/gu;
 const LEARNABLE_HOST = /^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+|[A-Za-z0-9.-]+\.(?:lan|internal|corp|local))$/u;
 const PRIVATE_IPV4_PATTERN = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/gu;
-const THREAD_PATTERN = /019[a-f0-9]{5}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/gu;
+const THREAD_PATTERN = new RegExp(RETRIEVAL_IDENTIFIER.source, "giu");
 // A literal password a record quotes -- a rotated fixture credential, say -- is not published again.
 const SECRET_PATTERN = /\b(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]*(?:passw(?:or)?d|passphrase)[A-Za-z0-9_]*\b/giu;
 
@@ -173,7 +173,7 @@ function textsOf(value, out = []) {
   return out;
 }
 
-function redactor(names, hosts) {
+export function redactor(names, hosts) {
   const counts = { path: 0, link: 0, url: 0, email: 0, login: 0, ip: 0, secret: 0, threadId: 0, user: 0, host: 0 };
   const alternation = (values) => values.length === 0 ? null : new RegExp(values.map(escapeRegExp).join("|"), "giu");
   const namePattern = alternation(names);
@@ -339,6 +339,9 @@ export async function recordCorpus(options) {
   };
   files["corpus-snapshot.json"] = json(recording);
 
+  if (Object.values(files).some((text) => RETRIEVAL_IDENTIFIER.test(text))) {
+    throw new RecordError("RETRIEVAL_EVAL_RECORD_PRIVATE", "the recorded corpus still carries identifiers");
+  }
   if (owner.length > 0) {
     const findings = scanPrivacyEntries(Object.entries(files).map(([label, content]) => ({ label, kind: "source", content })), { owner, privateTokens: hosts });
     if (findings.length > 0) throw new RecordError("RETRIEVAL_EVAL_RECORD_PRIVATE", `the redacted corpus still carries private text: ${findings.join(", ")}`, { findings });

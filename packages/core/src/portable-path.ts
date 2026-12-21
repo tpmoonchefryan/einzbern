@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, win32 } from "node:path";
 import { validateMachineSettingsFile } from "./machine-settings.js";
 import { deviceHome } from "./device-home.js";
 
@@ -37,11 +37,23 @@ export function isPortablePathBinding(value: string): boolean {
     parts.every(part => part.length > 0 && part !== "." && part !== ".." && !/[\\\u0000-\u001f\u007f:]/u.test(part));
 }
 /** Shared declarations carry only the logical name; the existing machine settings own location. */
-export function resolvePortablePath(root: string, value: string, home: string = deviceHome()): string {
-  if (isProjectArtifactBinding(value)) return resolveProjectArtifactBinding(value, home);
-  if (!value.startsWith("binding:")) return isAbsolute(value) ? resolve(value) : resolve(root, value);
+export function resolvePortablePath(
+  root: string,
+  value: string,
+  home: string = deviceHome(),
+  expected?: typeof PORTABLE_PATH_BINDINGS[number],
+): string {
+  if (isProjectArtifactBinding(value) && expected !== "paths.knowledgeArticles") return resolveProjectArtifactBinding(value, home);
+  if (!value.startsWith("binding:")) {
+    // Historical absolute addresses replay unchanged. Only the device may authorize use.
+    if (!isAbsolute(value) && !win32.isAbsolute(value) && !/^[A-Za-z]:/u.test(value)) return resolve(root, value);
+    if (!expected || !isAbsolute(value)) return invalid("historical path needs a matching local binding");
+    const approved = resolvePortablePath(root, "binding:" + expected, home);
+    if (resolve(value) !== approved) return invalid("historical path differs from the local binding");
+    return approved;
+  }
   const [key, ...suffix] = value.slice("binding:".length).split("/");
-  if (!isPortablePathBinding(value)) throw Object.assign(new Error("unknown portable path binding"), { reasonCode: "PATH_BINDING_INVALID" });
+  if ((expected && key !== expected) || !isPortablePathBinding(value)) throw Object.assign(new Error("unknown portable path binding"), { reasonCode: "PATH_BINDING_INVALID" });
   let file: unknown;
   try { file = JSON.parse(readFileSync(join(home, "machine-settings.json"), "utf8")); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

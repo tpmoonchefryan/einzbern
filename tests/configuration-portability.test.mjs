@@ -34,7 +34,16 @@ test("portable shared paths reject new absolute writes while validating existing
     assert.equal(record.value, "portable");
     assert.equal(createWorkspaceSettingRecord(key, `binding:${binding}`, 1, AT).value, `binding:${binding}`);
     assert.equal(validateWorkspaceSettingRecord({ ...record, value: absolute }).value, absolute, "historical absolute declaration still replays");
-    assert.equal(resolvePortablePath(root, absolute), absolute);
+    const device = join(root, binding);
+    await mkdir(device);
+    const resolveLegacy = () => resolvePortablePath(root, absolute, device, binding);
+    assert.throws(resolveLegacy, { reasonCode: "PATH_BINDING_UNCONFIGURED" });
+    const configure = (values) => writeFile(join(device, "machine-settings.json"), JSON.stringify(machineFile(values)));
+    await configure({ [binding]: join(root, "another") });
+    assert.throws(resolveLegacy, { reasonCode: "PATH_BINDING_UNCONFIGURED" });
+    await configure({ [binding]: absolute });
+    assert.equal(resolveLegacy(), absolute);
+    assert.throws(() => resolvePortablePath(root, absolute, device), { reasonCode: "PATH_BINDING_UNCONFIGURED" });
     assert.equal(resolvePortablePath(root, "portable"), join(root, "portable"));
     await appendEvents(library, [(state) => ({
       payload: { operation: "settings.updated", record: { ...record, value: absolute } },
@@ -86,6 +95,11 @@ test("artifact bindings require an existing external directory and refuse the de
     assert.equal(await assertGeneratedArtifactsRoot(join(root, "library"), "binding:paths.artifacts"), await realpath(target));
     const workspace = join(root, "library");
     await mkdir(workspace);
+    await assert.rejects(assertGeneratedArtifactsRoot(workspace, "binding:paths.knowledgeArticles"), { reasonCode: "PATH_BINDING_INVALID" });
+    assert.throws(() => resolveKnowledgeArticlesPath(workspace, "binding:paths.artifacts"), { reasonCode: "PATH_BINDING_INVALID" });
+    assert.throws(() => resolveKnowledgeArticlesPath(workspace, target), { reasonCode: "PATH_BINDING_UNCONFIGURED" });
+    await writeFile(join(device, "machine-settings.json"), JSON.stringify(machineFile({ "paths.knowledgeArticles": target })));
+    assert.equal(resolveKnowledgeArticlesPath(workspace, target), target);
     await configure(workspace);
     await assert.rejects(assertGeneratedArtifactsRoot(workspace, "binding:paths.artifacts"), { reasonCode: "SETTINGS_VALUE_INVALID" });
     const control = join(workspace, LEGACY_CONTROL_DIRECTORY);

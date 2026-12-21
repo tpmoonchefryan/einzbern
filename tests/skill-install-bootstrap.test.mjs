@@ -22,6 +22,7 @@ import test, { after } from "node:test";
 
 import { FRAMEWORK_VERSION, computeInstallTreeDigest } from "../dist/build/packages/core/src/index.js";
 import { BRAND } from "../dist/build/packages/core/src/names.js";
+import { requiresOfficialSignature } from "../skill/mana-orchestrate/scripts/install.mjs";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const installScript = join(repositoryRoot, "skill/mana-orchestrate/scripts/install.mjs");
@@ -223,7 +224,7 @@ test("Windows installation tolerates a held unchanged launcher and reports a hel
   assert.deepEqual(await readFile(hook), original);
 });
 
-test("481-R3: --version downloads the archive and its .sha256 from that version's release, and nothing else", async () => {
+test("481-R3: --version requests only the versioned archive and its required integrity records", async () => {
   const { home, device } = await user("download");
   const log = join(base, "fetched.log");
   const run = install(["--version", FRAMEWORK_VERSION, "--home", device], {
@@ -231,15 +232,43 @@ test("481-R3: --version downloads the archive and its .sha256 from that version'
     preload: fakeRelease,
     env: { FAKE_FETCH_LOG: log, FAKE_RELEASE_DIR: release },
   });
+  const fetched = (await readFile(log, "utf8")).trim().split("\n");
+  if (requiresOfficialSignature(FRAMEWORK_VERSION)) {
+    assert.equal(run.status, 1);
+    assert.equal(JSON.parse(run.stderr).reasonCode, "INSTALL_DOWNLOAD_FAILED");
+    assert.equal(fetched.length, 3);
+    assert.equal(fetched[1], fetched[0] + ".sha256");
+    assert.equal(fetched[2], fetched[0] + ".sig.json");
+    assert.equal(existsSync(device), false);
+    return;
+  }
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).version, FRAMEWORK_VERSION);
-  const fetched = (await readFile(log, "utf8")).trim().split("\n");
   const escaped = FRAMEWORK_VERSION.replaceAll(".", "\\.");
   const archiveUrl = new RegExp(`^https://github\\.com/[^/]+/[^/]+/releases/download/v${escaped}/einzbern-${escaped}\\.tar\\.gz$`, "u");
   assert.equal(fetched.length, 2, fetched.join(" "));
   assert.match(fetched[0], archiveUrl);
   assert.equal(fetched[1], `${fetched[0]}.sha256`);
   assert.equal(JSON.parse(await readFile(join(device, "engine", "current"), "utf8")).version, FRAMEWORK_VERSION);
+});
+
+test("an explicit archive digest cannot skip verification of a new official download", async () => {
+  const { home, device } = await user("unsigned-download");
+  const log = join(base, "unsigned.log");
+  const version = "100.0.0";
+  const name = "einzbern-" + version + ".tar.gz";
+  await copyFile(join(release, ARCHIVE), join(release, name));
+  const run = install(["--version", version, "--sha256", releaseSha256, "--home", device], {
+    home,
+    preload: fakeRelease,
+    env: { FAKE_FETCH_LOG: log, FAKE_RELEASE_DIR: release },
+  });
+  assert.equal(run.status, 1);
+  assert.equal(JSON.parse(run.stderr).reasonCode, "INSTALL_DOWNLOAD_FAILED");
+  const requests = (await readFile(log, "utf8")).trim().split("\n");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1], requests[0] + ".sig.json");
+  assert.equal(existsSync(device), false);
 });
 
 test("481-R3: install.mjs imports node: built-ins only", async () => {

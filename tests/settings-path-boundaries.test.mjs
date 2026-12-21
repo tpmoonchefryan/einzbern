@@ -2,13 +2,23 @@
 
 import "./helpers/device-home.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { validateSettingValue } from "../dist/build/packages/core/src/settings.js";
 import { assertGeneratedArtifactsRoot } from "../dist/build/packages/core/src/artifact-store.js";
 import { DIRECTORY, LEGACY_CONTROL_DIRECTORY } from "../dist/build/packages/core/src/names.js";
+
+import { MACHINE_SETTINGS_VERSION, MACHINE_SETTINGS_LAYER_KIND } from "../dist/build/packages/core/src/machine-settings.js";
+
+async function bindArtifactPath(device, path) {
+  await mkdir(device, { recursive: true });
+  await writeFile(join(device, "machine-settings.json"), JSON.stringify({
+    schemaVersion: MACHINE_SETTINGS_VERSION, layerKind: MACHINE_SETTINGS_LAYER_KIND,
+    updatedAt: "2026-10-17T12:00:00Z", values: { "paths.artifacts": path },
+  }));
+}
 
 test("artifact settings reject all workspace descendants, including dot-prefixed directories", () => {
   const workspace = join(tmpdir(), "artifact-boundary-workspace");
@@ -43,10 +53,12 @@ test("artifact roots exclude dot-prefixed device descendants but accept sibling 
   const workspace = join(base, "workspace");
   for (const candidate of [device, join(device, "ordinary"), join(device, "..cache"), join(device, "..cache", "blobs")]) {
     await mkdir(candidate, { recursive: true });
+    await bindArtifactPath(device, candidate);
     await assert.rejects(assertGeneratedArtifactsRoot(workspace, candidate, home), { reasonCode: "ARTIFACT_PATH_INVALID" });
   }
   for (const candidate of [home, `${device}-sibling`, join(home, "..cache")]) {
     await mkdir(candidate, { recursive: true });
+    await bindArtifactPath(device, candidate);
     assert.equal(await assertGeneratedArtifactsRoot(workspace, candidate, home), candidate);
   }
 });

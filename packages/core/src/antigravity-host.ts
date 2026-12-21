@@ -15,7 +15,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { backupsPath, ensureDeviceDirectory } from "./device-home.js";
 import { hookLauncherPath, hostHookCommand, isEinzbernHookCommand } from "./host-hooks.js";
 import { readRegistry } from "./registry.js";
@@ -573,7 +573,6 @@ export async function applyAntigravityHookPlan(
       ...scopeSegment,
       ...hooksRelativePath(plan.scope).split("/"),
     );
-    await ensureDeviceDirectory(dirname(backup));
     try {
       await lstat(backup);
       throw new AntigravityHostError("ANTIGRAVITY_HOOKS_BACKUP_EXISTS", `${backup} already exists`);
@@ -581,7 +580,7 @@ export async function applyAntigravityHookPlan(
       if (error instanceof AntigravityHostError) throw error;
       if (String((error as NodeJS.ErrnoException).code) !== "ENOENT") throw error;
     }
-    await writeFileAtomic(backup, current);
+    await writePrivateBackup(backup, current);
   }
   await writeFileAtomic(plan.path, plan.after);
 }

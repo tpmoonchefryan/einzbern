@@ -240,7 +240,7 @@ fs.readFile = async function (path, ...args) {
 };
 syncBuiltinESMExports();
 `);
-  const { url } = await server.start(["--import", hook, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+  const { url } = await server.start(["--import", pathToFileURL(hook).href, portal, "--library", fixture.workspace, "--port", "0"], { env: {
     ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog", TCRN_WORKFLOW_CLI: CLI,
     CATALOG_BOOT_HTML: html, CATALOG_BOOT_READY: ready, CATALOG_BOOT_HOLD: hold, CATALOG_BOOT_RELEASE: release,
   } });
@@ -248,7 +248,7 @@ syncBuiltinESMExports();
   assert.equal(boot.library.projectPath, fixture.proseRoot);
   await writeFile(hold, "hold\n");
   const pendingBoot = (async () => {
-    const htmlPage = (await rawRequest(url, "/")).body;
+    const htmlPage = (await rawRequest(url, "/", { headers: { "x-portal-token": boot.token } })).body;
     assert.equal(typeof htmlPage, "string");
     assert.ok(!htmlPage.includes("__ATELIER_BOOTSTRAP__"));
     return JSON.parse(htmlPage.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
@@ -356,7 +356,7 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
   }
 }
 `);
-  const { url } = await server.start(["--import", preload, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+  const { url } = await server.start(["--import", pathToFileURL(preload).href, portal, "--library", fixture.workspace, "--port", "0"], { env: {
     ...process.env,
     ...fixture.deviceEnv,
     TCRN_PORTAL_ACTOR: "agent:test-catalog",
@@ -369,7 +369,7 @@ if (process.argv[2] === "machine-settings-catalog" && existsSync(process.env.CAT
   const { boot } = await readBoot(url);
   await writeFile(hold, "hold\n");
   const pendingBoot = (async () => {
-    const html = (await rawRequest(url, "/")).body;
+    const html = (await rawRequest(url, "/", { headers: { "x-portal-token": boot.token } })).body;
     assert.equal(typeof html, "string");
     return JSON.parse(html.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   })();
@@ -612,7 +612,7 @@ fs.realpath = async function (path, ...args) {
 };
 syncBuiltinESMExports();
 `);
-  const { url } = await server.start(["--import", hook, portal, "--library", fixture.workspace, "--port", "0"], { env: {
+  const { url } = await server.start(["--import", pathToFileURL(hook).href, portal, "--library", fixture.workspace, "--port", "0"], { env: {
     ...process.env, ...fixture.deviceEnv, TCRN_PORTAL_ACTOR: "agent:test-catalog",
     CATALOG_MATCH_PATH: fixture.second.project, CATALOG_MATCH_HOLD: hold, CATALOG_MATCH_READY: ready, CATALOG_MATCH_RELEASE: release,
   } });

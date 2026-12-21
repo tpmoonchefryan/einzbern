@@ -17,7 +17,8 @@ import {
   safeWriteOutput,
   withExclusiveOutputSession,
 } from "./lib/safe-io.mjs";
-import { populateDependencyStore, verifyDependencyMaterialization } from "./lib/dependency-materialization.mjs";
+import { populateDependencyStore } from "./lib/dependency-materialization.mjs";
+import { verifyOfficial } from "../skill/mana-orchestrate/scripts/install.mjs";
 import "./no-network.mjs";
 
 function run(executable, arguments_, cwd, { acceptedStatuses = [0], env = process.env } = {}) {
@@ -104,9 +105,22 @@ try {
     npm_config_fund: "false",
     npm_config_offline: "true",
   };
-  const materialization = await verifyDependencyMaterialization(checkout, dependencyMaterialization);
+  let trustedDigest = process.env.TCRN_DEPENDENCY_MANIFEST_SHA256;
+  const signedReceipt = process.env.TCRN_DEPENDENCY_SIGNED_RECEIPT;
+  if (signedReceipt !== undefined) {
+    if (!isAbsolute(signedReceipt) || (await lstat(signedReceipt)).size > 8192) throw new Error("OFFICIAL_RECEIPT_INVALID");
+    const { content } = await readBoundRegularFile(signedReceipt);
+    // Authenticate the producer's declaration first. The store importer checks
+    // the actual manifest against this pin before copying any dependencies.
+    const digest = JSON.parse(content.toString("utf8"))?.statement?.manifestSha256;
+    const statement = verifyOfficial(content, "manifest", digest);
+    const lock = (await readBoundRegularFile(resolve(checkout, "pnpm-lock.yaml"))).content;
+    if (statement.lockSha256 !== createHash("sha256").update(lock).digest("hex") ||
+        (trustedDigest !== undefined && trustedDigest !== digest)) throw new Error("OFFICIAL_RECEIPT_CONFLICT");
+    trustedDigest = digest;
+  }
   const store = resolve(temporary, "pnpm-store");
-  await populateDependencyStore(checkout, dependencyMaterialization, store);
+  const materialization = await populateDependencyStore(checkout, dependencyMaterialization, store, trustedDigest);
   run("pnpm", ["install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store], checkout, {
     env: checkoutEnvironment,
   });
@@ -161,6 +175,8 @@ try {
     pnpm: "11.3.0",
     dependencyInstall: "offline-frozen-lockfile-ignore-scripts",
     dependencyMaterialization: {
+      manifestSha256: trustedDigest,
+      officialSignatureVerified: signedReceipt !== undefined,
       lockSha256: materialization.lockSha256,
       packages: materialization.packages.length,
       storeFiles: materialization.store.length,

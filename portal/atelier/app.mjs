@@ -582,7 +582,10 @@ function App({ api }) {
       setBusy(false);
     }
   }
-  const save = (path, data, method, onError) => run(() => api.write(path, data, method), () => setRevision((value) => value + 1), true, onError);
+  const save = async (path, data, method, onError) => {
+    if (inFlight.current || !confirmSensitiveChange(window, locale, path, data, method, api.selection)) return null;
+    return run(() => api.write(path, data, method), () => setRevision((value) => value + 1), true, onError);
+  };
   const select = (path, data) => {
     const generation = routeGeneration.current;
     return run(() => api.select(path, data), () => {
@@ -624,7 +627,7 @@ function App({ api }) {
   const ctx = {
     api, version, t, locale, page, recordId, open, layout, intent, clearIntent: () => setIntent(null),
     library: selection.library, proseRoot: selection.proseRoot, catalog, pending, libraryUnavailable,
-    busy, scopeLoading, save, select, selectProject, refresh, captureContext, isCurrentContext, ask: (specification, trigger = document.activeElement) => {
+    busy, scopeLoading, save, confirmWrite: (path, data) => confirmSensitiveChange(window, locale, path, data, "POST", api.selection), select, selectProject, refresh, captureContext, isCurrentContext, ask: (specification, trigger = document.activeElement) => {
       clearReceipt();
       setDialog({ ...specification, triggerRef: { current: trigger } });
     }, readAt: primary.readAt,
@@ -751,7 +754,46 @@ function App({ api }) {
   modal && !blocked && h(ModalLayer, { triggerRef: dialog?.triggerRef ?? receiptTrigger }, modal));
 }
 
+// Confirm before scheduling any write or changing pending UI state. Do not echo secret values.
+export function confirmSensitiveChange(browser, locale, path, data, method = "POST", selection = {}) {
+  const route = path.split("?")[0];
+  const sensitive = new Set(["/api/machine-settings", "/api/model-policy", "/api/managed-output",
+    "/api/agents-md", "/api/chain-identity", "/api/migrated-gates/release", "/api/libraries/register",
+    "/api/work/lease-release", "/api/gates"]);
+  const rule = route.startsWith("/api/rules/") || route.startsWith("/api/proposals/");
+  const settings = route === "/api/settings" && data?.key?.startsWith("agents.");
+  if (method !== "DELETE" && !sensitive.has(route) && !rule && !settings) return true;
+  const label = {
+    "zh-CN": "\u786e\u8ba4\u6267\u884c\u4ee5\u4e0b\u66f4\u6539\uff1f",
+    en: "Apply this change?", fr: "Appliquer cette modification ?",
+    ja: "\u3053\u306e\u5909\u66f4\u3092\u9069\u7528\u3057\u307e\u3059\u304b\uff1f",
+    ko: "\uc774 \ubcc0\uacbd \uc0ac\ud56d\uc744 \uc801\uc6a9\ud560\uae4c\uc694?",
+  };
+  const target = data?.projectPath ?? data?.expectedPath ?? selection.library?.projectPath;
+  return browser.confirm([label[locale] ?? label.en, method + " " + route, rule ? data?.action : null, data?.key ?? data?.name, target].filter(Boolean).join("\n"));
+}
+
+// Keep the launcher key out of HTTP URLs. Reloads use the existing tab session.
+export async function authorizeTab(browser) {
+  const match = /^#launch=([a-f0-9]{64})(#.*)?$/u.exec(browser.location.hash);
+  const storageKey = "atelier.session";
+  if (match) browser.history.replaceState(null, "", browser.location.pathname + (match[2] ?? ""));
+  const token = match ? null : browser.sessionStorage.getItem(storageKey);
+  if (!match && !token) return null;
+  const headers = match ? { "x-portal-launch": match[1] } : { "x-portal-token": token };
+  const response = await browser.fetch("/", {
+    headers: { ...headers, accept: "application/json" }, redirect: "error", cache: "no-store",
+  });
+  if (!response.ok) return null;
+  const boot = await response.json();
+  if (!boot.token) return null;
+  browser.sessionStorage.setItem(storageKey, boot.token);
+  return boot;
+}
+
 if (typeof document !== "undefined") {
-  const boot = JSON.parse(document.getElementById("atelier-bootstrap").textContent);
-  createRoot(document.getElementById("atelier")).render(h(App, { api: openAtelier(boot) }));
+  const container = document.getElementById("atelier");
+  const boot = await authorizeTab(window).catch(() => null);
+  if (boot) createRoot(container).render(h(App, { api: openAtelier(boot) }));
+  else container.textContent = "Open the private link printed when you started Atelier. Restart Atelier for a fresh link.";
 }

@@ -1093,7 +1093,7 @@ async function resolveOutputRepository(repositoryPath) {
   });
 }
 
-async function resolveOutputGitBinding(repositoryReal, reasonCode = "OUTPUT_SESSION_REPOSITORY_INVALID") {
+export async function resolveOutputGitBinding(repositoryReal, reasonCode = "OUTPUT_SESSION_REPOSITORY_INVALID") {
   const gitEntryPath = resolve(repositoryReal, ".git");
   const entry = await pathMetadata(gitEntryPath, reasonCode);
   if (entry.isDirectory()) {

@@ -31,7 +31,7 @@ import { lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { DEVICE_HOME_ENTRIES, ENGINE_HOOK_LAUNCHER, backupsPath } from "./device-home.js";
 import {
   ARRAY_TABLE_HEADER,
@@ -855,8 +855,7 @@ export async function applyHostHooks(plan: HostHooksPlan, options: ApplyHostHook
     if (file.before === null || backupDir === null) continue;
     const backup = join(backupDir, createHash("sha256").update(file.root).digest("hex").slice(0, 16), file.name);
     if (await exists(backup)) continue;
-    await mkdir(dirname(backup), { recursive: true });
-    await writeFileAtomic(backup, file.before);
+    await writePrivateBackup(backup, file.before);
   }
   const written: HostHookFile[] = [];
   try {

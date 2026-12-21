@@ -289,3 +289,21 @@ test("470-AC4: workspace-relocate wires every project registered for the library
   assert.equal((await cli(["library-resolve", "--cwd", second])).libraryPath, target);
   assert.equal(JSON.parse(await readFile(join(lib, "TOMBSTONE.json"), "utf8")).movedTo, target);
 });
+
+test("writable roots refuse redirected host directories during planning and apply", async (t) => {
+  const base = await scratch(t);
+  const root = join(base, "project");
+  const outside = join(base, "outside");
+  await mkdir(root);
+  await mkdir(outside);
+  const libraryPath = await library(join(base, "shared"));
+  for (const [host, directory] of [["codex", ".codex"], ["claude-code", ".claude"]]) {
+    const input = { projectRoot: root, libraryPath, hosts: [host] };
+    const plan = await planWritableRoots(input);
+    await symlink(outside, join(root, directory), process.platform === "win32" ? "junction" : "dir");
+    const refusal = { reasonCode: "HOST_WRITABLE_ROOTS_FILE_UNSUPPORTED" };
+    await assert.rejects(planWritableRoots(input), refusal);
+    await assert.rejects(applyWritableRoots(plan, { at: AT }), refusal);
+    assert.deepEqual(await readdir(outside), []);
+  }
+});

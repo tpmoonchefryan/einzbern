@@ -471,6 +471,8 @@ function expandSourceArchiveEntry(entry) {
   return expanded;
 }
 
+export const RETRIEVAL_IDENTIFIER = /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/iu;
+
 function privacyPatterns(owner, privateTokens = []) {
   const legacyName = joinParts(["TCRN", "Workflow", "Platform", "Legacy"], "-");
   const controlDirectory = joinParts([".", "context", "/"], "");
@@ -1082,6 +1084,11 @@ export function scanPrivacyEntries(entries, { owner, privateTokens = [], reposit
           metadataProjections.set("OWNER_PRIVATE_IDENTIFIER", [publicRuns, normalizePrivacyText(publicRuns)]);
         }
         matchedReasons = [];
+        const retrievalSample = /(?:^|[/:])(?:tests\/fixtures\/retrieval-eval\/[^/]+|(?:work-compact|minutes-compact|cards-compact|corpus-snapshot)\.json)$/u;
+        if ([entry.label, ...(entry.sourcePaths ?? [])].some((path) => retrievalSample.test(path)) &&
+            (RETRIEVAL_IDENTIFIER.test(content) || RETRIEVAL_IDENTIFIER.test(normalized))) {
+          matchedReasons.push("RETRIEVAL_IDENTIFIER");
+        }
         for (const [reasonCode, pattern] of patterns) {
           if (hasUnclassifiedPrivacyMatch(entry, reasonCode, pattern, metadataProjections.get(reasonCode) ?? [content, normalized])) {
             matchedReasons.push(reasonCode);

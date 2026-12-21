@@ -29,7 +29,7 @@ import type { Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { parseStrictInstant } from "../../protocol/src/index.js";
-import { writeFileAtomic } from "./atomic-file.js";
+import { writeFileAtomic, writePrivateBackup } from "./atomic-file.js";
 import { backupsPath } from "./device-home.js";
 import { openLibrary } from "./ether-library.js";
 
@@ -408,6 +408,25 @@ async function projectDirectory(input: string): Promise<string> {
   return real;
 }
 
+// Both supported hosts have exactly one project-relative configuration directory.
+// Never let recursive mkdir follow an unverified ancestor. Check again on every
+// publication attempt, including retries after transient Windows locks.
+async function checkedHostTarget(root: string, file: string, allowMissing: boolean): Promise<string> {
+  if (!Object.values(WRITABLE_ROOTS_FILES).includes(file)) unsupported(file, "unknown configuration file");
+  const target = join(root, file);
+  for (const directory of [root, dirname(target)]) {
+    const entry = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+      if (directory !== root && allowMissing && error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (entry === null) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink() || await realpath(directory) !== directory) {
+      unsupported(file, "configuration directory must be a real project directory");
+    }
+  }
+  return target;
+}
+
 // A host file's text, or null when it does not exist; anything but a regular UTF-8 file is refused.
 async function readHostFile(path: string, file: string): Promise<string | null> {
   let stats: Stats;
@@ -466,7 +485,7 @@ export async function planWritableRoots(input: WritableRootsInput): Promise<Writ
   const files: WritableRootsFile[] = [];
   for (const host of input.hosts ?? WRITABLE_ROOTS_HOSTS) {
     const path = WRITABLE_ROOTS_FILES[host];
-    const before = await readHostFile(join(projectRoot, path), path);
+    const before = await readHostFile(await checkedHostTarget(projectRoot, path, true), path);
     let after = portableWritableRoots(before, host, projectRoot, libraryPath, input.replacePaths);
     const runtime = input.runtimePath === undefined ? readStorageLocation(deviceHome())?.runtime : resolve(input.runtimePath);
     if (runtime !== undefined && !inside(libraryPath, runtime)) after = portableWritableRoots(after, host, projectRoot, runtime);
@@ -499,7 +518,7 @@ async function exists(path: string): Promise<boolean> {
 export async function applyWritableRoots(plan: WritableRootsPlan, options: { readonly at: string; readonly home?: string }): Promise<AppliedWritableRoots> {
   const stamp = utcStamp(options.at);
   for (const file of plan.files) {
-    if (await readHostFile(join(plan.projectRoot, file.path), file.path) !== file.before) {
+    if (await readHostFile(await checkedHostTarget(plan.projectRoot, file.path, true), file.path) !== file.before) {
       fail("HOST_WRITABLE_ROOTS_CONCURRENT_MODIFICATION", `${file.path} changed after the wiring was planned`, { file: file.path });
     }
   }
@@ -512,13 +531,23 @@ export async function applyWritableRoots(plan: WritableRootsPlan, options: { rea
     if (file.before === null || backupDir === null) continue;
     const backup = join(backupDir, file.path);
     if (await exists(backup)) continue;
-    await mkdir(dirname(backup), { recursive: true });
-    await writeFileAtomic(backup, file.before);
+    await writePrivateBackup(backup, file.before);
   }
   for (const file of changed) {
-    const target = join(plan.projectRoot, file.path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFileAtomic(target, file.after);
+    const target = await checkedHostTarget(plan.projectRoot, file.path, true);
+    await mkdir(dirname(target)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    await checkedHostTarget(plan.projectRoot, file.path, false);
+    await writeFileAtomic(target, file.after, {
+      beforeRename: async () => {
+        await checkedHostTarget(plan.projectRoot, file.path, false);
+        if (await readHostFile(target, file.path) !== file.before) {
+          fail("HOST_WRITABLE_ROOTS_CONCURRENT_MODIFICATION", file.path + " changed before publication", { file: file.path });
+        }
+        await checkedHostTarget(plan.projectRoot, file.path, false);
+      },
+    });
   }
   return {
     reasonCode: plan.libraryInsideProject ? "HOST_WRITABLE_ROOTS_NOT_NEEDED" : changed.length > 0 ? "HOST_WRITABLE_ROOTS_WRITTEN" : "HOST_WRITABLE_ROOTS_CURRENT",

@@ -423,6 +423,7 @@ export function Rules({ ctx, primary }) {
     .sort((left, right) => left.order - right.order || left.index - right.index).map(({ item }) => item);
   const persistOrder = async (payload) => {
     if (orderWriteInFlight.current || busy || primary.loading) return null;
+    if (!ctx.confirmWrite("/api/rules/reorder", payload)) return null;
     orderWriteInFlight.current = true;
     setOrderSaving(true);
     setOrderFeedback({ kind: "saving" });

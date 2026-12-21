@@ -5888,8 +5888,8 @@ export async function setWorkspaceSetting(workspaceRoot: string, input: {
     assertScopedSettingWriteConsistent(state, input.key, value, input.configurationProjectId);
     validateSettingValue(input.key, value, workspaceRoot);
     // Keep the artifact writer out of read-only workspace/Recall imports.
-    const { assertGeneratedArtifactsRoot } = await import("./artifact-store.js");
-    await assertGeneratedArtifactsRoot(workspaceRoot, value, undefined, true);
+    const { validateProjectArtifactBindingCandidate } = await import("./artifact-store.js");
+    await validateProjectArtifactBindingCandidate(workspaceRoot, value);
     const { projectArtifactBinding } = await import("./artifact-path-binding.js");
     value = projectArtifactBinding(state.metadata.workspaceId, input.configurationProjectId);
   }
@@ -5929,8 +5929,8 @@ export async function setWorkspaceSetting(workspaceRoot: string, input: {
       };
     }, input, async (root, committed) => {
       if (input.key === "workspace.generatedArtifactsPath" && isAbsolute(input.value) && input.configurationProjectId) {
-        const { assertGeneratedArtifactsRoot } = await import("./artifact-store.js");
-        await assertGeneratedArtifactsRoot(root, input.value, undefined, true);
+        const { validateProjectArtifactBindingCandidate } = await import("./artifact-store.js");
+        await validateProjectArtifactBindingCandidate(root, input.value);
         const { bindProjectArtifactPath } = await import("./artifact-path-binding.js");
         await bindProjectArtifactPath(committed.metadata.workspaceId, input.configurationProjectId, input.value);
       }

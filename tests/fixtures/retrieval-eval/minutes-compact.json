@@ -10,7 +10,7 @@
       "summary": "Owner 裁定一条会话做多个 Epic：撤销 Epic 收口换会话，现会话从 EPIC-128 继续到 INIT 收口，收口回合不结束、同回合派下一 Epic 首单；监测对话直接唤醒现会话，Owner 不开新会话。无待 Owner 项。",
       "decisions": [
         "D1（Owner）一条会话做多个 Epic：撤销 MIN-178 D1 与 MIN-145 的 Epic 收口换会话；实施线程从现会话继续做 EPIC-128 直到 INIT 收口；Epic 收口仍写 EPIC-<n>.closeout.md 与接续点（供中断时接续）、但不结束回合、同一回合派下一 Epic 首单；MIN-150 D1 的回合末尾留唤醒源重新覆盖收口回合；上下文压缩后按 START 第一步第 5 条重读状态文件与 START；MIN-173 D1 的成本纪律不变",
-        "D2 立即执行：监测对话向现会话 local_d25c672e-2bd7-4787-adfa-f1d448e5049f 发消息令其从 EPIC-128 继续、Owner 不开新会话；只有该会话因限额或失效无法继续时才由 Owner 开新会话粘 README「第一步」块",
+        "D2 立即执行：监测对话向现会话 local_[thread-id] 发消息令其从 EPIC-128 继续、Owner 不开新会话；只有该会话因限额或失效无法继续时才由 Owner 开新会话粘 README「第一步」块",
         "D3 记档：这是会话形态的第三次翻转（09-06 一条会话、09-08 MIN-178 换会话、09-09 本纪要一条会话）；代价与缓解已告知 Owner；README 形态表与 START「起点事实」按本纪要改"
       ],
       "outcomeClass": "role_decision",
@@ -571,7 +571,7 @@
       "decisions": [
         "D1（Owner）2026-09-23 原话「重试，并使用gpt-6-luna max模型进行测试」：阶段 7 Codex 宿主冒烟重试改用 gpt-6-luna、reasoning max（第 1 次用 gpt-5.6-luna max 撞默认 CODEX_HOME 用量上限）",
         "D2（Owner）2026-09-23 原话「仅限本次测试使用：启动命令改为cd [path] && CODEX_HOME=[path] codex」：备用 CODEX_HOME 只用于该次冒烟",
-        "D3（记录）三次运行结果：第 1 次（gpt-5.6-luna max·默认 CODEX_HOME）与第 2 次（gpt-6-luna max·默认 CODEX_HOME）在 SessionStart 与 UserPromptSubmit 钩子完成后撞用量上限 exit 1；第 3 次（gpt-6-luna max·备用 CODEX_HOME·会话 01a0ce41-00ce-7f72-9270-67074cdd8b4c）exit 0 回复 SMOKE-OK [path] 完成·PreToolUse ssh-write-observer 失败即放行（#234 Codex 半）·8 条 codex 边界行落在 [path]"
+        "D3（记录）三次运行结果：第 1 次（gpt-5.6-luna max·默认 CODEX_HOME）与第 2 次（gpt-6-luna max·默认 CODEX_HOME）在 SessionStart 与 UserPromptSubmit 钩子完成后撞用量上限 exit 1；第 3 次（gpt-6-luna max·备用 CODEX_HOME·会话 [thread-id]）exit 0 回复 SMOKE-OK [path] 完成·PreToolUse ssh-write-observer 失败即放行（#234 Codex 半）·8 条 codex 边界行落在 [path]"
       ],
       "outcomeClass": "role_decision",
       "externalKey": null
@@ -1547,7 +1547,7 @@
         "D5 翻译的 actor：知识写入路径没有 actor 字段；bundle 的 model 字段由核心与 model.economyTier 比对、这就是 MIN-174 D4 与 MIN-179 D7 所要求的记模型；不改代码；写进 364 收口与 367 R6 的 note",
         "D6 migrate --dry-run 不投影容量（报 65/65 而实跑第 41 张撞预算）：记入 364 收口「遗留」并写一张卡；不开 Incident",
         "D7 记档：双模型首单 A1 astra low 148 秒 1 回合 reasoning 245 token、A2 luna max 1017 秒 90 次调用 reasoning 23509 token、阶段 B 三门绿不需自迭代、Opus 一审通过、提交 dca248e；MIN-171 D3 三项由线程按本单与 INC-287 回填",
-        "D8（Owner）线程回信通道改为直发：实施线程该给 Fable 或 Owner 看的内容（A 类项、B 类问题、待追认的自决、与裁定冲突的时序）一律用桌面端会话消息工具直接发到 Fable 会话 local_4266e4c6-d493-4882-a06d-c7ddca2045c6、一事一条、事实落定后再发；状态文件「待 Fable」节不再作为问答通道、只保留历史与「已答复」标记；会话消息工具不可用时才写信箱并在下一条消息里说明；MIN-175 D1 与 MIN-179 D9 的信箱规则据此改写；Fable 的答复仍先落链、再以会话消息发回线程"
+        "D8（Owner）线程回信通道改为直发：实施线程该给 Fable 或 Owner 看的内容（A 类项、B 类问题、待追认的自决、与裁定冲突的时序）一律用桌面端会话消息工具直接发到 Fable 会话 local_[thread-id]、一事一条、事实落定后再发；状态文件「待 Fable」节不再作为问答通道、只保留历史与「已答复」标记；会话消息工具不可用时才写信箱并在下一条消息里说明；MIN-175 D1 与 MIN-179 D9 的信箱规则据此改写；Fable 的答复仍先落链、再以会话消息发回线程"
       ],
       "outcomeClass": "role_decision",
       "externalKey": null
@@ -2542,7 +2542,7 @@
         "D6 信箱 5：R5 只迁 active 卡；scripts/knowledge-language.mjs 的 plan 与 migrate 排除 retired 卡的修正作为 364 的一处返工改法先落地（改代码走 D1 的三段式、不走快道、可作双模型首单）；数量以执行时实测为准（MIN-158 D2）；MIN-176 D3 与 MIN-177 D2 步骤二的退役步骤确认为空操作（16 对已于 2026-09-06 退役）",
         "D7 信箱 8 选一：artifact.language=zh-CN 只在 R5 窗口内记录——D6 修正落地 → 记录该键并记时间 → --dry-run → 实跑（bundle 由 claude-sonnet-5 产出、actor 记该模型）→ 收据与前后计数上链 → 立即撤回该键并跑一次 capture 冒烟确认写卡恢复 → 在冻结语料 36 张副本上测 GWT1（@8 不低于 31）→ 364 转 done；永久记录该键随 STORY-367 R6 在同一序列完成、367 的 note 带上这条义务；窗口内自动写卡的静默失败作为已知代价接受、364 收口写明窗口时长",
         "D8 信箱 6 与 7：KB-INIT051-* 一侧 sourceReferences 随退役消失的信息损失记入 EPIC-127 收口「遗留」一行、不开 Incident；knowledge-list 取全集须 --selection all --limit 200 --offset 0 加 --at 与 --allow-trailing true 这一条并入 MIN-176 D4 的 CLI 约束卡（未写则一并写、已写则新卡替代并退役旧卡）",
-        "D9 通道：Fable 会话换为 local_4266e4c6-d493-4882-a06d-c7ddca2045c6、标题「INIT-051 Frontier 监测（Fable）」，写进 START「找 Fable 的通道」；对旧实施会话不发 FYI（D5）；信箱规则不变"
+        "D9 通道：Fable 会话换为 local_[thread-id]、标题「INIT-051 Frontier 监测（Fable）」，写进 START「找 Fable 的通道」；对旧实施会话不发 FYI（D5）；信箱规则不变"
       ],
       "outcomeClass": "role_decision",
       "externalKey": null
@@ -2723,7 +2723,7 @@
         "D6 信箱 5：R5 只迁 active 卡；scripts/knowledge-language.mjs 的 plan 与 migrate 排除 retired 卡的修正作为 364 的一处返工改法先落地（改代码走 D1 的三段式、不走快道、可作双模型首单）；数量以执行时实测为准（MIN-158 D2）；MIN-176 D3 与 MIN-177 D2 步骤二的退役步骤确认为空操作（16 对已于 2026-09-06 退役）",
         "D7 信箱 8 选一：artifact.language=zh-CN 只在 R5 窗口内记录——D6 修正落地 → 记录该键并记时间 → --dry-run → 实跑（bundle 由 claude-sonnet-5 产出、actor 记该模型）→ 收据与前后计数上链 → 立即撤回该键并跑一次 capture 冒烟确认写卡恢复 → 在冻结语料 36 张副本上测 GWT1（@8 不低于 31）→ 364 转 done；永久记录该键随 STORY-367 R6 在同一序列完成、367 的 note 带上这条义务；窗口内自动写卡的静默失败作为已知代价接受、364 收口写明窗口时长",
         "D8 信箱 6 与 7：KB-INIT051-* 一侧 sourceReferences 随退役消失的信息损失记入 EPIC-127 收口「遗留」一行、不开 Incident；knowledge-list 取全集须 --selection all --limit 200 --offset 0 加 --at 与 --allow-trailing true 这一条并入 MIN-176 D4 的 CLI 约束卡（未写则一并写、已写则新卡替代并退役旧卡）",
-        "D9 通道：Fable 会话换为 local_4266e4c6-d493-4882-a06d-c7ddca2045c6、标题「INIT-051 Frontier 监测（Fable）」，写进 START「找 Fable 的通道」；对旧实施会话不发 FYI（D5）；信箱规则不变"
+        "D9 通道：Fable 会话换为 local_[thread-id]、标题「INIT-051 Frontier 监测（Fable）」，写进 START「找 Fable 的通道」；对旧实施会话不发 FYI（D5）；信箱规则不变"
       ],
       "outcomeClass": "role_decision",
       "externalKey": null

@@ -20,6 +20,7 @@ import { MACHINE_SETTINGS_FILE_NAME, MACHINE_SETTINGS_CATALOG, readMachineSettin
 import type { MachineSettingsReadback } from "./machine-settings.js";
 import { ignoreTiersFromValues, resolveExecutionConcurrency } from "./execution-policy.js";
 import { isAbsolute, join } from "node:path";
+import { implementationHints } from "./implementation-hints.js";
 import { pathIsInside } from "./path-containment.js";
 import { deviceHome } from "./device-home.js";
 import { realpath } from "node:fs/promises";
@@ -363,10 +364,12 @@ async function hostWorkProjectContexts(state: WorkspaceState, workId: string, re
   const genericQuota = genericEngineQuotaFromValues(snapshot.machineSettings.values);
   let decision: HostExecutionDecision = resolveHostExecution(effectiveRequest, policySnapshot?.enginePolicy ?? null, contextDigest, new Date().toISOString(), genericQuota, ignoreTiersFromValues(snapshot.machineSettings.values));
   if (constraintReasons.length) decision = { ...decision, status: "blocked", additionalConfirmationsRequired: false, reasons: [...decision.reasons, ...constraintReasons] };
+  const hints = await implementationHints(state, contexts, request, home);
   const eligible = executionDecisionEligibility(decision) === "executable";
   return {
     schemaVersion: "tcrn.host-project-context.v1", workId, workRevision: work.revision, workContent, contentAdmissionProblems, contentRolloutReadiness, involvedProjects,
     contexts: contexts.map(context => ({ ...context, executionAdmission: decision, handoff: projectTargetHandoff({ workId, workRevision: work.revision, workContent }, { ...context, executionAdmission: decision }) })),
+    ...(hints.length ? { implementationHints: hints } : {}),
     executionDecision: decision, dispatchAdmitted: eligible, coordinationReady: involvedProjects.state === "coordination-only",
     developmentReady: request.action === "implementation" && eligible, conflicts: [], enginePolicy: execution.enginePolicy,
     writeAuthority: "not-granted", explanation: "Authorization and source permission are reported context, not credentials. Coordination never invents development targets; source scope is checked separately.",

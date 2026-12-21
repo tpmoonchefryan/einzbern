@@ -225,3 +225,23 @@ libraries add 0, 64 and 512 source-backed distractor records. Raw CLI outputs,
 recordings, zero-write byte digests and per-class counts stay private.
 
 See [the delivery contract](../../../docs/implementation/recall-delivery.md).
+
+## Identifier redaction and source distribution
+
+The recorder replaces UUID-shaped text with a shared placeholder. Repeated
+values cannot be linked by a retained lookup table. The source and source-tar
+privacy checks reject residual matches in retrieval samples.
+
+Local version tags were checked for matches in the work and minutes samples.
+Counts are occurrences per tagged source tree, including repeated values.
+
+| Local tags inspected | Matches per tree |
+| --- | ---: |
+| Through v1.0.1 | 0 |
+| v1.1.0 through v1.2.1 | 1 |
+| v2.0.0 through v5.11.0 | 6 |
+| Sanitized working tree | 0 |
+
+A tag establishes source availability only. Published asset contents, mirrors,
+download counts and downstream copies remain unverified. Earlier tags retain
+their original contents.

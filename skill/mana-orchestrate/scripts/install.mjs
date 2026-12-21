@@ -8,7 +8,8 @@ import { constants as bufferConstants } from "node:buffer";
 //   node install.mjs --archive <local archive> [--sha256 <digest>] [--version <version>] [--home <device directory>]
 //
 // 1. The archive is the release einzbern-<version>.tar.gz, downloaded for --version, or the local
-//    file --archive names, in which case nothing at all is fetched. The download is the only
+//    file --archive names, in which case nothing at all is fetched. Naming its .sig.json instead
+//    requires an official signature. Remote versions after 5.11.0 require it too. This is the only
 //    network use in the whole installation.
 // 2. Its sha256 must equal --sha256, or else the digest its .sha256 states: downloaded beside the
 //    archive, or read beside the local file. Otherwise the answer is INSTALL_ARCHIVE_DIGEST_MISMATCH
@@ -31,7 +32,7 @@ import { constants as bufferConstants } from "node:buffer";
 // details on stderr with exit code 1.
 
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -71,6 +72,63 @@ function fail(reasonCode, message, details = {}) {
   throw new InstallError(reasonCode, message, details);
 }
 
+// Standalone bootstrap. Only public SPKI pins ship to a client. Keep old pins
+// when rotating, unless revoked. Never learn a trust root from a package.
+const officialKeys = new Map([
+  ["tcrn-17f593f1e32bf521d532", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENInHNR7ldxb7hrZtLF//OyIbcesrM2+34By+XCO32tffZPJezK7yKu6Pua19EZfOOTs7bYTOnVptTSj9M3vUKw=="],
+]);
+const signedFields = ["schemaVersion", "version", "commit", "helperCommit", "lockSha256", "manifestSha256", "engineSha256", "skillSha256"];
+
+function invalidReceipt() {
+  fail("OFFICIAL_SIGNATURE_INVALID", "The signed release record does not match this artifact");
+}
+
+export function verifyOfficial(bytes, kind, digest, version = null) {
+  if (bytes.length > 8192 || !["engine", "skill", "manifest"].includes(kind)) invalidReceipt();
+  let record;
+  try {
+    record = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    invalidReceipt();
+  }
+  const { keyId, statement, signature } = record ?? {};
+  const spki = officialKeys.get(keyId);
+  if (!spki || typeof signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/u.test(signature) ||
+      !statement || Object.keys(record).length !== 3 || Object.keys(statement).length !== signedFields.length ||
+      signedFields.some(name => !Object.hasOwn(statement, name) || typeof statement[name] !== "string") ||
+      statement.schemaVersion !== "tcrn.release-inputs.v1" || !VERSION_PATTERN.test(statement.version) ||
+      !/^[a-f0-9]{40}$/u.test(statement.commit) || !/^[a-f0-9]{40}$/u.test(statement.helperCommit) ||
+      signedFields.slice(4).some(name => !DIGEST_PATTERN.test(statement[name])) ||
+      (version !== null && statement.version !== version) || statement[kind + "Sha256"] !== digest) {
+    invalidReceipt();
+  }
+  const canonical = JSON.stringify(Object.fromEntries(signedFields.map(name => [name, statement[name]])));
+  const publicKey = createPublicKey({ key: Buffer.from(spki, "base64"), type: "spki", format: "der" });
+  const sig = Buffer.from(signature, "base64");
+  if (sig.toString("base64") !== signature ||
+      !verify("sha256", Buffer.from(canonical), { key: publicKey, dsaEncoding: "ieee-p1363" }, sig)) invalidReceipt();
+  return statement;
+}
+
+// Remote stable releases after the last pre-signing release must carry a signature.
+// A local build can still use --archive without credentials or a network connection.
+export function requiresOfficialSignature(version) {
+  const [major, minor, patch] = version.split("-")[0].split(".").map(Number);
+  return major > 5 || (major === 5 && (minor > 11 || (minor === 11 && patch > 0)));
+}
+
+async function localReceipt(archive, required) {
+  try {
+    const path = archive + ".sig.json";
+    const stats = await lstat(path);
+    if (!stats.isFile() || stats.size > 8192) invalidReceipt();
+    return await readFile(path);
+  } catch (error) {
+    if (!required && error.code === "ENOENT") return null;
+    invalidReceipt();
+  }
+}
+
 function parseArguments(argv) {
   const values = new Map();
   for (let index = 0; index < argv.length; index += 2) {
@@ -91,7 +149,8 @@ function parseArguments(argv) {
   }
   const home = values.has("--home") ? resolve(values.get("--home"))
     : typeof configured === "string" && configured.length > 0 ? resolve(configured) : join(homedir(), DEVICE_DIRECTORY);
-  return { version, archive, sha256, home };
+  const signed = archive?.endsWith(".sig.json") === true;
+  return { version, archive: signed ? archive.slice(0, -9) : archive, sha256, home, signed };
 }
 
 function nextSetupCommand(home) {
@@ -148,7 +207,8 @@ async function obtainArchive({ version, archive, sha256 }) {
   const url = releaseUrl(version, `${ENGINE_NAME}-${version}.tar.gz`);
   const bytes = await download(url);
   const expected = sha256 ?? statedDigest((await download(`${url}.sha256`)).toString("utf8"), `${url}.sha256`);
-  return { bytes, expected, source: url };
+  const receipt = requiresOfficialSignature(version) ? await download(url + ".sig.json") : null;
+  return { bytes, expected, source: url, receipt };
 }
 
 function text(block, offset, length) {
@@ -314,12 +374,15 @@ async function placeLaunchers(home, current) {
 }
 
 async function install(options) {
-  const { bytes, expected, source } = await obtainArchive(options);
+  const { bytes, expected, source, receipt } = await obtainArchive(options);
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== expected) {
     fail("INSTALL_ARCHIVE_DIGEST_MISMATCH", `${basename(source)} does not have the sha256 it was published with`, { required: expected, actual });
   }
+  const signature = options.archive === null ? receipt : await localReceipt(options.archive, options.signed);
+  const attestation = signature ? verifyOfficial(signature, "engine", actual, options.version) : null;
   const release = readRelease(bytes, options.version);
+  if (attestation && release.version !== attestation.version) invalidReceipt();
   const at = new Date().toISOString().replace(/\.\d{3}Z$/u, "Z");
   const temporary = join(options.home, `tmp-${randomBytes(8).toString("hex")}`);
   await mkdir(temporary, { recursive: true });
@@ -363,17 +426,23 @@ async function install(options) {
   return {
     ...report,
     archiveSha256: actual,
+    officialSignatureVerified: attestation !== null,
     installTreeDigest: release.manifest.installTreeDigest,
     next: nextSetupCommand(options.home),
   };
 }
 
-try {
-  const result = await install(parseArguments(process.argv.slice(2)));
-  process.stdout.write(`${JSON.stringify({ ok: true, reasonCode: "INSTALL_ENGINE_READY", ...result })}\n`);
-} catch (error) {
-  const reasonCode = typeof error?.reasonCode === "string" ? error.reasonCode : "INSTALL_INTERNAL_ERROR";
-  const details = error?.details !== null && typeof error?.details === "object" ? error.details : {};
-  process.stderr.write(`${JSON.stringify({ ok: false, reasonCode, ...details, error: String(error?.message ?? error) })}\n`);
-  process.exitCode = 1;
+async function runInstaller() {
+  try {
+    const result = await install(parseArguments(process.argv.slice(2)));
+    process.stdout.write(`${JSON.stringify({ ok: true, reasonCode: "INSTALL_ENGINE_READY", ...result })}\n`);
+  } catch (error) {
+    const reasonCode = typeof error?.reasonCode === "string" ? error.reasonCode : "INSTALL_INTERNAL_ERROR";
+    const details = error?.details !== null && typeof error?.details === "object" ? error.details : {};
+    process.stderr.write(`${JSON.stringify({ ok: false, reasonCode, ...details, error: String(error?.message ?? error) })}\n`);
+    process.exitCode = 1;
+  }
 }
+
+// The engine bundle also imports the verifier. Only the bootstrap entry runs installation.
+if (import.meta.main && basename(process.argv[1]) === "install.mjs") void runInstaller();

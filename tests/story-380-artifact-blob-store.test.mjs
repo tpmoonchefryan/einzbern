@@ -58,6 +58,14 @@ function refusal(args) {
   return runCli(args, { write() {} }).then(() => null, (error) => error?.reasonCode);
 }
 
+async function bindArtifactPath(device, path) {
+  await mkdir(device, { recursive: true });
+  await writeFile(join(device, "machine-settings.json"), JSON.stringify({
+    schemaVersion: MACHINE_SETTINGS_VERSION, layerKind: MACHINE_SETTINGS_LAYER_KIND,
+    updatedAt: "2026-10-17T12:00:00Z", values: { "paths.artifacts": path },
+  }));
+}
+
 async function setArtifactsPath(workspace, version, second, value) {
   await mkdir(deviceHome, { recursive: true });
   await writeFile(join(deviceHome, "machine-settings.json"), JSON.stringify({ schemaVersion: MACHINE_SETTINGS_VERSION, layerKind: MACHINE_SETTINGS_LAYER_KIND, updatedAt: instant(second), values: { "paths.artifacts": value } }));
@@ -102,18 +110,22 @@ test("GWT1: the path conditions are enforced, and each refusal names its own rul
   assert.equal(await refusal([...base, join(fx.workspace, "nested", "artifacts")]), "SETTINGS_VALUE_INVALID");
   assert.equal(await refusal([...base, `${fx.cloud}/./nested`]), "SETTINGS_VALUE_INVALID", "an unnormalized path is refused rather than normalized");
 
+  await bindArtifactPath(deviceHome, fx.cloud);
   assert.equal(await refusal([...base, fx.cloud]), "SETTINGS_VALUE_INVALID", "new shared absolute declarations are refused even when valid on this device");
 
   // Absent, and a symbolic link to a real directory: filesystem rules, decided by
   // artifact-store.ts at the moment the value is declared.
+  await bindArtifactPath(deviceHome, join(fx.base, "not-created"));
   await assert.rejects(assertGeneratedArtifactsRoot(fx.workspace, join(fx.base, "not-created")), { reasonCode: "ARTIFACT_PATH_INVALID" });
   const link = join(fx.base, "linked-artifacts");
   await symlink(fx.cloud, link, process.platform === "win32" ? "junction" : "dir");
+  await bindArtifactPath(deviceHome, link);
   await assert.rejects(assertGeneratedArtifactsRoot(fx.workspace, link), { reasonCode: "ARTIFACT_PATH_INVALID" });
 
   // A regular file where a directory was named.
   const file = join(fx.base, "not-a-directory");
   await writeFile(file, "x");
+  await bindArtifactPath(deviceHome, file);
   await assert.rejects(assertGeneratedArtifactsRoot(fx.workspace, file), { reasonCode: "ARTIFACT_PATH_INVALID" });
 
   assert.equal((await materializeWorkspace(fx.workspace)).version, 0, "no refusal appended an event");
@@ -128,8 +140,10 @@ test("GWT1: the machine control home is out of bounds even when it is a real dir
   const outside = join(home, "Documents", "artifacts");
   await mkdir(outside, { recursive: true });
 
+  await bindArtifactPath(join(home, DIRECTORY.device), inside);
   const reason = await assertGeneratedArtifactsRoot(fx.workspace, inside, home).then(() => null, (error) => error?.reasonCode);
   assert.equal(reason, "ARTIFACT_PATH_INVALID");
+  await bindArtifactPath(join(home, DIRECTORY.device), outside);
   assert.equal(await assertGeneratedArtifactsRoot(fx.workspace, outside, home), await realpath(outside));
 });
 
@@ -306,6 +320,15 @@ test("a chain carrying an absolute artifact root replays even where that directo
   // Historical event fixture, not a newly admitted settings write.
   const record = { ...createWorkspaceSettingRecord("workspace.generatedArtifactsPath", "artifacts", 1, instant(1)), value: fx.cloud };
   await appendEvents(fx.workspace, [(state) => ({ payload: { operation: "settings.updated", record }, projects: state.projects, work: state.work, settings: state.settings })], { occurredAt: instant(1) });
+  await bindArtifactPath(deviceHome, join(fx.base, "different"));
+  const source = join(fx.base, "example.txt");
+  await writeFile(source, "sample");
+  const put = ["artifact-put", "--workspace", fx.workspace, "--file", source, "--at", instant(2)];
+  assert.equal(await refusal(put), "PATH_BINDING_UNCONFIGURED");
+  assert.deepEqual(await readdir(fx.cloud), []);
+  await bindArtifactPath(deviceHome, fx.cloud);
+  await cli(put);
+  assert.ok((await readdir(fx.cloud)).length > 0);
   // The other machine: same chain, no such mount. If the setting's admission rule asked
   // the filesystem on the replay path, this is where a portable chain would stop being
   // portable — so this test is the design decision in settings.ts, stated as a fact.

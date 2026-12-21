@@ -78,5 +78,40 @@
         ]
       }
     ]
+  },
+  "portal/atelier/app.mjs": {
+    "note": "Same-origin session initialization uses the root route and refuses redirects.",
+    "sourceSha256": "7052afbe61c3bdc9fa01789a894900db5cc99e5df3caefda47bd400537c006f3",
+    "requiredSource": [
+      "export async function authorizeTab(browser) {"
+    ],
+    "fetchSites": [
+      "  const response = await browser.fetch(\"/\", {\n    headers: { ...headers, accept: \"application/json\" }, redirect: \"error\", cache: \"no-store\",\n  });"
+    ],
+    "moduleImports": []
+  },
+  "portal/tests/portal-authorization.test.mjs": {
+    "note": "One local test server supplies the loopback origin for both calls.",
+    "sourceSha256": "adcc095c9bd9b7729f1f2660ab412f8832e47aef7232db6f11557e63e80fb984",
+    "requiredSource": [
+      "  const { child, url } = await startPortal(fixture);",
+      "  const address = new URL(url);"
+    ],
+    "fetchSites": [
+      "  const shell = await (await fetch(address.origin)).text();",
+      "    fetch: (path, options) => fetch(new URL(path, address.origin), options),"
+    ],
+    "moduleImports": []
+  },
+  "scripts/signing/worker.mjs": {
+    "note": "Production Worker only. It reads public GitHub Actions keys at the fixed issuer without redirects. Offline tests use a mock.",
+    "sourceSha256": "22d0e527ff817d4c55d1f223a3425a3b204d7bf72316e12c36ce754659f07812",
+    "requiredSource": [
+      "const issuer = \"https://token.actions.githubusercontent.com\";"
+    ],
+    "fetchSites": [
+      "  const keys = await fetch(issuer + \"/.well-known/jwks\", {\n    redirect: \"error\", signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300, cacheEverything: true },\n  });"
+    ],
+    "moduleImports": []
   }
 }

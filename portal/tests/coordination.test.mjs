@@ -58,7 +58,7 @@ async function coordinationFixture(context, register = "container") {
 }
 
 async function readBoot(url) {
-  const page = await (await loopback(url)).text();
+  const page = await (await loopback(url, { headers: { "x-portal-launch": new URL(url).hash.slice(8) } })).text();
   const boot = JSON.parse(page.match(/<script id="atelier-bootstrap" type="application\/json">(\{.*\})<\/script>/u)[1]);
   const target = { epoch: boot.epoch, libraryId: boot.library.libraryId, projectId: boot.library.configurationProjectId ?? null };
   return { boot, read: { headers: { "x-portal-token": boot.token } }, write: (method, body) => ({ method, headers: { "content-type": "application/json", "x-portal-token": boot.token, "x-configuration-target": JSON.stringify(target) }, body: JSON.stringify(body) }) };

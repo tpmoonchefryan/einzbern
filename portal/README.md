@@ -6,7 +6,7 @@ Atelier is Einzbern's local frontend for work, decisions, knowledge, configurati
 node portal/portal.mjs --library <registered-library>
 ```
 
-The server requires `TCRN_PORTAL_ACTOR` and listens on loopback. It prints its URL when ready. Omit the library to use the registration for the working directory or the configured default. `--port 0` selects a free port.
+The server requires `TCRN_PORTAL_ACTOR` and listens on loopback. Open the private URL printed at startup within five minutes. Its fragment contains a single-use key. Keep startup output private and omit the fragment from logs and bug reports. Reload the authorized tab to resume work. Restart Atelier for a new link or to revoke the session. The browser must allow session storage. Omit the library to use the registration for the working directory or the configured default. `--port 0` selects a free port.
 
 The top band opens Overview, Work, Minutes, Knowledge, and the Work practices and System groups. Project selection scopes reads and writes. Projects and libraries manages the device's registrations. A mutation uses the existing engine API and shows the resulting receipt. A rejected write or an unknown response remains visible for inspection.
 

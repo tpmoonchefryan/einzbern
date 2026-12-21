@@ -4,9 +4,8 @@ The words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, and
 MAY are interpreted as described by RFC 2119.
 
 Release trust answers one question: are the installed bytes the bytes that were
-published? The signed manifest, the external trust root, the in-toto build statement,
-the transaction log and the test-root restriction of the earlier contract are
-retired (TCRN-CROSS-STORY-467 R2, TCRN-CROSS-MIN-227 D3).
+published? The original signed manifest, external trust root, in-toto build statement,
+transaction log and test-root restriction remain retired (TCRN-CROSS-STORY-467 R2, TCRN-CROSS-MIN-227 D3).
 
 1. A publisher MUST state one install-tree digest per release: 64 lowercase
    hexadecimal characters.
@@ -41,4 +40,14 @@ statement and read no trust archive. What they keep is version consistency: the 
 manifests, `FRAMEWORK_VERSION`, the P8 manifest and tag, the `CHANGELOG.md` heading and
 the release note must name one version, and a push must not contradict a published tag
 of it. P8's `release-manifest.json` and `checksums.txt` stay as the candidate's local
-record of its own bytes; nothing signs them.
+record of its own bytes. Those gates continue to operate without signing credentials.
+
+## Official release identity
+
+The separate [official signing process](../docs/official-signing.md) signs the engine
+and helper distribution hashes together with the dependency manifest, lock and source
+commits. The client MUST verify the detached record for official downloads after
+5.11.0 and for explicit signed local installs or updates. A missing required receipt,
+unknown key, invalid signature or mismatch MUST stop installation. Community builds
+remain available through local archive and tree inputs. A present invalid receipt
+MUST NOT be ignored. Signature checks are local and preserve the tree digest gate.

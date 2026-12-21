@@ -1457,11 +1457,12 @@ function versionScopedInstallerFetchOffset(label, content) {
 
   const versionRetrievalSource = obtainSource.slice(versionStart);
   const downloadSites = [...content.matchAll(/\bdownload\s*\(/gu)];
-  if (downloadSites.length !== 3 ||
+  if (downloadSites.length !== 4 ||
+    !versionRetrievalSource.includes('const receipt = requiresOfficialSignature(version) ? await download(url + ".sig.json") : null;') ||
     !versionRetrievalSource.includes("const bytes = await download(url);") ||
     !versionRetrievalSource.includes("const expected = sha256 ?? statedDigest(") ||
     !/await download\(\x60\$\{url\}\.sha256\x60\)/u.test(versionRetrievalSource) ||
-    [...versionRetrievalSource.matchAll(/\bdownload\s*\(/gu)].length !== 2) return null;
+    [...versionRetrievalSource.matchAll(/\bdownload\s*\(/gu)].length !== 3) return null;
 
   return fetchOffset;
 }
@@ -1573,7 +1574,7 @@ async function verifyOfflineBoundary() {
     const label = toPosixPath(relative(repositoryRoot, path));
     const content = await readText(path);
     if (!guardFiles.has(label) && !loopbackServerFiles.has(label)) {
-      // Only the version-checked retrieval branch may contain this one fetch call.
+      // Only individually reviewed call sites are admitted.
       const permittedFetchOffset = versionScopedInstallerFetchOffset(label, content) ?? baselineFetchOffset(label, content);
       const harnessSites = loopbackHarnessSites(content, harnessDeclarations[label]);
       for (const moduleName of modules) {

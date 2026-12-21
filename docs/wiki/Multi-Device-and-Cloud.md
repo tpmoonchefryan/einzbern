@@ -14,6 +14,15 @@
 2. 等原设备上传完成，再等接手设备下载完成。离线期间可先处理其他独立工单。
 3. 在接手设备上重新打开同一张工单，核对状态和修改内容。版本号相同也要核对内容。
 
+### 助手怎样核实上一次写入
+
+议题 #61 按已知限制处理。引擎不会因为旧写入被拒绝就自动阻止下一次状态变更。交接时由助手或操作者执行以下检查。
+
+1. 保存写入回执的 `workspaceId`、`record.id`、`record.revision` 和预期改动（例如状态与摘要）。本机读回成功时只记为「本机已保存」。回执的 `ids` 指记录，`headEventHash` 表示库的头部，两者都不能当作这次写入的事件 ID。
+2. 如需精确追踪，停写后在本机用核心接口 `await materializeWorkspaceFromGenesis(root)` 读取 `events`。按设备、工单、操作、修改前后内容和写入范围定位原事件，保留其 `deviceId`、`id` 和 `eventHash`。不能唯一定位时保留「待核实」，不要猜测最后一条就是本次写入。
+3. 等同步完成，在接手端用同一接口确认原事件已到达且哈希一致。执行 `work-show --workspace <库目录> --id <工单内部 ID>`，核对库和记录身份。逐条比对 `rejectedEvents` 的 `deviceId`、`eventId` 与原事件的 `deviceId`、`id`。若命中，记录 `reasonCode`，暂停依赖这次写入的操作。没有该字段也要核对实际状态、摘要及所依赖的内容。
+4. 原事件未到达、内容不一致或同步状态不明时继续等待或人工核对。确认原事件已到达、未被拒且内容符合预期后，才可按本次读回结果继续。补录时另存新事件身份，重复上述检查。旧拒绝记录仍会保留，无关工单可独立处理。
+
 ### 发现内容不符时
 
 先暂停依赖这次修改的工作。请助手用 `work-show --workspace <库目录> --external-key <工单编号>` 读取当前工单，核对 `record` 中的实际内容。如果有 `rejectedEvents`，按设备、操作和原因核对哪次修改被拒绝。这里也会保留历史记录。Atelier「健康」页的「已拒绝」显示全库总数，单凭这个数字无法判断当前工单是否受影响。
@@ -114,3 +123,47 @@ device recognizes that identity and never creates a second coordination library
 for it. Until the coordination library is present on that device and registered
 with `library-register`, the device keeps the binding without opening the
 coordination's records.
+
+### Check a child project and a linked Git worktree before dispatch
+
+Run `work-project-context` for the current work revision and inspect each
+target separately. In an implementation request, `implementationHints` identifies
+missing device registration, a registered parent of the current directory in
+the same library, and missing or denied source permission. A parent is only a
+lead. Confirm the target library ID, project ID and actual checkout first.
+
+If you intend to persist a new device mapping, check `library-register --help`
+and confirm the mapping before running the following command. Cancel by
+leaving the registry unchanged.
+
+```text
+einzbern library-register --library <library-directory> --project <main-checkout> --project-id <project-id> --at <UTC>
+```
+
+For a linked Git worktree, use a built Einzbern source checkout to preview the
+identity of its registered main checkout. The second invocation checks the
+confirmed pair again and produces a proposed request fragment.
+
+```text
+node scripts/worktree-context.mjs "<linked-checkout>"
+node scripts/worktree-context.mjs "<linked-checkout>" "<library-id>/<project-id>"
+```
+
+Compare both IDs with the work target. Stop on a mismatch, an ambiguous
+registration or an independent clone. The script writes nothing. It returns
+no writable roots. Ask the host to verify the actual checkout and each
+authorized root for this attempt. Respect a denial. After a move, revocation
+or scope change, discard the earlier proposal and repeat the check.
+Re-run `work-project-context` with the current revision and the host's
+execution request, then inspect `executionDecision` and `dispatchAdmitted`
+before starting a managed attempt. A project reference alone never grants access.
+
+### Access to a synchronized library
+
+The owner manages access through the cloud folder's sharing policy and local
+filesystem permissions. A synchronized library requires no second enrollment,
+device approval list or per-update approval. To revoke access, change the
+provider's sharing settings and review local copies separately. Device IDs
+label streams for synchronization. They do not attest to the person or
+device that produced a change. Keep the folder limited to trusted writers.
+Format, integrity, conflict and local path checks continue to apply.

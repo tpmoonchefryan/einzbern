@@ -13,7 +13,7 @@ import test from "node:test";
 import { checkReleaseGatePlan, finishRelease, generateRelease, validateReleaseCommits } from "../scripts/lib/release-lockstep.mjs";
 import { gateTreeState } from "../dist/build/packages/core/src/gates-run.js";
 import { validateFrozenDependencyGraph } from "../scripts/lib/dependency-graph.mjs";
-import { createDependencyMaterialization, populateDependencyStore } from "../scripts/lib/dependency-materialization.mjs";
+import { createDependencyMaterialization, materializationDigest, populateDependencyStore } from "../scripts/lib/dependency-materialization.mjs";
 import {
   NEXT_VERSION,
   OLD_VERSION,
@@ -212,8 +212,8 @@ print(json.dumps({"packages": len(packages), "files": len(copied)}))
     }));
     assert.equal(copied.packages, graph.records.length);
     assert.ok(copied.files > 0);
-    await createDependencyMaterialization(fixture.engineRoot, materializationRoot);
-    await populateDependencyStore(fixture.engineRoot, materializationRoot, privateStore);
+    const created = await createDependencyMaterialization(fixture.engineRoot, materializationRoot);
+    await populateDependencyStore(fixture.engineRoot, materializationRoot, privateStore, materializationDigest(created));
   } finally {
     // The verified private store now owns the input; discard its temporary duplicate.
     await rm(materializationRoot, { recursive: true, force: true });

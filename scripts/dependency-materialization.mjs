@@ -5,7 +5,7 @@ import { spawnCommandSync as spawnSync } from "../skill/mana-orchestrate/scripts
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
-import { createDependencyMaterialization, populateDependencyStore, verifyDependencyMaterialization } from "./lib/dependency-materialization.mjs";
+import { createDependencyMaterialization, materializationDigest, populateDependencyStore, verifyDependencyMaterialization } from "./lib/dependency-materialization.mjs";
 import { repositoryRoot } from "./lib/files.mjs";
 
 function fail(reasonCode, detail = "") { const error = new Error(detail || reasonCode); error.reasonCode = reasonCode; throw error; }
@@ -15,6 +15,7 @@ const mode = argument("--mode");
 const materialization = argument("--materialization");
 if (!["fetch", "verify", "populate"].includes(mode) || !materialization || !isAbsolute(resolve(materialization))) fail("DEPENDENCY_MATERIALIZATION_ARGUMENTS");
 
+const trustedDigest = process.env.TCRN_DEPENDENCY_MANIFEST_SHA256;
 let result;
 if (mode === "fetch") {
   if (!process.argv.includes("--allow-network-fetch")) fail("DEPENDENCY_MATERIALIZATION_NETWORK_AUTH_REQUIRED");
@@ -31,10 +32,10 @@ if (mode === "fetch") {
   await rm(resolve(store, "v11/projects"), { recursive: true, force: true });
   result = await createDependencyMaterialization(repositoryRoot, root);
 } else if (mode === "verify") {
-  result = await verifyDependencyMaterialization(repositoryRoot, materialization);
+  result = await verifyDependencyMaterialization(repositoryRoot, materialization, trustedDigest);
 } else {
   const store = argument("--target-store");
   if (!store || !isAbsolute(resolve(store))) fail("DEPENDENCY_MATERIALIZATION_ARGUMENTS");
-  result = await populateDependencyStore(repositoryRoot, materialization, store);
+  result = await populateDependencyStore(repositoryRoot, materialization, store, trustedDigest);
 }
-process.stdout.write(`${JSON.stringify({ ok: true, reasonCode: "DEPENDENCY_MATERIALIZATION_VERIFIED", lockSha256: result.lockSha256, packages: result.packages.length, storeFiles: result.store.length })}\n`);
+process.stdout.write(`${JSON.stringify({ ok: true, reasonCode: mode === "fetch" ? "DEPENDENCY_MATERIALIZATION_CREATED" : "DEPENDENCY_MATERIALIZATION_VERIFIED", manifestSha256: materializationDigest(result), lockSha256: result.lockSha256, packages: result.packages.length, storeFiles: result.store.length })}\n`);

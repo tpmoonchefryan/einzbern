@@ -13,9 +13,9 @@ import { renameRetryBudget } from "./io-policy.js";
 // code after this attempt's temporary file is removed.
 
 import { randomBytes } from "node:crypto";
-import { open, rename as renameFile, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rename as renameFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { replaceWindowsFile } from "../../../scripts/lib/windows-system.mjs";
+import { createPrivateWindowsDirectory, hasPrivateWindowsPermissions, openPrivateWindowsFile, replaceWindowsFile } from "../../../scripts/lib/windows-system.mjs";
 
 export const ATOMIC_TEMPORARY_PREFIX = ".tmp-" as const;
 export const ATOMIC_FILE_REASON_CODES = Object.freeze([
@@ -37,10 +37,12 @@ export class AtomicFileError extends Error {
 }
 
 export interface AtomicWriteOptions {
+  readonly ownerOnly?: boolean;
   // How many times a transient rename failure is retried (default 8).
   readonly retries?: number;
   // The first backoff in milliseconds; it doubles up to 500 (default 10).
   readonly retryDelayMs?: number;
+  readonly beforeRename?: () => Promise<void>;
   // Test seams: the rename itself, the wait between attempts, and a simulated process death
   // after the temporary file is complete and before the rename.
   readonly rename?: (from: string, to: string) => Promise<void>;
@@ -79,7 +81,9 @@ async function syncDirectory(directory: string): Promise<void> {
 export async function writeFileAtomic(path: string, bytes: string | Uint8Array, options: AtomicWriteOptions = {}): Promise<void> {
   const directory = dirname(path);
   const temporary = join(directory, `${ATOMIC_TEMPORARY_PREFIX}${basename(path)}-${randomBytes(6).toString("hex")}`);
-  const handle = await open(temporary, "wx");
+  const handle = options.ownerOnly && process.platform === "win32"
+    ? await openPrivateWindowsFile(temporary)
+    : await open(temporary, "wx", options.ownerOnly ? 0o600 : 0o666);
   try {
     await handle.writeFile(bytes);
     await handle.sync();
@@ -93,17 +97,25 @@ export async function writeFileAtomic(path: string, bytes: string | Uint8Array, 
     // A simulated death: the temporary file stays behind, exactly as a real one would leave it.
     throw new AtomicFileError("ATOMIC_WRITE_INTERRUPTED", `${path}: interrupted before the rename`, { path, temporary });
   }
+  const checkTarget = async (): Promise<void> => {
+    try { await options.beforeRename?.(); } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  };
   const rename = options.rename ?? renameFile;
   const sleep = options.sleep ?? delay;
   const retries = renameRetryBudget(options.retries);
   let wait = options.retryDelayMs ?? 10;
   for (let attempt = 0; ; attempt += 1) {
+    await checkTarget();
     try {
       await rename(temporary, path);
       break;
     } catch (error) {
       const code = String((error as { code?: string }).code ?? "UNKNOWN");
       if (process.platform === "win32" && options.rename === undefined && RETRYABLE_RENAME_CODES.has(code)) {
+        await checkTarget();
         try { replaceWindowsFile(temporary, path); break; } catch { /* retain bounded rename retries */ }
       }
       if (!RETRYABLE_RENAME_CODES.has(code) || attempt >= retries) {
@@ -119,4 +131,25 @@ export async function writeFileAtomic(path: string, bytes: string | Uint8Array, 
     }
   }
   await syncDirectory(directory);
+}
+
+/** Private backup leaves, including the temporary file, must never rely on the ambient umask. */
+export async function writePrivateBackup(path: string, bytes: string | Uint8Array): Promise<void> {
+  const directory = dirname(path);
+  await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
+  if (process.platform === "win32") {
+    if (!createPrivateWindowsDirectory(directory) && !hasPrivateWindowsPermissions(directory, true)) {
+      throw new Error("BACKUP_DIRECTORY_NOT_PRIVATE");
+    }
+  } else {
+    await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() ||
+      (process.platform !== "win32" && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))) {
+    throw new Error("BACKUP_DIRECTORY_NOT_PRIVATE");
+  }
+  await writeFileAtomic(path, bytes, { ownerOnly: true });
 }

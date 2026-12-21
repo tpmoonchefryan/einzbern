@@ -73,6 +73,12 @@ function canonicalManifest(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+// Keep the trusted fetch receipt separate from the transferred store. Consumers
+// must receive its digest from the operator or protected build configuration.
+export function materializationDigest(manifest) {
+  return sha256(canonicalManifest(manifest));
+}
+
 export async function createDependencyMaterialization(repositoryRoot, materializationRoot) {
   const root = resolve(materializationRoot);
   const entries = await readdir(root).catch((error) => fail("DEPENDENCY_MATERIALIZATION_ROOT_INVALID", `${root}: ${error.code ?? error.message}`));
@@ -88,12 +94,16 @@ export async function createDependencyMaterialization(repositoryRoot, materializ
   return manifest;
 }
 
-export async function verifyDependencyMaterialization(repositoryRoot, materializationRoot) {
+export async function verifyDependencyMaterialization(repositoryRoot, materializationRoot, trustedDigest) {
+  if (typeof trustedDigest !== "string" || !/^[a-f0-9]{64}$/u.test(trustedDigest)) {
+    fail("DEPENDENCY_MATERIALIZATION_TRUST_REQUIRED", "Supply TCRN_DEPENDENCY_MANIFEST_SHA256 from an independent trusted fetch receipt");
+  }
   const root = resolve(materializationRoot);
   await regularDirectory(root, "DEPENDENCY_MATERIALIZATION_ROOT_INVALID");
   const entries = (await readdir(root)).sort(compareCanonicalText);
   if (JSON.stringify(entries) !== JSON.stringify([manifestName, "store"])) fail("DEPENDENCY_MATERIALIZATION_EXTRA_ARTIFACT", root);
   const raw = await readFile(resolve(root, manifestName), "utf8").catch((error) => fail("DEPENDENCY_MATERIALIZATION_MANIFEST_INVALID", `${root}: ${error.code ?? error.message}`));
+  if (sha256(raw) !== trustedDigest) fail("DEPENDENCY_MATERIALIZATION_TRUST_MISMATCH", root);
   let manifest;
   try { manifest = JSON.parse(raw); } catch { fail("DEPENDENCY_MATERIALIZATION_MANIFEST_INVALID", root); }
   if (raw !== canonicalManifest(manifest) || manifest?.schemaVersion !== schemaVersion || !Array.isArray(manifest.packages) || !Array.isArray(manifest.store)) {
@@ -108,8 +118,8 @@ export async function verifyDependencyMaterialization(repositoryRoot, materializ
   return manifest;
 }
 
-export async function populateDependencyStore(repositoryRoot, materializationRoot, targetStore) {
-  const manifest = await verifyDependencyMaterialization(repositoryRoot, materializationRoot);
+export async function populateDependencyStore(repositoryRoot, materializationRoot, targetStore, trustedDigest) {
+  const manifest = await verifyDependencyMaterialization(repositoryRoot, materializationRoot, trustedDigest);
   const target = resolve(targetStore);
   const existing = await lstat(target).catch((error) => error.code === "ENOENT" ? undefined : Promise.reject(error));
   if (existing) fail("DEPENDENCY_MATERIALIZATION_TARGET_EXISTS", target);
