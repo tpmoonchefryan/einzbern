@@ -1,3 +1,4 @@
+import { portalFetch as fetch, launcherOptions, registerChild } from "./helpers/isolated-http.mjs";
 import { once } from "node:events";
 import { spawnCommand as spawn, spawnCommandSync } from "../../skill/mana-orchestrate/scripts/process-launch.mjs";
 // SPDX-License-Identifier: Apache-2.0
@@ -159,9 +160,11 @@ test("launcher generation emits regular files that carry only --library, starts 
   }
   const command = report.files.find((file) => file.endsWith(process.platform === "win32" ? ".cmd" : ".command"));
   assert.match(await readFile(command, "utf8"), process.platform === "win32" ? /^@echo off/u : /^#!\/bin\/sh/u);
-  const launcher = spawn(command, [], { env: { ...process.env, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: TEST_ACTOR, ...fixture.deviceEnv, HOME: fixture.home, USERPROFILE: fixture.home }, stdio: ["ignore", "pipe", "pipe"] });
+  const options = launcherOptions({ env: { ...process.env, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: TEST_ACTOR, ...fixture.deviceEnv, HOME: fixture.home, USERPROFILE: fixture.home }, stdio: ["ignore", "pipe", "pipe"] });
+  const launcher = spawn(command, [], options);
   t.after(() => launcher.kill());
   const url = await new Promise((resolve, reject) => { let buffer = ""; const timer = setTimeout(() => reject(new Error(`launcher timeout: ${buffer}`)), 15000); launcher.stdout.on("data", (chunk) => { buffer += chunk; const line = buffer.split("\n").find((entry) => entry.includes("PORTAL_LISTENING")); if (line) { clearTimeout(timer); resolve(JSON.parse(line).url); } }); launcher.on("close", (code) => { clearTimeout(timer); reject(new Error(`launcher exited ${code}: ${buffer}`)); }); });
+  registerChild(launcher, url, options);
   const { boot: launcherBoot } = await readBoot(url);
   assert.equal(launcherBoot.library.libraryPath, fixture.workspace);
   assert.equal((await request(url, "/api/libraries", readOptions(launcherBoot.token))).body.libraries.length, 2);

@@ -117,6 +117,8 @@ async function localBundle(t, coverage) {
   await fs.writeFile(join(planDir, "impact-plan.json"), JSON.stringify(plan, null, 2) + "\n");
   await createTransport(join(planDir, "transport"), plan);
   const core = await captureFixtureCore(fixture, plan, join(bundle, `p1-core-evidence-${head}-1`));
+  // Surface a failed prerequisite before assembling a ZIP from absent controller streams.
+  assert.equal(core.capture.exitCode, 0, JSON.stringify({ task: core.task.reasonCode, shard: core.shard.reasonCode, errors: core.capture.errors }));
   const program = `
 import importlib.util,json,pathlib,sys,hashlib
 root=pathlib.Path(sys.argv[1]); repo=pathlib.Path(sys.argv[2]); plan,actual=json.load(sys.stdin)

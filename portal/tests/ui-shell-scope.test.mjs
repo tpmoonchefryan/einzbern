@@ -1,3 +1,4 @@
+import { portalFetch as fetch } from "./helpers/isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 import { openTestPage } from "./portal-support.mjs";
 import assert from "node:assert/strict";
@@ -200,13 +201,13 @@ test("an old scope error defers directory refresh until the registration switch 
     const traffic = recordTraffic(page, "switch-" + trusted);
     // Observe the shell's passive effect, not just receipt of the HTTP error.
     // Both Projects and the shell read status, and only the latter triggers a refresh.
-    const response = await page.request.get(new URL("/atelier/app.mjs", portal.url).href);
-    assert.equal(response.status(), 200);
+    const response = await fetch(new URL("/atelier/app.mjs", portal.url).href);
+    assert.equal(response.status, 200);
     const source = await response.text();
     const marker = "const open = (target, id) =>";
     assert.equal(source.split(marker).length - 1, 1, "expected one observer location after the scope change effect");
     const observer = "useEffect(() => { if (scopeChanged && busy) window.scopeErrorObserved = true; });";
-    await page.route("**/atelier/app.mjs", (route) => route.fulfill({ response,
+    await page.route("**/atelier/app.mjs", (route) => route.fulfill({ contentType: "text/javascript",
       body: source.replace(marker, observer + "\n  " + marker) }));
     await page.addInitScript((trusted) => {
       localStorage.setItem("tcrn.workflow.portal.locale", "en");

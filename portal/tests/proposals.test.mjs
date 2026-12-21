@@ -1,3 +1,4 @@
+import { portalFetch as loopback } from "./helpers/isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 // TCRN-CROSS-STORY-527 GWT2 and GWT4, the interface's part (MIN-257 D6, Q5; TCRN-CROSS-SUB-479). A gate or
 // rule change a model proposed through the CLI shows on Atelier's gates or rules page as a proposal,
@@ -23,9 +24,6 @@ const CLI = process.env.TCRN_WORKFLOW_CLI ?? join(portalRoot, "..", "scripts", "
 // Atelier starts only with TCRN_PORTAL_ACTOR set (TCRN-CROSS-SUB-454); this is the test's value.
 const TEST_ACTOR = "agent:test-portal-proposals";
 const MODEL = "agent:test-proposing-model";
-// The portal is a loopback server on this machine; the offline boundary allows the page's requests to
-// it, made as the page makes them, through the platform's request function.
-const loopback = globalThis.fetch;
 
 let second = 0;
 const at = () => {

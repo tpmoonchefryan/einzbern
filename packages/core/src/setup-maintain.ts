@@ -36,7 +36,7 @@ import type { Stats } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { COMPRESSED_BYTES_MAX, decodeBounded, readBoundedFile } from "./bounded-decode.js";
-import { verifyOfficial } from "../../../skill/mana-orchestrate/scripts/install.mjs";
+import { OFFICIAL_RECEIPT_BYTES, requiresOfficialSignature, verifyOfficial } from "../../../skill/mana-orchestrate/scripts/install.mjs";
 
 import { canonicalJson, compareCanonicalText } from "../../protocol/src/index.js";
 import { AGENTS_FILE, CLAUDE_FILE, resolveSection } from "./agents-sections.js";
@@ -270,12 +270,12 @@ async function releaseFromArchive(source: string, requireReceipt = false): Promi
   if (!DIGEST.test(expected)) releaseFail("INSTALL_SHA256_MISSING", `${source}.sha256 does not state a sha256`, { file: `${source}.sha256` });
   const actual = sha256(bytes);
   if (actual !== expected) releaseFail("INSTALL_ARCHIVE_DIGEST_MISMATCH", `${source} does not have the sha256 it was published with`, { required: expected, actual });
-  let signedVersion: string | null = null;
+  let verified: ReturnType<typeof verifyOfficial> | null = null;
   try {
     const sidecar = source + ".sig.json";
     const stats = await lstat(sidecar);
     if (!stats.isFile()) throw new Error("Invalid sidecar");
-    signedVersion = verifyOfficial(await readBoundedFile(sidecar, 8192), "engine", actual).version;
+    verified = verifyOfficial(await readBoundedFile(sidecar, OFFICIAL_RECEIPT_BYTES), "engine", actual);
   } catch (error) {
     if (requireReceipt || (error as NodeJS.ErrnoException).code !== "ENOENT") {
       return releaseFail("OFFICIAL_SIGNATURE_INVALID", "The release signature could not be verified");
@@ -293,8 +293,14 @@ async function releaseFromArchive(source: string, requireReceipt = false): Promi
   if (!isEngineVersion(version) || !entries.every((entry) => entry.path.startsWith(`${top}/`))) {
     releaseFail("INSTALL_ARCHIVE_INVALID", `the archive is not one ${BRAND.engine.id}-<version>/ directory`, { file: source });
   }
-  if (signedVersion !== null && version !== signedVersion) releaseFail("OFFICIAL_SIGNATURE_INVALID", "The signed version differs from the archive");
-  return checkedRelease(source, version, entries.map((entry) => ({ ...entry, path: entry.path.slice(top.length + 1) })));
+  if (!verified && requiresOfficialSignature(version) && !source.endsWith(".community.tar.gz")) {
+    releaseFail("OFFICIAL_SIGNATURE_INVALID", "A new release archive requires its official proof");
+  }
+  const release = checkedRelease(source, version, entries.map((entry) => ({ ...entry, path: entry.path.slice(top.length + 1) })));
+  if (verified && (version !== verified.version || verified.installTreeDigest !== release.installTreeDigest)) {
+    releaseFail("OFFICIAL_SIGNATURE_INVALID", "The signed version or install tree differs from the archive");
+  }
+  return release;
 }
 
 async function releaseFromDirectory(source: string): Promise<Release> {

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, cp, lstat, mkdtemp, readdir, readFile, realpath, statfs, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { privateWindowsMaintenancePaths, openPrivateWindowsFile } from "../../../scripts/lib/windows-system.mjs";
 import { canonicalJson } from "../../protocol/src/index.js";
 import { readAllStreams, retireStreamDevice, streamDirectory } from "./akasha.js";
 import type { DeviceRetirement } from "./akasha.js";
@@ -42,10 +43,15 @@ function requireIsolation(ok: unknown): asserts ok {
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
-async function privateDirectory(path: string): Promise<string[]> {
+async function privateDirectories(paths: string[]): Promise<string[][]> {
+  if (process.platform === "win32") requireIsolation(privateWindowsMaintenancePaths(paths));
+  return Promise.all(paths.map(directoryIdentity));
+}
+
+async function directoryIdentity(path: string): Promise<string[]> {
   const info = await lstat(path, { bigint: true });
-  requireIsolation(info.isDirectory() && await realpath(path) === path &&
-    info.uid === BigInt(process.getuid?.() ?? -1) && (info.mode & 0o777n) === 0o700n &&
+  requireIsolation(info.isDirectory() && await realpath(path) === path);
+  if (process.platform !== "win32") requireIsolation(info.uid === BigInt(process.getuid?.() ?? -1) && (info.mode & 0o777n) === 0o700n &&
     [0xef53, 0x794c7630, 0x1021994, 0x58465342, 0x9123683e].includes((await statfs(path)).type));
   return [String(info.dev), String(info.ino), String(info.birthtimeNs)];
 }
@@ -80,29 +86,32 @@ async function inventory(root: string, receipts = new Map<string, Buffer>(), sta
 async function binding(root: string, home: string): Promise<Scope> {
   const session = dirname(root);
   const device = await readDevice(home);
-  requireIsolation(device && /\/rehearsal-[a-zA-Z0-9]{6}$/u.test(session) && join(session, ".ether") === root);
+  requireIsolation(device && /^rehearsal-[a-zA-Z0-9]{6}$/u.test(basename(session)) && join(session, ".ether") === root);
   return { purpose: "isolated-copy", root, home, device: digest(canonicalJson(device)), operator: device.deviceId,
-    directories: await Promise.all([dirname(session), session, root, home].map(privateDirectory)) };
+    directories: await privateDirectories([dirname(session), session, root, home]) };
 }
 
 const control = (root: string, home: string) => join(home, `rehearsal-${digest(root)}.json`);
 
 export async function createIsolatedMaintenance(sourceRoot: string, privateParent: string, home: string): Promise<MaintenanceSession> {
-  await privateDirectory(privateParent);
-  await privateDirectory(home);
+  await privateDirectories([privateParent, home]);
   const source = await realpath(sourceRoot);
   for (const path of [privateParent, home]) requireIsolation(path !== source && !path.startsWith(source + sep));
   const snapshot = await inventory(source);
   const root = join(await mkdtemp(join(privateParent, "rehearsal-")), ".ether");
   await cp(source, root, { recursive: true, errorOnExist: true, force: false });
-  await chmod(root, 0o700);
+  if (process.platform !== "win32") await chmod(root, 0o700);
   const scope = await binding(root, home);
   requireIsolation(snapshot === await inventory(root) && snapshot === await inventory(source));
   const history = await readAllStreams(root);
   requireIsolation(!history.streams.some(s => s.deviceId === scope.operator));
   const record = { scope, snapshot, nonce: randomUUID(), at: new Date().toISOString() };
-  await writeFile(control(root, home), canonicalJson(record), { flag: "wx", mode: 0o600 });
-  await writeFile(join(dirname(root), "control.json"), canonicalJson(record), { flag: "wx", mode: 0o600 });
+  for (const path of [control(root, home), join(dirname(root), "control.json")]) {
+    if (process.platform === "win32") {
+      const file = await openPrivateWindowsFile(path);
+      try { await file.writeFile(canonicalJson(record)); } finally { await file.close(); }
+    } else await writeFile(path, canonicalJson(record), { flag: "wx", mode: 0o600 });
+  }
   return openIsolatedMaintenance(root, home);
 }
 
@@ -173,7 +182,8 @@ export async function previewMaintenance(root: string): Promise<Inspection[]> {
 
 async function readControl(path: string): Promise<string> {
   const info = await lstat(path);
-  requireIsolation(info.isFile() && info.nlink === 1 && (info.mode & 0o777) === 0o600 && info.uid === process.getuid?.());
+  requireIsolation(info.isFile() && info.nlink === 1 && (process.platform === "win32" ? privateWindowsMaintenancePaths([path]) :
+    (info.mode & 0o777) === 0o600 && info.uid === process.getuid?.()));
   return readFile(path, "utf8");
 }
 

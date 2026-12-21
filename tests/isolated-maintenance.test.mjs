@@ -2,6 +2,7 @@
 import "./helpers/device-home.mjs";
 import { verifyIsolatedReceipt } from "../dist/build/packages/core/src/isolated-maintenance.js";
 import assert from "node:assert/strict";
+import { createPrivateWindowsDirectory, privateWindowsMaintenancePaths, queryWindows } from "../scripts/lib/windows-system.mjs";
 import { link, readFile, readdir, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +32,9 @@ const projectCreated = (key, occurredAt) => ({
 
 /** A library the desk (this process) and the laptop have both written to. */
 async function twoDevices(context) {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "einzbern-upgrade-")));
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), "einzbern-upgrade-")));
+  const base = process.platform === "win32" ? join(scratch, "private") : scratch;
+  if (process.platform === "win32") assert.equal(createPrivateWindowsDirectory(base), true);
   const previous = process.env.EINZBERN_HOME;
   const homes = { desk: join(base, "home-desk"), laptop: join(base, "home-laptop") };
   await writeDevice(homes.desk, DESK);
@@ -39,7 +42,7 @@ async function twoDevices(context) {
   process.env.EINZBERN_HOME = homes.desk;
   context.after(async () => {
     process.env.EINZBERN_HOME = previous;
-    await rm(base, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
   });
   const library = await createLibrary(join(base, ".ether"), { createdAt: "2026-09-26T00:00:00Z", projectName: "Upgrade" });
   for (const [device, home, key] of [[DESK, homes.desk, "DESK"], [LAPTOP, homes.laptop, "LAPTOP"]]) {
@@ -152,4 +155,23 @@ test("resume a partial batch on either side of both receipt renames", async cont
     assert.deepEqual(await previewMaintenance(root), history);
   }
   assert.deepEqual(await previewMaintenance(library.root), history);
+});
+
+if (process.platform === "win32") test("maintenance refuses an otherwise valid NTFS directory readable by other users", async t => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), "maintenance-acl-")));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const path = join(base, "empty");
+  assert.equal(createPrivateWindowsDirectory(path), true);
+  assert.equal(privateWindowsMaintenancePaths([path]), true);
+  // Only this disposable empty directory receives an extra read rule.
+  const encoded = Buffer.from(path).toString("base64");
+  const changed = queryWindows(`
+    $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))
+    $acl = [IO.Directory]::GetAccessControl($p, [Security.AccessControl.AccessControlSections]::Access)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'), 'Read', 'Allow'))
+    [IO.Directory]::SetAccessControl($p, $acl)
+    ConvertTo-Json -InputObject $true
+  `);
+  assert.equal(changed, true);
+  assert.equal(privateWindowsMaintenancePaths([path]), false);
 });

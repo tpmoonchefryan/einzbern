@@ -1,3 +1,4 @@
+import { portalFetch as loopback } from "./helpers/isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 // TCRN-CROSS-STORY-540 GWT5, GWT7 (MIN-258 D3(c), which replaces MIN-245 D6; TCRN-CROSS-SUB-508): Atelier
 // manages a coordination library's rules and variables as it does a project's. Selected, a coordination
@@ -23,9 +24,6 @@ const portalRoot = fileURLToPath(new URL("..", import.meta.url));
 const CLI = process.env.TCRN_WORKFLOW_CLI ?? join(portalRoot, "..", "scripts", "einzbern.mjs");
 const ACTOR = "agent:test-portal";
 const OWNER_TEXT = "# The container\n\nThe Owner's own text, which the engine never rewrites.\n";
-// The portal is a loopback server on this machine; the offline boundary allows the page's requests to
-// it, made as the page makes them, through the platform's request function.
-const loopback = globalThis.fetch;
 
 let second = 0;
 const at = () => { second += 1; return new Date(Date.UTC(2026, 9, 15, 2, 0, second)).toISOString().replace(".000Z", "Z"); };

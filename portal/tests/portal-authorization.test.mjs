@@ -1,3 +1,4 @@
+import { portalFetch as fetch } from "./helpers/isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";

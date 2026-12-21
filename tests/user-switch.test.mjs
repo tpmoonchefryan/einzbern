@@ -63,7 +63,7 @@ test("user switch gates both launchers before library access and survives engine
     }
     require("node:module").syncBuiltinESMExports();
   `);
-  const guarded = { NODE_OPTIONS: '--require="' + guard + '"', LIBRARY: library, REGISTRY: registry };
+  const guarded = { NODE_OPTIONS: '--require="' + guard.replaceAll("\\", "/") + '"', LIBRARY: library, REGISTRY: registry };
   for (const cwd of [first, second]) {
     for (const args of [show, ["recall", "--query", "Alpha", "--at", at], ["work-create"], ["agents-render"]]) {
       assert.deepEqual(JSON.parse(run(entry, args, cwd, guarded)), disabled);

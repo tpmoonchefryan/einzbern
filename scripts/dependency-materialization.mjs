@@ -5,7 +5,7 @@ import { spawnCommandSync as spawnSync } from "../skill/mana-orchestrate/scripts
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
-import { createDependencyMaterialization, materializationDigest, populateDependencyStore, portablePolicyReceipt, verifyDependencyMaterialization } from "./lib/dependency-materialization.mjs";
+import { createDependencyMaterialization, materializationDigest, populateDependencyStore, portablePolicyReceipt, signedDependencyDigest, verifyDependencyMaterialization } from "./lib/dependency-materialization.mjs";
 import { repositoryRoot } from "./lib/files.mjs";
 
 function fail(reasonCode, detail = "") { const error = new Error(detail || reasonCode); error.reasonCode = reasonCode; throw error; }
@@ -15,7 +15,18 @@ const mode = argument("--mode");
 const materialization = argument("--materialization");
 if (!["fetch", "verify", "populate"].includes(mode) || !materialization || !isAbsolute(resolve(materialization))) fail("DEPENDENCY_MATERIALIZATION_ARGUMENTS");
 
-const trustedDigest = process.env.TCRN_DEPENDENCY_MANIFEST_SHA256;
+let trustedDigest = process.env.TCRN_DEPENDENCY_MANIFEST_SHA256;
+const receipt = process.env.TCRN_DEPENDENCY_SIGNED_RECEIPT;
+if (mode !== "fetch" && receipt !== undefined) {
+  const git = args => {
+    const child = spawnSync("git", args, { cwd: repositoryRoot, encoding: "utf8" });
+    if (child.status !== 0) fail("OFFICIAL_SOURCE_UNAVAILABLE");
+    return child.stdout.trim();
+  };
+  if (git(["status", "--porcelain=v1"])) fail("OFFICIAL_SOURCE_DIRTY");
+  trustedDigest = await signedDependencyDigest(repositoryRoot, receipt, git(["rev-parse", "HEAD"]),
+    git(["remote", "get-url", "origin"]), trustedDigest);
+}
 let result;
 if (mode === "fetch") {
   if (!process.argv.includes("--allow-network-fetch")) fail("DEPENDENCY_MATERIALIZATION_NETWORK_AUTH_REQUIRED");

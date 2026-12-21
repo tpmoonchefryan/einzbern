@@ -196,3 +196,18 @@ test("the gate must establish stable inputs and retain its declared outputs", as
   assert.equal(ro.verification.inputDigest, null);
   assert.equal((await gateVerificationPlan(drift, f.scope))[0].action, "run");
 });
+
+test("gate evidence fingerprints the effective child environment across case and copied process.env", async t => {
+  const f = await setup(t);
+  const plan = await f.plan([f.gate("artifact", "artifact")]);
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+  const original = process.env.PATH;
+  const inspect = async values => (await gateVerificationPlan(plan, { ...f.scope, env: { ...env, ...values } }))[0].action;
+  await f.run(plan);
+  assert.equal(await inspect({ PATH: original }), "reuse");
+  const windows = process.platform === "win32";
+  assert.equal(await inspect({ Path: original }), windows ? "reuse" : "run");
+  assert.equal(await inspect({ Path: original + "-changed", PATH: original }), "reuse");
+  assert.equal(await inspect({ Path: original, PATH: original + "-changed" }), "run");
+});

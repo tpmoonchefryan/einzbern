@@ -502,7 +502,7 @@ public class CaptureRelease {
   // the title and the two attachments are unchanged.
   const body = expectedReleaseBody(NEXT_VERSION);
   const archive = join(repos.engineRoot, `dist/release/einzbern-${NEXT_VERSION}.tar.gz`);
-  assert.deepEqual(plan.commands.release, ["gh", "release", "create", `v${NEXT_VERSION}`, archive, `${archive}.sha256`, "--title", `Einzbern ${NEXT_VERSION}`, "--notes", body]);
+  assert.deepEqual(plan.commands.release, ["gh", "release", "create", `v${NEXT_VERSION}`, archive, `${archive}.sha256`, "--draft", "--verify-tag", "--title", `Einzbern ${NEXT_VERSION}`, "--notes", body]);
   assert.ok(body.length <= 2000, `${body.length} characters`);
   const changelog = await readFile(join(repos.engineRoot, "CHANGELOG.md"), "utf8");
   assert.ok(changelog.includes(`## ${NEXT_VERSION}\n`) && changelog.includes(RELEASE_NOTES), "the CHANGELOG section holds the release notes");
@@ -530,7 +530,7 @@ public class CaptureRelease {
   }
 
   const released = await executeReleaseAction({ action: "release", ...repos, version: NEXT_VERSION, env: releaseEnvironment });
-  assert.equal(released.reasonCode, "RELEASE_PUBLISHED");
+  assert.equal(released.reasonCode, "RELEASE_DRAFTS_CREATED");
   const ghCalls = (await readFile(capture, "utf8")).trim().split(/\r?\n/u).map(line => process.platform === "win32"
     ? line.split("\t").map(value => Buffer.from(value, "base64").toString("utf8")) : JSON.parse(line));
   assert.equal(ghCalls.length, 2, "gh runs once for the engine and once for the helper");
@@ -538,6 +538,7 @@ public class CaptureRelease {
   // MIN-277 D4: the helper's Release follows the engine's, on the same tag, with no attachments.
   assert.deepEqual(helperArgs, plan.commands.helperRelease.slice(1));
   assert.deepEqual(helperArgs.slice(0, 7), ["release", "create", `v${NEXT_VERSION}`, "--repo", `${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}`, "--verify-tag", "--title"]);
+  assert.equal(helperArgs.at(-1), "--draft");
   assert.equal(helperArgs[7], `${BRAND.helper.name} ${NEXT_VERSION}`);
   assert.ok(helperArgs[9].includes(`/${BRAND.engine.id}/releases/tag/v${NEXT_VERSION}`), "the helper body links the engine's Release");
   assert.equal(released.helperOutput, "");
@@ -546,7 +547,7 @@ public class CaptureRelease {
   assert.equal(ghArgs[2], `v${NEXT_VERSION}`);
   assert.ok(ghArgs.includes(join(repos.engineRoot, `dist/release/einzbern-${NEXT_VERSION}.tar.gz`)));
   assert.ok(ghArgs.includes(join(repos.engineRoot, `dist/release/einzbern-${NEXT_VERSION}.tar.gz.sha256`)));
-  assert.deepEqual(ghArgs, ["release", "create", `v${NEXT_VERSION}`, archive, `${archive}.sha256`, "--title", `Einzbern ${NEXT_VERSION}`, "--notes", body], "gh receives the short body as --notes");
+  assert.deepEqual(ghArgs, ["release", "create", `v${NEXT_VERSION}`, archive, `${archive}.sha256`, "--draft", "--verify-tag", "--title", `Einzbern ${NEXT_VERSION}`, "--notes", body], "gh receives the short body as --notes");
 });
 
 test("SUB-357: actual CLI rejects the old release argv and release preflight refuses empty, disabled, optional and missing required roots", async () => {

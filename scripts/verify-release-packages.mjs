@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { compareSemver } from "../packages/core/src/format-version.ts";
+
+import { requiresOfficialSignature, verifyOfficial, verifyImmutableRelease } from "../skill/mana-orchestrate/scripts/install.mjs";
 
 const engineRepo = "tpmoonchefryan/einzbern";
 const manaRepo = "tpmoonchefryan/mana-orchestrate";
@@ -57,6 +59,28 @@ async function downloadPackages(root, version, artifacts) {
     artifacts.push({ repository: engineRepo, tag, tagCommit: engine.tagCommit, artifact: file, sha256: digest });
   }
 
+  let signed;
+  if (requiresOfficialSignature(version)) {
+    execFileSync("gh", ["release", "download", tag, "--repo", engineRepo, "--pattern", name + ".sig.json", "--dir", root], limits);
+    const receipt = await readFile(archive + ".sig.json");
+    signed = verifyOfficial(receipt, "engine", engineDigest, version);
+    for (const [repo, published, oid, commit, asset, hash] of [
+      [engineRepo, engine, signed.tagOid, signed.commit, name, engineDigest],
+      [manaRepo, mana, signed.helperTagOid, signed.helperCommit, "mana-orchestrate-" + version + ".json", signed.skillSha256],
+    ]) {
+      assert.equal(published.info.immutable, true);
+      assert.equal(published.refSha, oid);
+      assert.equal(published.tagCommit, commit);
+      const assets = Object.fromEntries(published.info.assets.map(item => [item.name, item.digest.slice(7)]));
+      assert.equal(assets[asset], hash);
+      assert.equal(assets[name + ".sig.json"], sha256(receipt));
+      const result = github("repos/" + repo + "/attestations/sha256:" + hash);
+      assert.ok(result.attestations.some(({ bundle }) => {
+        try { return verifyImmutableRelease(bundle, repo.split("/")[1], signed, assets); } catch { return false; }
+      }));
+    }
+  }
+
   const manaApiPath = `repos/${manaRepo}/tarball/${tag}`;
   assert.equal(mana.info.tarball_url, `https://api.github.com/${manaApiPath}`);
   const manaBytes = execFileSync("gh", ["api", manaApiPath], limits);
@@ -68,17 +92,46 @@ async function downloadPackages(root, version, artifacts) {
   assert.ok(entries.length > 1 && entries.every((entry) => entry.startsWith(prefix)), `Unexpected GitHub tarball root for ${tag}`);
   await mkdir(manaRoot);
   execFileSync("tar", ["-xzf", manaArchive, "-C", manaRoot, "--strip-components=1"], limits);
+  const skill = join(manaRoot, "skill", "mana-orchestrate");
   const source = await readJson(join(manaRoot, ".github", "engine-source.json"));
   assert.equal(source.schemaVersion, "einzbern.helper-source.v1");
   assert.equal(source.repository, engineRepo);
   assert.equal(source.renderVersion, version);
   assert.match(source.commit, gitSha);
+  if (signed) {
+    assert.equal(source.commit, signed.commit);
+    const approvedBytes = execFileSync("gh", ["release", "download", tag, "--repo", manaRepo,
+      "--pattern", "mana-orchestrate-" + version + ".json", "--output", "-"], limits);
+    assert.equal(sha256(approvedBytes), signed.skillSha256);
+    const approved = JSON.parse(approvedBytes);
+    assert.equal(approved.schemaVersion, "einzbern.mana-orchestrate.archive.v1");
+    const files = [];
+    async function inventory(directory, prefix) {
+      for (const item of await readdir(directory, { withFileTypes: true })) {
+        if (item.isDirectory()) await inventory(join(directory, item.name), prefix + item.name + "/");
+        else {
+          assert.ok(item.isFile());
+          files.push(prefix + item.name);
+        }
+      }
+    }
+    await inventory(skill, "");
+    assert.deepEqual(approved.entries.map(entry => entry.path), files.sort());
+    assert.ok(approved.entries.some(entry => entry.path === "scripts/install.mjs"));
+    for (const entry of approved.entries) {
+      assert.ok(entry.path.split("/").every(segment => segment && segment !== ".." && !segment.includes("\\")));
+      assert.equal(entry.type, "file");
+      const bytes = await readFile(join(skill, entry.path));
+      assert.equal(sha256(bytes), entry.sha256);
+      assert.deepEqual(Buffer.from(entry.contentBase64, "base64"), bytes);
+    }
+  }
   assert.equal((await readJson(join(manaRoot, "package.json"))).version, version);
   artifacts.push({
     repository: manaRepo, tag, tagCommit: mana.tagCommit, generatorCommit: source.commit,
     artifact: mana.info.tarball_url, sha256: sha256(manaBytes),
   });
-  return { version, archive, skill: join(manaRoot, "skill", "mana-orchestrate") };
+  return { version, archive, skill };
 }
 
 async function deviceAt(root) {
@@ -227,10 +280,15 @@ async function verify(root, from, to, receipt) {
   assert.equal(mismatch.status, 1, mismatch.stderr);
   const error = JSON.parse(mismatch.stderr);
   assert.equal(error.ok, false);
-  assert.equal(error.reasonCode, "INSTALL_VERSION_MISMATCH");
-  assert.equal(error.required, to.version);
-  assert.equal(error.actual, from.version);
-  assert.ok(error.error.includes(from.version) && error.error.includes(to.version), error.error);
+  if (requiresOfficialSignature(from.version)) {
+    // The new installer rejects the mismatched signed version before unpacking.
+    assert.equal(error.reasonCode, "OFFICIAL_SIGNATURE_INVALID");
+  } else {
+    assert.equal(error.reasonCode, "INSTALL_VERSION_MISMATCH");
+    assert.equal(error.required, to.version);
+    assert.equal(error.actual, from.version);
+    assert.ok(error.error.includes(from.version) && error.error.includes(to.version), error.error);
+  }
   assert.equal((await readJson(join(freshDevice.device, "engine", "current"))).previous, null);
   activeLibrary(freshDevice, to.version, freshLibraryId);
   receipt.checks.push(`version mismatch refused without switching: ${error.reasonCode}`);

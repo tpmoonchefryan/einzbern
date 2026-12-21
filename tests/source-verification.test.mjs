@@ -22,6 +22,8 @@ import { readRecallAuthority } from "../dist/build/packages/core/src/recall-auth
 import { discardCacheSnapshot } from "../dist/build/packages/core/src/library-cache.js";
 import { classifyDarwinFileAvailability } from "../dist/build/packages/core/src/source-verification-native.js";
 
+import { localIdentityContext } from "../dist/build/packages/core/src/local-file-identity.js";
+
 const at = "2026-11-11T12:00:00Z";
 const native = process.platform === "darwin";
 const spawnSync = childProcess.spawnSync;
@@ -129,9 +131,24 @@ function provider(t, change = () => {}, preflightChange = () => {}) {
 async function read(f) {
   return withRecallObservation(() => materializeLibrary(f.library));
 }
+// Ordinary readers verify every segment directly. Only a supported native
+// identity can authorize projection reuse with a separate full content proof.
+function assertDirectRead(result, reference) {
+  assert.deepEqual(result.value, reference.value);
+  assert.equal(hits(result.observation), 0);
+  assert.equal(result.observation.verificationContentBytes, 0);
+  assert.ok(reference.observation.logicalEventBytes > 0);
+  assert.equal(result.observation.logicalEventBytes, reference.observation.logicalEventBytes);
+  assert.equal(result.observation.segmentReads, reference.observation.segmentReads);
+}
+
 async function warm(f) {
   await read(f);
   const result = await read(f);
+  if (!native && await localIdentityContext(f.library) === null) {
+    assertDirectRead(result, await withRecallObservation(() => materializeWorkspaceFromGenesis(f.library)));
+    return result;
+  }
   assert.ok(hits(result.observation) > 0);
   assert.ok(result.observation.logicalEventBytes > 0, "reuse verifies actual content, including existing writable mappings");
   assert.deepEqual(result.value, await materializeWorkspaceFromGenesis(f.library));
@@ -408,6 +425,12 @@ test("the early identity pass defers bytes and the later full proof preserves fu
   assert.ok(referenceBytes > 0);
   assert.equal(hits(noHit.observation), 0);
   assert.deepEqual(noHit.value, reference.value);
+  // The small fixture is below Darwin's native cost threshold.
+  if (await localIdentityContext(f.library) === null) {
+    for (const sample of [noHit, ...hitsOnWarmReads]) assertDirectRead(sample, reference);
+    t.diagnostic("ordinary full reads; no native projection was used");
+    return;
+  }
   assert.equal(noHit.observation.verificationContentBytes, referenceBytes,
     "the no-hit path reads source content once more for the required later full proof, with no early proof pass");
   for (const warm of hitsOnWarmReads) {

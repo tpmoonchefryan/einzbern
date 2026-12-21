@@ -3,9 +3,7 @@
 The words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, and
 MAY are interpreted as described by RFC 2119.
 
-Release trust answers one question: are the installed bytes the bytes that were
-published? The original signed manifest, external trust root, in-toto build statement,
-transaction log and test-root restriction remain retired (TCRN-CROSS-STORY-467 R2, TCRN-CROSS-MIN-227 D3).
+The install-tree digest covers unpacked bytes. Official provenance is verified separately under the policy below.
 
 1. A publisher MUST state one install-tree digest per release: 64 lowercase
    hexadecimal characters.
@@ -44,10 +42,12 @@ record of its own bytes. Those gates continue to operate without signing credent
 
 ## Official release identity
 
-The separate [official signing process](../docs/official-signing.md) signs the engine
-and helper distribution hashes together with the dependency manifest, lock and source
-commits. The client MUST verify the detached record for official downloads after
-5.11.0 and for explicit signed local installs or updates. A missing required receipt,
-unknown key, invalid signature or mismatch MUST stop installation. Community builds
-remain available through local archive and tree inputs. A present invalid receipt
-MUST NOT be ignored. Signature checks are local and preserve the tree digest gate.
+The [official release process](../docs/official-signing.md) MUST bind both
+source commits, repository IDs, tag objects, version, dependency store and
+lock, engine and skill archives, and the install-tree digest. Official
+versions after 5.11.0 MUST pass offline GitHub Actions provenance verification
+before installation, import or update. An invalid proof MUST always stop the
+operation. The public workflow identity and transparency log are mandatory.
+Publication MUST independently verify both immutable GitHub Release proofs
+after the releases lock. Community builds remain available without credentials.
+An explicit local community archive uses the .community.tar.gz suffix.

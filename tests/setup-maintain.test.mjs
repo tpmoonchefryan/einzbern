@@ -112,7 +112,7 @@ async function releaseOf(base, version, change = async () => {}) {
   const manifest = { schemaVersion: "einzbern.release-manifest.v1", version, nodeFloor: "24.0.0", installTreeDigest: digest.sha256, files: digest.entries };
   await writeFile(join(directory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   const records = (await treeFiles(directory)).map((file) => ({ path: `einzbern-${version}/${file.path}`, bytes: file.bytes, mode: 0o644 }));
-  const archive = join(base, "release", `einzbern-${version}.tar.gz`);
+  const archive = join(base, "release", `einzbern-${version}.community.tar.gz`);
   const bytes = gzipSync(writeUstar(records));
   await writeFile(archive, bytes);
   await writeFile(`${archive}.sha256`, `${createHash("sha256").update(bytes).digest("hex")}  einzbern-${version}.tar.gz\n`);
@@ -217,6 +217,19 @@ test("480-R4: update installs a newer release, switches engine/current and lays 
   await assert.rejects(plan(f, "update", { archive: join(f.base, "x.tar.gz"), rollback: true }), { reasonCode: "SETUP_INPUT_INVALID" });
 
   const release = await releaseOf(f.base, NEWER);
+  // A valid checksum cannot turn an unproved new release into an official update.
+  const official = join(f.base, "release", "einzbern-" + NEWER + ".tar.gz");
+  await copyFile(release.archive, official);
+  await copyFile(release.archive + ".sha256", official + ".sha256");
+  const currentPointer = join(f.deviceHome, "engine", "current");
+  const before = await readFile(currentPointer);
+  for (const proof of [null, "{}"]) {
+    if (proof !== null) await writeFile(official + ".sig.json", proof);
+    const denied = await plan(f, "update", { archive: official });
+    assert.deepEqual(denied.blockers.map(b => b.reasonCode), ["OFFICIAL_SIGNATURE_INVALID"]);
+    await assert.rejects(applySetup(denied), { reasonCode: "SETUP_BLOCKED" });
+    assert.deepEqual(await readFile(currentPointer), before);
+  }
   // An archive that does not have the sha256 its .sha256 states is not installed.
   const tampered = join(f.base, "release", "tampered.tar.gz");
   await copyFile(release.archive, tampered);

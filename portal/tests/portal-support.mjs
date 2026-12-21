@@ -13,7 +13,7 @@ import { portalProcess } from "./helpers/portal-fixture.mjs";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { httpRequest, portalFetch as fetch, routeBrowser } from "./helpers/isolated-http.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,7 +110,7 @@ export function launchBrowser(t, chromium, options) {
   const executablePath = process.env.TCRN_CHROMIUM_EXECUTABLE_PATH;
   const launching = chromium.launch(executablePath ? { ...options, executablePath } : options);
   resources.defer(async () => (await launching).close());
-  return launching;
+  return launching.then(routeBrowser);
 }
 
 // `library` names the library to open first; null starts the portal without --library, so it

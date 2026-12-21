@@ -54,7 +54,7 @@ function codexEdit(text: string, skill: string): string | undefined {
       continue;
     }
     if (line === "[[skills.config]]") {
-      const path = lines[++index]?.trim().match(/^path = "([^"\\]+)"$/u)?.[1];
+      const path = lines[++index]?.trim().match(/^path = "((?:[^"\\\x00-\x1f]|\\\\)+)"$/u)?.[1]?.replaceAll("\\\\", "\\");
       const enabled = lines[++index];
       if (!path || selectors.has(path) || !enabled || !/^enabled = (true|false)$/u.test(enabled.trim())) return;
       selectors.add(path);

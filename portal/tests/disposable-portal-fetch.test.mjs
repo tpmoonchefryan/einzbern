@@ -1,3 +1,4 @@
+import { listenFixture } from "./helpers/isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
@@ -22,7 +23,8 @@ test("disposable portal requests close their sockets while preserving HTTP reque
     closed.push(once(socket, "close"));
   });
   t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
-  server.listen(0, "127.0.0.1");
+  if (globalThis.__TCRN_OFFLINE_GUARD__) listenFixture(server);
+  else server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const url = `http://127.0.0.1:${server.address().port}/api/settings?scope=project`;
   const fetch = disposablePortalFetch();

@@ -692,7 +692,7 @@ test("STORY-060: rule drops back into the same displayed position do not write o
       await route.abort("connectionreset");
       return;
     }
-    await route.continue();
+    await route.fallback();
   });
   const postsBeforeLostResponse = orderReorderRequests(traffic).length;
   const lostRequestPromise = page.waitForRequest((requestEvent) => requestEvent.method() === "POST"
@@ -826,7 +826,7 @@ test("STORY-061: stale reorder feedback follows the latest GET and disabled reas
       await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, reasonCode: "FIXTURE_READ_UNAVAILABLE" }) });
       return;
     }
-    await route.continue();
+    await route.fallback();
   });
   const failedConflictWrite = page.waitForResponse((response) => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/api/rules/reorder");
@@ -913,7 +913,7 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
   };
   await page.route("**/api/rules/reorder", async (route) => {
     const gate = heldGate;
-    if (!gate) return route.continue();
+    if (!gate) return route.fallback();
     heldGate = null;
     const response = await readPortalRoute(portal, route);
     gate.resolveObserved({ status: response.status, body: response.json, request: route.request().postDataJSON() });
@@ -978,7 +978,7 @@ test("STORY-062: reorder responses settle through same-page detail navigation an
         body: JSON.stringify({ ok: false, reasonCode: "STORY_062_CONFLICT_READ_UNAVAILABLE" }) });
       return;
     }
-    await route.continue();
+    await route.fallback();
   });
   const conflictGate = holdNextResponse();
   const conflictDelivered = page.waitForResponse((response) => response.request().method() === "POST"
@@ -1302,7 +1302,7 @@ test("STORY-064: supported legacy and current rule hashes settle 200, real 409, 
         body: JSON.stringify({ ok: false, reasonCode: "STORY_064_CONFLICT_READ_UNAVAILABLE" }) });
       return;
     }
-    await route.continue();
+    await route.fallback();
   });
   const failedPostsBefore = countRequests("POST", "/api/rules/reorder");
   const failedReadsBefore = countRequests("GET", "/api/rules");
@@ -1588,7 +1588,7 @@ test("STORY-040: settings read back scoped edits, keyboard help, authority retri
   await page.route(authorityRoute, (route) => {
     authorityReads += 1;
     if (authorityReads === 1) return route.fulfill({ status: 503, json: { ok: false, reasonCode: "FIXTURE_UNAVAILABLE" } });
-    if (process.env.TCRN_MODEL_HOSTS_READ_LIVE_AUTHORITY === "1") return route.continue();
+    if (process.env.TCRN_MODEL_HOSTS_READ_LIVE_AUTHORITY === "1") return route.fallback();
     return route.fulfill({ json: { ok: true, indexVersion: 5, entryCount: 1, docsUrl: authorityURL + "/storybook/" } });
   });
   await authority.locator("input").fill(authorityURL);

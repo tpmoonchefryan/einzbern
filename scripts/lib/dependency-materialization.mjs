@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { cp, lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
+import { OFFICIAL_RECEIPT_BYTES, verifyOfficial } from "../../skill/mana-orchestrate/scripts/install.mjs";
+import { readBoundRegularFile } from "./safe-io.mjs";
 import { compareCanonicalText } from "./canonical-order.mjs";
 import { validateFrozenDependencyGraph } from "./dependency-graph.mjs";
 
@@ -147,4 +149,18 @@ export async function populateDependencyStore(repositoryRoot, materializationRoo
   const actual = await inventoryMaterializedStore(target);
   if (JSON.stringify(actual) !== JSON.stringify(manifest.store)) fail("DEPENDENCY_MATERIALIZATION_POPULATE_MISMATCH", target);
   return manifest;
+}
+
+// An explicit proof is mandatory once named. Neither a missing file nor a
+// conflicting second pin can fall back to an unauthenticated store.
+export async function signedDependencyDigest(checkout, receipt, commit, origin, pin) {
+  if (!isAbsolute(receipt) || (await lstat(receipt)).size > OFFICIAL_RECEIPT_BYTES) fail("OFFICIAL_RECEIPT_INVALID");
+  const { content } = await readBoundRegularFile(receipt);
+  const version = JSON.parse((await readBoundRegularFile(resolve(checkout, "package.json"))).content.toString("utf8")).version;
+  const digest = JSON.parse(content.toString("utf8"))?.statement?.manifestSha256;
+  const statement = verifyOfficial(content, "manifest", digest, version);
+  const lock = (await readBoundRegularFile(resolve(checkout, "pnpm-lock.yaml"))).content;
+  if (statement.commit !== commit || origin !== "https://github.com/tpmoonchefryan/einzbern" + ".git" ||
+      statement.lockSha256 !== sha256(lock) || (pin !== undefined && pin !== digest)) fail("OFFICIAL_RECEIPT_CONFLICT");
+  return digest;
 }

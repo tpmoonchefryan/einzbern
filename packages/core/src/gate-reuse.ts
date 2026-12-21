@@ -71,11 +71,21 @@ async function fileState(root: string, name: string): Promise<readonly [string, 
   return [name, await gateFileSha256(actual), attribute.mode & 0o111];
 }
 
+// Node sorts environment keys and passes only the first case-insensitive match on Windows.
+// process.env supports mixed-case lookups there, but spreading it into an object loses that behavior.
+function gateVariable(environment: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (process.platform !== "win32") return environment[name];
+  const keys: string[] = [];
+  for (const key in environment) if (key.toUpperCase() === name.toUpperCase()) keys.push(key);
+  const first = keys.sort()[0];
+  return first === undefined ? undefined : environment[first];
+}
+
 async function toolIdentity(command: string, cwd: string, environment: NodeJS.ProcessEnv): Promise<readonly [string, string]> {
   const direct = isAbsolute(command) || command.includes("/") || command.includes("\\");
-  const paths = direct ? [resolve(cwd, command)] : (environment.PATH ?? "").split(delimiter).map(root => resolve(cwd, root, command));
+  const paths = direct ? [resolve(cwd, command)] : (gateVariable(environment, "PATH") ?? "").split(delimiter).map(root => resolve(cwd, root, command));
   const extensions = process.platform === "win32" && !/\.[A-Za-z0-9]+$/u.test(command)
-    ? (environment.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+    ? (gateVariable(environment, "PATHEXT") ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const path of paths) {
     for (const extension of extensions) {
       const candidate = path + extension;
@@ -113,7 +123,7 @@ export async function gateInputDigest(context: GateReuseContext): Promise<string
     for (const path of [...new Set([...source, ...(declaration.files ?? [])])].sort()) files.push(await fileState(cwd, path));
     const tools = [];
     for (const tool of [...new Set([command[0]!, ...(declaration.tools ?? [])])]) tools.push(await toolIdentity(tool, cwd, environment));
-    const env = [...new Set([...runtimeVariables, ...(declaration.environment ?? [])])].sort().map(name => [name, environment[name] ?? null]);
+    const env = [...new Set([...runtimeVariables, ...(declaration.environment ?? [])])].sort().map(name => [name, gateVariable(environment, name) ?? null]);
     return canonicalSha256({
       schemaVersion: proofSchema, command, declaration, base,
       cwd: declaration.portable ? null : cwd, ...(history === undefined ? {} : { history }), files, tools, env,

@@ -1,3 +1,4 @@
+import { isolatedSpawn, registerChild } from "./isolated-http.mjs";
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
@@ -59,7 +60,8 @@ export function portalProcess(removeDirectory) {
     let stdout = "";
     let stderr = "";
     try {
-      child = spawn(process.execPath, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+      const launch = isolatedSpawn(args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(process.execPath, launch.args, launch.options);
       closed = new Promise((resolve) => child.once("close", resolve));
       const listening = await new Promise((resolve, reject) => {
         let pendingLine = "";
@@ -100,6 +102,7 @@ export function portalProcess(removeDirectory) {
         child.on("error", (error) => finish(error));
         child.once("close", (code, signal) => finish(new Error(`portal exited ${code}${signal ? ` (${signal})` : ""}`)));
       });
+      registerChild(child, listening.url, launch.options);
       return { child, url: listening.url, listening };
     } catch (error) {
       await cleanup();

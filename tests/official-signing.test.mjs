@@ -1,113 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign, verify } from "node:crypto";
-import { test } from "node:test";
-import worker from "../scripts/signing/worker.mjs";
-import { audience, origin, statementBytes } from "../skill/mana-orchestrate/scripts/release-statement.mjs";
-
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import { requiresOfficialSignature, verifyImmutableRelease, verifyOfficial } from "../skill/mana-orchestrate/scripts/install.mjs";
 import { BRAND, LEGACY_REPOSITORY_NAMES } from "../scripts/lib/names.mjs";
 
-const repository = LEGACY_REPOSITORY_NAMES.owner + "/" + BRAND.engine.id;
-const serve = worker.fetch;
+const source = new URL("../skill/mana-orchestrate/scripts/install.mjs", import.meta.url);
+const repo = "https://github.com/" + LEGACY_REPOSITORY_NAMES.owner + "/" + BRAND.engine.id;
+const ref = "refs/heads/main";
+const workflow = ".github/workflows/official-signing.yml";
+const uri = repo + "/" + workflow + "@" + ref;
+const issuer = "https://token.actions.githubusercontent.com";
+const run = repo + "/actions/runs/123/attempts/1";
 const release = {
-  schemaVersion: "tcrn.release-inputs.v1", version: "5.12.0",
-  commit: "a".repeat(40), helperCommit: "b".repeat(40), lockSha256: "c".repeat(64),
-  manifestSha256: "d".repeat(64), engineSha256: "e".repeat(64), skillSha256: "f".repeat(64),
+  schemaVersion: "tcrn.github-release.v2", version: "5.12.0", repositoryId: "1297123276", helperRepositoryId: "1300511751",
+  commit: "a".repeat(40), helperCommit: "b".repeat(40), tag: "v5.12.0",
+  tagOid: "c".repeat(40), helperTagOid: "d".repeat(40), lockSha256: "e".repeat(64),
+  manifestSha256: "1".repeat(64), engineSha256: "2".repeat(64), skillSha256: "3".repeat(64),
+  installTreeDigest: "4".repeat(64), dependenciesSha256: "5".repeat(64),
 };
-const workflow = repository + "/.github/workflows/official-signing.yml@refs/heads/main";
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-test("the signing service ties a single release record to an authorized job", async t => {
-  const issuer = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const signer = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const env = {
-    KEY_ID: "fixture",
-    SIGNING_PKCS8: signer.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
-    PUBLIC_SPKI: signer.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+function claims() {
+  const ids = [issuer, uri, release.commit, "github-hosted", repo, release.commit, ref, release.repositoryId,
+    repo.slice(0, repo.lastIndexOf("/")), "253097889", uri, release.commit, "workflow_dispatch", run, "public"];
+  const oids = ids.map((item, index) => ({
+    oid: { id: [1, 3, 6, 1, 4, 1, 57264, 1, index + 8] },
+    value: Buffer.concat([Buffer.from([12, item.length]), Buffer.from(item)]),
+  }));
+  return {
+    identity: { subjectAlternativeName: uri, extensions: { issuer }, oids },
+    statement: {
+      _type: "https://in-toto.io/Statement/v1", predicateType: "https://slsa.dev/provenance/v1",
+      subject: Object.entries({
+        "release-inputs.json": sha(JSON.stringify(release)), "einzbern-5.12.0.tar.gz": release.engineSha256,
+        "mana-orchestrate-5.12.0.json": release.skillSha256, "dependency-materialization.json": release.manifestSha256,
+        "dependencies.tar.gz": release.dependenciesSha256,
+      }).map(([name, sha256]) => ({ name, digest: { sha256 } })),
+      predicate: {
+        buildDefinition: {
+          buildType: "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1",
+          externalParameters: { workflow: { repository: repo, path: workflow, ref } },
+          internalParameters: { github: { repository_id: release.repositoryId, repository_owner_id: "253097889", event_name: "workflow_dispatch" } },
+          resolvedDependencies: [{ uri: "git+" + repo + "@" + ref, digest: { gitCommit: release.commit } }],
+        },
+        runDetails: { builder: { id: "https://github.com/actions/runner/github-hosted" }, metadata: { invocationId: run } },
+      },
+    },
   };
-  t.mock.method(globalThis, "fetch", async url => {
-    assert.equal(url, "https://token.actions.githubusercontent.com/.well-known/jwks");
-    return Response.json({ keys: [{ ...issuer.publicKey.export({ format: "jwk" }), kid: "fixture" }] });
-  });
-  const now = Math.floor(Date.now() / 1000);
-  const claims = {
-    iss: "https://token.actions.githubusercontent.com", aud: await audience(release),
-    repository, repository_id: "1297123276", repository_owner_id: "253097889",
-    actor_id: "253097889", runner_environment: "github-hosted", event_name: "workflow_dispatch",
-    environment: "official-signing", ref: "refs/heads/main", ref_type: "branch",
-    workflow_ref: workflow, workflow_sha: release.commit, sha: release.commit,
-    sub: "repo:" + repository + ":environment:official-signing", iat: now, nbf: now, exp: now + 300,
-  };
-  const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const send = (changes, statement = release, key = issuer.privateKey) => {
-    const header = encode({ kid: "fixture", alg: "RS256" });
-    const data = header + "." + encode({ ...claims, ...changes });
-    const jwt = data + "." + sign("sha256", Buffer.from(data), key).toString("base64url");
-    return serve(new Request(origin + "/v1/sign", { method: "POST", body: JSON.stringify(statement),
-      headers: { "content-type": "application/json", authorization: "Bearer " + jwt } }), env);
-  };
-  const response = await send({});
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.deepEqual(result.statement, release);
-  assert.ok(verify("sha256", statementBytes(release), { key: signer.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(result.signature, "base64")));
-  for (const wrong of [
-    { event_name: "pull_request" }, { actor_id: "0" }, { repository_id: "0" }, { workflow_ref: "other" },
-    { environment: "test" }, { exp: now - 1 }, { aud: "other" }, { sha: "0".repeat(40) },
-    { ref: "refs/heads/other" }, { runner_environment: "self-hosted" },
-  ]) assert.equal((await send(wrong)).status, 403);
-  assert.equal((await send({}, { ...release, version: "6.0.0" })).status, 403);
-  assert.equal((await send({}, { ...release, extra: true })).status, 403);
-  assert.equal((await send({}, release, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey)).status, 403);
-  assert.equal((await serve(new Request(origin + "/v1/sign", { method: "POST" }), env)).status, 401);
-  const info = await (await serve(new Request(origin + "/v1/public-key"), env)).json();
-  assert.ok(verify("sha256", Buffer.from("tcrn.key-check.v1\n" + origin + "\n" + env.PUBLIC_SPKI),
-    { key: signer.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(info.proof, "base64")));
+}
+
+test("935: authenticated claim policy requires exact issuer, workflow, release inputs and all five artifacts", async t => {
+  // Exercise the policy in isolation without providing a configurable trust hook in the installer.
+  const dir = await mkdtemp(join(tmpdir(), "claim-policy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const copy = join(dir, "policy.mjs");
+  await writeFile(copy, await readFile(source, "utf8") + "\nexport { checkProvenance, readStatement };\n");
+  const { checkProvenance, readStatement } = await import(pathToFileURL(copy).href);
+  checkProvenance(claims(), readStatement(release));
+  for (const key of Object.keys(release)) {
+    assert.throws(() => checkProvenance(claims(), readStatement({ ...release, [key]: "0".repeat(release[key].length) })), key);
+  }
+  for (const change of [
+    p => { p.identity.subjectAlternativeName += "-other"; },
+    p => { p.identity.extensions.issuer = "other"; },
+    p => { p.identity.oids.pop(); },
+    p => { p.identity.oids.push(p.identity.oids[0]); },
+    p => { p.statement.subject.pop(); },
+    p => { p.statement.subject[0] = p.statement.subject[1]; },
+    p => { p.statement.subject[1].digest.sha256 = release.skillSha256; },
+    p => { p.statement.predicateType = "https://in-toto.io/attestation/release/v0.2"; },
+    p => { p.statement.predicate.buildDefinition.internalParameters.github.event_name = "pull_request"; },
+    p => { p.statement.predicate.buildDefinition.externalParameters.workflow.ref = "refs/heads/other"; },
+    p => { p.statement.predicate.buildDefinition.externalParameters.workflow.repository = repo + "-fork"; },
+    p => { p.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit = release.helperCommit; },
+    p => { p.statement.predicate.runDetails.builder.id = "other"; },
+  ]) {
+    const proof = claims();
+    change(proof);
+    assert.throws(() => checkProvenance(proof, release));
+  }
 });
 
-test("offline receipt pins the key and binds both archives, lock and materialization", async t => {
-  const { mkdtemp, writeFile, rm, readFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { pathToFileURL } = await import("node:url");
-  const { spawnSync } = await import("node:child_process");
-  const { createHash } = await import("node:crypto");
-  const { verifyOfficial, requiresOfficialSignature } = await import("../skill/mana-orchestrate/scripts/install.mjs");
-  const fixture = await mkdtemp(join(tmpdir(), "signing-contract-"));
-  t.after(() => rm(fixture, { recursive: true, force: true }));
-  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const spki = pair.publicKey.export({ format: "der", type: "spki" }).toString("base64");
-  const source = new URL("../skill/mana-orchestrate/scripts/install.mjs", import.meta.url);
-  const text = await readFile(source, "utf8");
-  // Only the temporary bootstrap receives a fixture pin. Production has no key override.
-  const temporary = join(fixture, "install.mjs");
-  await writeFile(temporary, text.replace(/  \["tcrn-[0-9a-f]+", "[^"]+"\],/u, '  ["fixture", "' + spki + '"],'));
-  const local = await import(pathToFileURL(temporary).href);
-  const content = { engine: "engine", skill: "helper", manifest: "dependencies" };
-  const statement = { ...release };
-  for (const [kind, bytes] of Object.entries(content)) {
-    statement[kind + "Sha256"] = createHash("sha256").update(bytes).digest("hex");
-  }
-  const signature = sign("sha256", statementBytes(statement), { key: pair.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
-  const receipt = Buffer.from(JSON.stringify({ keyId: "fixture", statement, signature }));
-  for (const kind of Object.keys(content)) {
-    const digest = statement[kind + "Sha256"];
-    assert.deepEqual(local.verifyOfficial(receipt, kind, digest, "5.12.0"), statement);
-    assert.throws(() => local.verifyOfficial(receipt, kind, digest, "5.12.1"), /signed release/);
-    assert.throws(() => local.verifyOfficial(receipt, kind, "0".repeat(64)), /signed release/);
-    assert.throws(() => verifyOfficial(receipt, kind, digest), /signed release/);
-  }
-  const changed = Buffer.from(receipt.toString().replace(statement.lockSha256, "0".repeat(64)));
-  assert.throws(() => local.verifyOfficial(changed, "skill", statement.skillSha256), /signed release/);
+test("935: synthetic claims never replace cryptographic proof or authorize new official releases", () => {
   assert.equal(requiresOfficialSignature("5.11.0"), false);
   for (const version of ["5.11.1", "5.12.0", "6.0.0"]) assert.equal(requiresOfficialSignature(version), true);
-
-  const archive = join(fixture, "engine.tar.gz");
-  await writeFile(archive, content.engine);
-  await writeFile(archive + ".sha256", statement.engineSha256);
-  const run = () => spawnSync(process.execPath, [temporary, "--archive", archive + ".sig.json", "--home", join(fixture, "home")], { encoding: "utf8" });
-  assert.equal(JSON.parse(run().stderr).reasonCode, "OFFICIAL_SIGNATURE_INVALID");
-  await writeFile(archive + ".sig.json", changed);
-  assert.equal(JSON.parse(run().stderr).reasonCode, "OFFICIAL_SIGNATURE_INVALID");
-  await writeFile(archive + ".sig.json", receipt);
-  assert.equal(JSON.parse(run().stderr).reasonCode, "INSTALL_ARCHIVE_INVALID");
+  for (const kind of ["engine", "manifest", "skill"]) {
+    for (const bundle of [null, {}, claims(), { dsseEnvelope: {} }]) {
+      assert.throws(() => verifyOfficial(Buffer.from(JSON.stringify({ statement: release, bundle })), kind, release[kind + "Sha256"], release.version),
+        { reasonCode: "OFFICIAL_SIGNATURE_INVALID" });
+    }
+  }
+  assert.throws(() => verifyImmutableRelease({}, "einzbern", release, { file: release.engineSha256 }),
+    { reasonCode: "OFFICIAL_SIGNATURE_INVALID" });
 });

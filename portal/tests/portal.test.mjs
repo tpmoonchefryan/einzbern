@@ -1,3 +1,4 @@
+import { portalFetch as fetch, busyListener } from "./helpers/isolated-http.mjs";
 import { spawnCommand as spawn } from "../../skill/mana-orchestrate/scripts/process-launch.mjs";
 // SPDX-License-Identifier: Apache-2.0
 // Tests in this file run sequentially; Node isolates each file in a process.
@@ -306,8 +307,9 @@ test("BL31 a busy loopback port returns a structured startup failure", async (t)
   const running = await startPortal(fixture);
   t.after(async () => { running.child.kill(); await rm(fixture.base, { recursive: true, force: true }); });
   const port = new URL(running.url).port;
-  await assert.rejects(execFileAsync(process.execPath, [join(portalRoot, "portal.mjs"), "--library", fixture.workspace, "--port", port], {
-    env: { ...process.env, ...fixture.deviceEnv, HOME: fixture.home, USERPROFILE: fixture.home, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: TEST_ACTOR }, encoding: "utf8",
+  const env = { ...process.env, ...fixture.deviceEnv, HOME: fixture.home, USERPROFILE: fixture.home, TCRN_WORKFLOW_CLI: CLI, TCRN_PORTAL_ACTOR: TEST_ACTOR };
+  await assert.rejects(execFileAsync(process.execPath, busyListener(running.url, [join(portalRoot, "portal.mjs"), "--library", fixture.workspace, "--port", port], env), {
+    env, encoding: "utf8",
   }), (error) => {
     assert.equal(error.code, 1);
     const failure = JSON.parse(error.stderr.trim());

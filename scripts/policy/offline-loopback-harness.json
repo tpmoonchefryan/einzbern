@@ -13,7 +13,7 @@
   "portal/tests/disposable-portal-fetch.test.mjs": {
     "requiredSource": [
       "import { disposablePortalFetch } from \"./helpers/disposable-portal-fetch.mjs\";",
-      "server.listen(0, \"127.0.0.1\");",
+      "else server.listen(0, \"127.0.0.1\");",
       "const url = `http://127.0.0.1:${server.address().port}/api/settings?scope=project`;",
       "const fetch = disposablePortalFetch();",
       "const fetch = disposablePortalFetch((input, actual) => {"
@@ -28,7 +28,8 @@
         "module": "node:http",
         "source": "import { createServer } from \"node:http\";"
       }
-    ]
+    ],
+    "sourceSha256": "9df8bbeefa5898c30a73255f7ea336f6a7bce63a4330095d0acaaf10b7252eba"
   },
   "tests/ci-light-evidence.test.mjs": {
     "note": "Exact-byte guard-negative test fixture, not a loopback server or network permission. The contiguous source requires pretransport guard/options assertions before blocked fetch, HTTP, socket and DNS probes. Extra calls, aliases, imports or changed assertions remain findings.",
@@ -92,7 +93,7 @@
   },
   "portal/tests/portal-authorization.test.mjs": {
     "note": "One local test server supplies the loopback origin for both calls.",
-    "sourceSha256": "adcc095c9bd9b7729f1f2660ab412f8832e47aef7232db6f11557e63e80fb984",
+    "sourceSha256": "49a5415448262d94e85f5450a34ee9bb104098077a84bafd57d8f24efa79b199",
     "requiredSource": [
       "  const { child, url } = await startPortal(fixture);",
       "  const address = new URL(url);"
@@ -113,5 +114,60 @@
       "  const keys = await fetch(issuer + \"/.well-known/jwks\", {\n    redirect: \"error\", signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300, cacheEverything: true },\n  });"
     ],
     "moduleImports": []
+  },
+  "portal/tests/ui-shell-scope.test.mjs": {
+    "sourceSha256": "11c250036335dc5724e2eb5df8db937b45683e65e7078c13764aecc5325c7d7c",
+    "requiredSource": [
+      "import { portalFetch as fetch } from \"./helpers/isolated-http.mjs\";"
+    ],
+    "fetchSites": [
+      "const response = await fetch(new URL(\"/atelier/app.mjs\", portal.url).href);"
+    ],
+    "moduleImports": []
+  },
+  "portal/tests/helpers/isolated-http.mjs": {
+    "note": "Only spawned test children and a local disposable HTTP fixture are registered. Under the guard, HTTP uses inherited IPC or an in-memory duplex pair. The OS IPC reservation never accepts HTTP requests.",
+    "sourceSha256": "fef91983008721749483bc5d16201c4bacdf724f637a64946bf7243b0025530e",
+    "requiredSource": [
+      "const offline = globalThis.__TCRN_OFFLINE_GUARD__ === true;",
+      "if (!local) throw Error(\"Unregistered test origin\");",
+      "Server.prototype.listen = function (port, host, ready) {",
+      "if (!offline) throw Error(\"Offline fixture only\");"
+    ],
+    "fetchSites": [
+      "if (!offline) return globalThis.fetch(input, options);"
+    ],
+    "moduleImports": [
+      {
+        "module": "node:http",
+        "source": "import { ClientRequest, Server, request as nativeRequest } from \"node:http\";",
+        "bindings": [
+          {
+            "name": "ClientRequest",
+            "callSites": [
+              "return new ClientRequest(target, { ...options, createConnection: local.connect }, callback);"
+            ]
+          },
+          {
+            "name": "nativeRequest",
+            "callSites": [
+              "if (!offline) return nativeRequest(target, options, callback);"
+            ]
+          }
+        ]
+      },
+      {
+        "module": "node:net",
+        "source": "import { createServer } from \"node:net\";",
+        "bindings": [
+          {
+            "name": "createServer",
+            "callSites": [
+              "const reservation = createServer(socket => socket.destroy());"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

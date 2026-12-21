@@ -63,7 +63,13 @@ public static class EinzbernFiles {
     return sid != null && (sid.Equals(current) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid)
       || sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid));
   }
-  static int CheckAcl(string path, bool privateRead) {
+  [DllImport("kernel32.dll", EntryPoint="GetVolumePathNameW", CharSet=CharSet.Unicode)]
+  static extern bool VolumePath(string path, System.Text.StringBuilder root, int length);
+  [DllImport("kernel32.dll", EntryPoint="GetDriveTypeW", CharSet=CharSet.Unicode)]
+  static extern uint DriveType(string root);
+  [DllImport("kernel32.dll", EntryPoint="GetVolumeInformationW", CharSet=CharSet.Unicode)]
+  static extern bool VolumeInfo(string root, IntPtr name, uint size, IntPtr serial, IntPtr maxLength, IntPtr flags, System.Text.StringBuilder fs, int capacity);
+  static int CheckAcl(string path, bool privateRead, bool maintenance = false) {
     const int policyRejected = ${aclPolicyRejected};
     IntPtr owner, group, dacl, sacl, descriptor;
     uint error = GetSecurity(path, 1, 5, out owner, out group, out dacl, out sacl, out descriptor);
@@ -76,6 +82,13 @@ public static class EinzbernFiles {
       var security = new RawSecurityDescriptor(bytes, 0);
       var current = WindowsIdentity.GetCurrent().User;
       if (!Trusted(security.Owner, current) || security.DiscretionaryAcl == null) return policyRejected;
+      if (maintenance) {
+        var root = new System.Text.StringBuilder(1024);
+        var fs = new System.Text.StringBuilder(64);
+        if (!current.Equals(security.Owner) || !VolumePath(path, root, root.Capacity) || DriveType(root.ToString()) != 3 ||
+            !VolumeInfo(root.ToString(), IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, fs, fs.Capacity) ||
+            fs.ToString() != "NTFS") return policyRejected;
+      }
       var rights = FileSystemRights.Write | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete
         | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
       if (privateRead) rights |= FileSystemRights.ReadData | FileSystemRights.ExecuteFile;
@@ -91,6 +104,13 @@ public static class EinzbernFiles {
     } finally { LocalFree(descriptor); }
   }
   public static int Main(string[] args) {
+    if (args.Length >= 2 && args[0] == "acl-maintenance") {
+      for (int i = 1; i < args.Length; i++) {
+        int result = CheckAcl(args[i], true, true);
+        if (result != 0) return result;
+      }
+      return 0;
+    }
     if (args.Length != 2) return 87;
     if (args[0] == "create") return CreatePrivate(args[1]);
     if (args[0] == "acl-write" || args[0] == "acl-private") return CheckAcl(args[1], args[0] == "acl-private");
@@ -179,6 +199,18 @@ export function inspectWindowsPermissions(path, privateRead = false) {
   } catch (error) {
     if (error.status === aclPolicyRejected) return "policy-rejected";
     return error.code === "ENOENT" ? "helper-unavailable" : "query-failed";
+  }
+}
+
+/** Recheck owner, private ACL, and fixed NTFS volume for every rehearsal path. */
+export function privateWindowsMaintenancePaths(paths) {
+  try {
+    execFileSync(windowsFileHelper(), ["acl-maintenance", ...paths.map(path => toNamespacedPath(path))], {
+      windowsHide: true, timeout: 15_000, stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -1243,9 +1243,9 @@ export async function buildPublishPlan({ engineRoot, helperRoot, version, wikiDi
   const notes = await releaseNotes(engine.root, version);
   const tagCommands = [engineInfo, helperInfo].map(({ root, commit }) => ["git", "-C", root, "tag", "-a", tag, commit, "-m", `Release ${tag}`]);
   const pushCommands = [engineInfo, helperInfo].map(({ root, branch, remote }) => ["git", "-C", root, "push", remote, `HEAD:refs/heads/${branch}`, `refs/tags/${tag}`]);
-  const releaseCommand = ["gh", "release", "create", tag, archive, checksum, "--title", `Einzbern ${version}`, "--notes", notes];
+  const releaseCommand = ["gh", "release", "create", tag, archive, checksum, "--draft", "--verify-tag", "--title", `Einzbern ${version}`, "--notes", notes];
   const { BRAND, LEGACY_REPOSITORY_NAMES } = await import("./names.mjs");
-  const helperReleaseCommand = ["gh", "release", "create", tag, "--repo", `${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}`, "--verify-tag", "--title", `${BRAND.helper.name} ${version}`, "--notes", await helperReleaseNotes(version)];
+  const helperReleaseCommand = ["gh", "release", "create", tag, "--repo", `${LEGACY_REPOSITORY_NAMES.owner}/${BRAND.helper.id}`, "--verify-tag", "--title", `${BRAND.helper.name} ${version}`, "--notes", await helperReleaseNotes(version), "--draft"];
   const wikiCommand = wiki === null ? null : [process.execPath, join(engine.root, "scripts", "push-wiki.mjs"), "--wiki-dir", wiki, "--execute", "push"];
   const commands = {
     tag: tagCommands,
@@ -1334,7 +1334,7 @@ export async function executeReleaseAction({ action, engineRoot, helperRoot, ver
     if (helperResult.status !== 0) {
       refuse("RELEASE_HELPER_ACTION_FAILED", "gh release create failed for the helper repository after the engine's Release was created", { engineOutput: result.stdout.trim(), stderr: helperResult.stderr.trim(), stdout: helperResult.stdout.trim() });
     }
-    return { ok: true, reasonCode: "RELEASE_PUBLISHED", version, tag, archive: command[4], checksum: command[5], output: result.stdout.trim(), helperOutput: helperResult.stdout.trim() };
+    return { ok: true, reasonCode: "RELEASE_DRAFTS_CREATED", version, tag, archive: command[4], checksum: command[5], output: result.stdout.trim(), helperOutput: helperResult.stdout.trim() };
   }
 
   const command = plan.commands.wiki;

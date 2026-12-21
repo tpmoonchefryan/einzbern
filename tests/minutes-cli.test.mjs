@@ -6,6 +6,9 @@
 // names a minutes id; and no conference verb is left.
 
 import "./helpers/device-home.mjs";
+import { resetRecallCache } from "../dist/build/packages/core/src/recall.js";
+
+test.after(resetRecallCache);
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
