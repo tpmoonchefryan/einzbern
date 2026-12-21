@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { createDependencyMaterialization, materializationDigest, populateDependencyStore, verifyDependencyMaterialization } from "../scripts/lib/dependency-materialization.mjs";
+import { createDependencyMaterialization, materializationDigest, populateDependencyStore, portablePolicyReceipt, verifyDependencyMaterialization } from "../scripts/lib/dependency-materialization.mjs";
 
 const productRoot = resolve(import.meta.dirname, "..");
 
@@ -30,6 +30,23 @@ async function materializationFixture(context) {
   await writeFile(resolve(root, "store/v11/files/beta"), "beta\n", { mode: 0o600 });
   return root;
 }
+
+test("portable pnpm verification retains the producer decision, omits machine identity and rejects weaker policy", () => {
+  const path = resolve(tmpdir(), "private-checkout", "pnpm-lock.yaml");
+  const hash = "Z".repeat(43) + "=";
+  const policy = { minimumReleaseAge: 1440, minimumReleaseAgeExclude: [], trustPolicy: null, trustPolicyExclude: [], trustPolicyIgnoreAfter: null };
+  const verifiedAt = "2026-01-01T00:00:00.000Z";
+  const evidence = { lockfile: { hash, path, inode: "local", mtimeNs: "123", size: 20 }, policy, verifiedAt };
+  const portable = portablePolicyReceipt(JSON.stringify(evidence), path);
+  assert.deepEqual(JSON.parse(portable), { lockfile: { hash, path: "pnpm-lock.yaml" }, policy, verifiedAt });
+  assert.equal(portable.includes("private-checkout"), false);
+  for (const different of [
+    { lockfile: { hash, path: "other" } }, { policy: { ...policy, minimumReleaseAge: 0 } },
+    { policy: { ...policy, minimumReleaseAgeExclude: ["*"] } }, { policy: { ...policy, unknown: true } },
+    { verifiedAt: "invalid" }, { lockfile: { path, hash: "" } },
+  ]) assert.throws(() => portablePolicyReceipt(JSON.stringify({ ...evidence, ...different }), path), /MATERIALIZATION_POLICY_INVALID/u);
+  assert.throws(() => portablePolicyReceipt(portable + portable, path), /MATERIALIZATION_POLICY_INVALID/u);
+});
 
 test("materialization binds a complete store inventory to the exact frozen lockfile and populates only an absent target", async (context) => {
   const [source, materialization] = await Promise.all([sourceFixture(context), materializationFixture(context)]);

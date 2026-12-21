@@ -54,11 +54,20 @@ a community build when absent. Pin a version if a specific release is required.
 A signed older version remains a signed older version. The protocol provides no
 automatic freshness guarantee. Legacy installations remain digest-only.
 
+The pinned pnpm also needs its own record that the locked packages met its release
+age policy. A fresh fetch retains the real verification result in
+`store/verification/lockfile-verified.jsonl` without local paths or filesystem
+identifiers. The materialization covers this file, and pnpm checks the lock hash
+and policy before reuse. Do not transfer an operator's shared cache or disable
+age verification. Regenerate older input sets without this record at the producer.
+
 For isolated P1 set `TCRN_DEPENDENCY_MATERIALIZATION_ROOT` to the absolute unpacked
 dependency directory and `TCRN_DEPENDENCY_SIGNED_RECEIPT` to the absolute signature
 file. P1 verifies the actual store against the manifest. An explicitly supplied
 independent producer digest must agree. A matching lock may serve a later source
-checkout. This establishes the dependency provenance only.
+checkout. This establishes the dependency provenance only. From a clean source tree
+without installed modules, start with `node scripts/isolated-proof.mjs` to avoid
+pnpm auto-installing before materialization.
 
 ## Service operations
 

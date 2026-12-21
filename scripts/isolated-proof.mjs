@@ -121,7 +121,7 @@ try {
   }
   const store = resolve(temporary, "pnpm-store");
   const materialization = await populateDependencyStore(checkout, dependencyMaterialization, store, trustedDigest);
-  run("pnpm", ["install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store], checkout, {
+  run("pnpm", ["install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store, `--config.cache-dir=${resolve(store, "verification")}`], checkout, {
     env: checkoutEnvironment,
   });
   const proof = run("pnpm", ["--silent", "verify:p1"], checkout, {

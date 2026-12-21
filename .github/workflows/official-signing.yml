@@ -62,7 +62,7 @@ jobs:
           node scripts/dependency-materialization.mjs --mode fetch --materialization ../dependencies --allow-network-fetch > ../producer.json
           export TCRN_DEPENDENCY_MANIFEST_SHA256="$(node -p "require('../producer.json').manifestSha256")"
           node scripts/dependency-materialization.mjs --mode populate --materialization ../dependencies --target-store ../build-store
-          pnpm install --offline --frozen-lockfile --ignore-scripts --store-dir ../build-store
+          pnpm install --offline --frozen-lockfile --ignore-scripts --store-dir ../build-store --config.cache-dir="$PWD/../build-store/verification"
           pnpm run build
           node scripts/verify-helper-generated.mjs --helper ../helper
           mkdir ../packages

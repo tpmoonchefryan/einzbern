@@ -69,6 +69,26 @@ async function exactInputs(repositoryRoot) {
   };
 }
 
+// pnpm 11 verifies package age even for an offline frozen install. Keep the
+// actual producer decision, bound to its lock hash. Omit private path and stat
+// data so pnpm can only reuse the record after checking the lock and policy.
+export function portablePolicyReceipt(raw, sourceLock) {
+  const reject = () => fail("DEPENDENCY_MATERIALIZATION_POLICY_INVALID");
+  if (typeof raw !== "string" || raw.length > 8192) reject();
+  let record;
+  try { record = JSON.parse(raw); } catch { reject(); }
+  const { lockfile, policy, verifiedAt } = record ?? {};
+  const emptyList = value => Array.isArray(value) && value.length === 0;
+  if (typeof lockfile?.hash !== "string" || !/^[A-Za-z0-9+/]{43}=$/u.test(lockfile.hash) ||
+      lockfile.path !== sourceLock || typeof verifiedAt !== "string" ||
+      !Number.isFinite(Date.parse(verifiedAt)) || new Date(verifiedAt).toISOString() !== verifiedAt ||
+      !Number.isSafeInteger(policy?.minimumReleaseAge) || policy.minimumReleaseAge < 1440 ||
+      !emptyList(policy.minimumReleaseAgeExclude) || policy.trustPolicy !== null ||
+      !emptyList(policy.trustPolicyExclude) || policy.trustPolicyIgnoreAfter !== null ||
+      Object.keys(policy).length !== 5) reject();
+  return JSON.stringify({ lockfile: { hash: lockfile.hash, path: "pnpm-lock.yaml" }, verifiedAt, policy }) + "\n";
+}
+
 function canonicalManifest(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
