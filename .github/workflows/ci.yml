@@ -150,8 +150,7 @@ jobs:
           ' "$version"
           # A CI build has no release signature. Verify rejection under the official
           # name before installing those same bytes as an explicit community build.
-          installer="$build_root/skill/mana-orchestrate/scripts/install.mjs"
-          if node "$installer" --archive "$archive" --home "$smoke/refused-device" 2> "$smoke/refusal.json"; then
+          if node "$build_root/skill/mana-orchestrate/scripts/install.mjs" --archive "$archive" --home "$smoke/refused-device" 2> "$smoke/refusal.json"; then
             echo "An unsigned official archive was accepted" >&2
             exit 1
           fi
@@ -160,7 +159,7 @@ jobs:
           digest="$(cut -d ' ' -f 1 "$archive.sha256")"
           community="$smoke/release/einzbern-$version.community.tar.gz"
           cp "$archive" "$community"
-          node "$installer" --archive "$community" --sha256 "$digest" --version "$version" --home "$EINZBERN_HOME" > install.json
+          node "$build_root/skill/mana-orchestrate/scripts/install.mjs" --archive "$community" --sha256 "$digest" --version "$version" --home "$EINZBERN_HOME" > install.json
           installed="$EINZBERN_HOME/engine/einzbern.mjs"
           mkdir -p "$smoke/installed-project"
           at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
