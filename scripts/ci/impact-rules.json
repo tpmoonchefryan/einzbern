@@ -2496,7 +2496,7 @@
     "scripts/lib/push-gate-output.mjs": "9ff39b46cf2e63fa41d61cc4508c20bbe189d8d3e8d607c54d04a96e61522ce0",
     "scripts/lib/push-gate-p1-coverage.mjs": "23731a41a17434de87ae99e359fcd779ee870c0bb8c395439459a656f050e9d2",
     "scripts/lib/registry-lock.mjs": "1dfeba090bd81f325502c133bd57817e3059ae4f6262123826c2b4bab827e40a",
-    "scripts/lib/release-lockstep.mjs": "b0371314aa51a786f1ae3bb5065eccd5a4eb95be05b9653fdb84ddcdf2be4bae",
+    "scripts/lib/release-lockstep.mjs": "e1c42c368329757a208243348bf1ab933768d9a5636250c63d4115f3d9098efa",
     "scripts/lib/release-package-inputs.mjs": "0c7a12253c984814a96bbd78398e47664886e00125ddfa9b110d5c5980cadd66",
     "scripts/lib/release-readiness.mjs": "3bb33736c5f86912ca3dc0651421a7f61841d9b8e8cfd481c3a5d27e4b2e1bce",
     "scripts/lib/release-tag-gate.mjs": "b03f7befb2b0e92e2f443afa1e7963d257a2c786032141278c462dd165227b97",

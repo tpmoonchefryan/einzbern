@@ -459,7 +459,9 @@ export async function runReleaseGates({ engineRoot, helperRoot, workspace, proje
   const bound = await checkReleaseGatePlan({ engineRoot, helperRoot, workspace, projectRoot, projectId, workIds, env });
   const { gateTreeState } = await builtReleaseModule(engineRoot, "packages/core/src/gates-run.js");
   const tree = await gateTreeState(bound.projectRoot, bound.plan.roots);
-  const gates = unwrapReleaseGateResult(releaseCli(engineRoot, ["gates-run", "--workspace", bound.workspace, "--project", bound.projectRoot, ...(bound.projectId === null ? [] : ["--project-id", bound.projectId]), ...(workIds.length === 0 ? [] : ["--work-id", workIds.join(",")]), "--release", "true", "--at", at], env), { projectRoot: bound.projectRoot, projectId: bound.projectId, workIds, run: true });
+  // Windows Core permits an hour. Allow the controller to finish and reap its children.
+  const deadline = process.platform === "win32" ? ["--gate-timeout-ms", "3720000"] : [];
+  const gates = unwrapReleaseGateResult(releaseCli(engineRoot, ["gates-run", "--workspace", bound.workspace, "--project", bound.projectRoot, ...(bound.projectId === null ? [] : ["--project-id", bound.projectId]), ...(workIds.length === 0 ? [] : ["--work-id", workIds.join(",")]), ...deadline, "--release", "true", "--at", at], env), { projectRoot: bound.projectRoot, projectId: bound.projectId, workIds, run: true });
   await assertReleaseGateRun({ gates, plan: bound.plan, tree, at, projectId: bound.projectId, workIds });
   const after = await checkReleaseGatePlan({ engineRoot, helperRoot, workspace, projectRoot, projectId, workIds, env });
   const afterTree = await gateTreeState(bound.projectRoot, after.plan.roots);
