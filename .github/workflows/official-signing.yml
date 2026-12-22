@@ -60,7 +60,6 @@ jobs:
         working-directory: engine
         env:
           GH_TOKEN: ${{ github.token }}
-          MANA_RELEASE_TOKEN: ${{ github.token }}
         run: node scripts/signing/release.mjs assemble ../packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -109,13 +108,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  stage:
+  review:
     needs: attest
     environment: official-drafts
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -128,22 +127,17 @@ jobs:
         with:
           name: signed-inputs
           path: packages
-      - name: Check and fill both immutable-release drafts
+      - name: Review both signed inventories before maintainer approval
         working-directory: engine
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MANA_RELEASE_TOKEN: ${{ secrets.MANA_RELEASE_TOKEN }}
-          RELEASE_POLICY_TOKEN: ${{ secrets.RELEASE_POLICY_TOKEN }}
-        run: node scripts/signing/release.mjs stage ../packages
+        run: node scripts/signing/release.mjs review ../packages >> "$GITHUB_STEP_SUMMARY"
 
-  publish:
-    needs: stage
+  approval:
+    needs: review
     environment: official-publication
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
-      attestations: read
+      contents: read
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -156,10 +150,6 @@ jobs:
         with:
           name: signed-inputs
           path: packages
-      - name: Approve both drafts, lock and verify both GitHub releases
+      - name: Confirm the signed inputs approved for local delivery
         working-directory: engine
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MANA_RELEASE_TOKEN: ${{ secrets.MANA_RELEASE_TOKEN }}
-          RELEASE_POLICY_TOKEN: ${{ secrets.RELEASE_POLICY_TOKEN }}
-        run: node scripts/signing/release.mjs publish ../packages
+        run: node scripts/signing/release.mjs review ../packages >> "$GITHUB_STEP_SUMMARY"

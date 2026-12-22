@@ -4,6 +4,7 @@
 
 | 版本 | 发行说明 | 完整版本说明 |
 | --- | --- | --- |
+| 5.11.1 | [Einzbern 5.11.1](Release-Notes-5.11.1.md) | 引擎仓库 tag `v5.11.1` 中的 `docs/releases/5.11.1.md` |
 | 5.11.0 | [Einzbern 5.11.0](Release-Notes-5.11.0.md) | 引擎仓库 tag `v5.11.0` 中的 `docs/releases/5.11.0.md` |
 | 5.10.0 | [Einzbern 5.10.0](Release-Notes-5.10.0.md) | 引擎仓库 tag `v5.10.0` 中的 `docs/releases/5.10.0.md` |
 | 5.9.5 | [Einzbern 5.9.5](Release-Notes-5.9.5.md) | 引擎仓库 tag `v5.9.5` 中的 `docs/releases/5.9.5.md` |

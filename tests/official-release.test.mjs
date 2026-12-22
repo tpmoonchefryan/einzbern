@@ -4,7 +4,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, checkAssets, checkTag, releaseAssets, releaseProofPath, sha, subjectNames } from "../scripts/signing/statement.mjs";
+import { assemble, checkApproval, checkAssets, checkTag, releaseAssets, releaseProofPath, sha, subjectNames } from "../scripts/signing/statement.mjs";
 
 test("935: annotated tags bind the public repository and peeled commit independently", () => {
   const sha = "a".repeat(40);
@@ -64,4 +64,42 @@ test("935: assemble the exact draft and refuse changed archives, pointer, lock o
   assert.throws(() => checkAssets({ assets, draft: false, immutable: false }, expected, false));
   assert.throws(() => checkAssets({ assets: assets.slice(1), draft: true }, expected, true));
   assert.throws(() => checkAssets({ assets: [...assets.slice(1), assets[1]], draft: true }, expected, true));
+});
+
+test("local delivery binds the protected signing run, exact attempt and maintainer approval", () => {
+  const id = 253097889;
+  const repo = { id: 1297123276, full_name: "tpmoonchefryan/einzbern" };
+  const commit = "a".repeat(40);
+  const environment = { id: 7, name: "official-publication", can_admins_bypass: false,
+    protection_rules: [{ type: "required_reviewers", reviewers: [{ type: "User", reviewer: { id } }] }] };
+  const context = {
+    runId: "123", commit, environment, branch: { protected: true, commit: { sha: commit } },
+    invocation: "https://github.com/" + repo.full_name + "/actions/runs/123/attempts/1",
+    run: { id: 123, run_attempt: 1, repository: repo, head_repository: repo, head_branch: "main",
+      head_sha: commit, event: "workflow_dispatch", status: "completed", conclusion: "success",
+      actor: { id }, triggering_actor: { id }, path: ".github/workflows/official-signing.yml" },
+    reviews: [{ state: "approved", user: { id }, environments: [{ name: environment.name, id: 7 }] }],
+  };
+  checkApproval(context);
+  for (const change of [
+    x => { x.run.run_attempt++; },
+    x => { x.run.head_sha = "b".repeat(40); },
+    x => { x.branch.protected = false; },
+    x => { x.branch.commit.sha = "b".repeat(40); },
+    x => { x.invocation += "0"; },
+    x => { x.reviews = []; },
+    x => { x.reviews[0].state = "rejected"; },
+    x => { x.reviews[0].user.id++; },
+    x => { x.reviews[0].environments[0].id++; },
+    x => { x.environment.can_admins_bypass = true; },
+    x => { x.environment.protection_rules = []; },
+    x => { x.run.event = "pull_request"; },
+    x => { x.run.path = ".github/workflows/ci.yml"; },
+    x => { x.run.conclusion = "failure"; },
+    x => { x.run.triggering_actor.id++; },
+  ]) {
+    const modified = structuredClone(context);
+    change(modified);
+    assert.throws(() => checkApproval(modified));
+  }
 });

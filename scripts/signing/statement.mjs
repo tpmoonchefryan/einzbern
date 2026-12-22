@@ -82,3 +82,35 @@ export function checkAssets(release, expected, draft) {
   }
   assert.deepEqual(actual, expected);
 }
+
+export function checkApproval({ run, reviews, environment, branch, invocation, commit, runId }) {
+  const repository = owner + "/" + names[0];
+  const maintainer = "253097889";
+  assert.match(runId, /^[1-9]\d*$/u);
+  assert.equal(String(run.id), runId);
+  assert.equal(String(run.repository.id), ids[0]);
+  assert.equal(run.repository.full_name, repository);
+  assert.equal(run.head_repository.full_name, repository);
+  assert.equal(run.path, ".github/workflows/official-signing.yml");
+  assert.equal(run.event, "workflow_dispatch");
+  assert.equal(run.head_branch, "main");
+  assert.equal(run.head_sha, commit);
+  assert.equal(branch.protected, true);
+  assert.equal(branch.commit.sha, commit);
+  assert.equal(String(run.actor.id), maintainer);
+  assert.equal(String(run.triggering_actor.id), maintainer);
+  assert.equal(run.status, "completed");
+  assert.equal(run.conclusion, "success");
+  // Reviews are recorded by run, so an approval cannot safely identify a retry.
+  assert.equal(run.run_attempt, 1);
+  assert.equal(invocation, "https://github.com/" + repository + "/actions/runs/" + runId + "/attempts/1");
+  assert.equal(environment.name, "official-publication");
+  assert.ok(Number.isSafeInteger(environment.id));
+  assert.equal(environment.can_admins_bypass, false);
+  const rule = environment.protection_rules.find(entry => entry.type === "required_reviewers");
+  assert.ok(rule.reviewers.some(entry => entry.type === "User" && String(entry.reviewer.id) === maintainer));
+  const approvals = reviews.filter(entry => entry.environments.some(e => e.id === environment.id && e.name === environment.name));
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].state, "approved");
+  assert.equal(String(approvals[0].user.id), maintainer);
+}

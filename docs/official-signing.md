@@ -54,12 +54,13 @@ renders. Apply the recorded removals and commit the generated M files.
 Run `node scripts/release.mjs finish` with the original receipt, then
 `node scripts/verify-helper-generated.mjs --helper <M>` before preparing tags.
 
-1. Protect main, version tags, the workflow, release scripts and the three
-   GitHub environments. Require review for `official-signing`,
-   `official-drafts` and `official-publication`. Enable immutable releases
-   on both public repositories before staging. Restrict environment deployments
-   to protected main and disallow self-approval. Keep the owner and repository
-   IDs in the workflow, installer and release checks aligned.
+1. Protect main against deletion and force pushes. Prevent movement and deletion
+   of version tags. Limit the three GitHub environments to the main branch
+   and disable administrator bypass. The sole maintainer approves the
+   official-publication deployment on GitHub after reviewing the two commits
+   and all five digests. Allow that maintainer to approve their own dispatch.
+   The signing and draft review jobs have no release write access.
+   Enable immutable releases on both repositories before staging.
 2. Prepare matching annotated tags pointing to the selected E and M commits.
    The E release draft initially contains the exact rebuilt engine archive
    and checksum. The M draft starts empty. The ordinary release plan stops at
@@ -79,14 +80,24 @@ Run `node scripts/release.mjs finish` with the original receipt, then
    repository and source commit. An identity from a fork, another workflow,
    a pull request or a different root fails. Public logs can expose metadata.
    Keep private evidence and unpublished reports out of all release inputs.
-5. The stage job verifies the proof and checks the drafts and protected
-   repository policies before filling the drafts. The publication job
-   rechecks both inventories before locking M and then E. The two jobs use
-   E contents write. Publication also requests read access to attestations.
-   Limit `MANA_RELEASE_TOKEN` to M contents write and attestation read for
-   publication. Scope `RELEASE_POLICY_TOKEN` to administration read on E and M
-   for checking immutable release settings. Keep these tokens out of PR and
-   community builds.
+5. The review and approval jobs verify the signed inputs again. Only the
+   approval job waits for the designated maintainer. A rerun would share
+   its approval history with earlier attempts, so always start a fresh dispatch.
+   Once the workflow succeeds, use a clean checkout of the signed engine commit
+   and an empty directory outside both repositories. Set RUN to the approved
+   run ID and PACKAGES to that directory. Use the maintainer's existing local
+   GitHub CLI login. No cross-repository credential is uploaded to Actions.
+
+   ~~~sh
+   gh run download "$RUN" --repo tpmoonchefryan/einzbern --name signed-inputs --dir "$PACKAGES"
+   node scripts/signing/release.mjs stage "$PACKAGES" "$RUN"
+   node scripts/signing/release.mjs publish "$PACKAGES" "$RUN"
+   ~~~
+
+   Both local steps require the successful workflow run, exact signed invocation,
+   protected branch heads, matching tags, immutable release settings and the
+   maintainer's review for the publication environment. Both drafts are checked
+   before publication. The helper is locked first, then the engine.
 6. GitHub generates the immutable release proof only at publication. Check
    each published inventory, tag object and Release proof separately. The
    release signer is `https://dotcom.releases.github.com` with the dedicated

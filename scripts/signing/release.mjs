@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { requiresOfficialSignature, verifyImmutableRelease, verifyOfficial } from "../../skill/mana-orchestrate/scripts/install.mjs";
-import { archiveNames, assemble, checkAssets, checkTag, digest, names, owner, releaseAssets, releaseProofPath, subjectNames } from "./statement.mjs";
+import { archiveNames, assemble, checkApproval, checkAssets, checkTag, digest, names, owner, releaseAssets, releaseProofPath, subjectNames } from "./statement.mjs";
 
 const [mode, directory, proof] = process.argv.slice(2);
 const dir = resolve(directory);
@@ -19,24 +19,30 @@ const receipt = join(dir, e + ".sig.json");
 const sums = () => subjectNames(version).map(name => digest(join(dir, name)) + "  " + name + "\n").join("");
 const head = path => execFileSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const commit = head(".");
-assert.equal(process.env.GITHUB_SHA, commit);
-assert.equal(process.env.GITHUB_REPOSITORY, owner + "/" + names[0]);
-assert.equal(process.env.GITHUB_REF, "refs/heads/main");
-assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
-assert.equal(process.env.GITHUB_ACTOR_ID, "253097889");
-const gh = (token, args) => {
-  assert.ok(token);
-  return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" } });
-};
+const local = mode === "stage" || mode === "publish";
+if (local) {
+  assert.notEqual(process.env.GITHUB_ACTIONS, "true");
+  assert.match(proof, /^[1-9]\d*$/u);
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim(), "");
+} else {
+  assert.equal(process.env.GITHUB_SHA, commit);
+  assert.equal(process.env.GITHUB_REPOSITORY, owner + "/" + names[0]);
+  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+  assert.equal(process.env.GITHUB_REF_PROTECTED, "true");
+  assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
+  assert.equal(process.env.GITHUB_ACTOR_ID, "253097889");
+}
+const gh = args => execFileSync("gh", args, {
+  encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  env: { ...process.env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+});
 const full = repo => owner + "/" + repo;
-const token = repo => repo === names[0] ? process.env.GH_TOKEN : process.env.MANA_RELEASE_TOKEN;
-const api = (repo, suffix, extra = [], key = token(repo)) =>
-  JSON.parse(gh(key, ["api", "repos/" + full(repo) + "/" + suffix, ...extra]));
+const api = (repo, suffix, extra = []) =>
+  JSON.parse(gh(["api", "repos/" + full(repo) + "/" + suffix, ...extra]));
 function tag(repo, sha) {
   const ref = api(repo, "git/ref/tags/v" + version);
   assert.match(ref.object.sha, /^[a-f0-9]{40}$/u);
-  return checkTag(repo, JSON.parse(gh(token(repo), ["api", "repos/" + full(repo)])),
+  return checkTag(repo, JSON.parse(gh(["api", "repos/" + full(repo)])),
     ref, api(repo, "git/tags/" + ref.object.sha), version, sha);
 }
 
@@ -48,7 +54,7 @@ if (mode === "assemble") {
   writeFileSync(record, JSON.stringify(statement), { flag: "wx" });
   writeFileSync(join(dir, "subjects.sha256"), sums(), { flag: "wx" });
 } else {
-  assert.ok(["seal", "stage", "publish"].includes(mode));
+  assert.ok(["seal", "review", "stage", "publish"].includes(mode));
   const statement = json(record);
   assert.equal(statement.commit, commit);
   assert.equal(statement.version, version);
@@ -62,7 +68,29 @@ if (mode === "assemble") {
   assert.equal(statement.dependenciesSha256, digest(join(dir, "dependencies.tar.gz")));
   assert.equal(statement.manifestSha256, digest(join(dir, "dependency-materialization.json")));
   assert.equal(readFileSync(join(dir, e + ".sha256"), "utf8"), statement.engineSha256 + "  " + e + "\n");
-  if (mode !== "seal") await deliver(statement);
+  const payload = JSON.parse(Buffer.from(json(receipt).bundle.dsseEnvelope.payload, "base64").toString("utf8"));
+  const invocation = payload.predicate.runDetails.metadata.invocationId;
+  if (local) {
+    assert.equal(String(JSON.parse(gh(["api", "user"])).id), "253097889");
+    const path = "actions/runs/" + proof;
+    checkApproval({
+      run: api(names[0], path), reviews: api(names[0], path + "/approvals"),
+      environment: api(names[0], "environments/official-publication"),
+      branch: api(names[0], "branches/main"), invocation, commit, runId: proof,
+    });
+    const helper = api(names[1], "branches/main");
+    assert.equal(helper.protected, true);
+    assert.equal(helper.commit.sha, statement.helperCommit);
+    await deliver(statement);
+  } else {
+    assert.equal(invocation, "https://github.com/" + full(names[0]) + "/actions/runs/" + process.env.GITHUB_RUN_ID + "/attempts/1");
+    assert.equal(process.env.GITHUB_RUN_ATTEMPT, "1");
+    if (mode === "review") {
+      console.log("## " + statement.tag + " signed for local delivery\n");
+      console.log("Engine " + commit + " and helper " + statement.helperCommit + "\n");
+      console.log("~~~\n" + sums() + "~~~");
+    }
+  }
 }
 
 async function deliver(statement) {
@@ -79,7 +107,7 @@ async function deliver(statement) {
     const id = matches[0].id;
     assert.ok(Number.isSafeInteger(id));
     function inspect(expected, draft = true) {
-      assert.equal(api(repo, "immutable-releases", [], process.env.RELEASE_POLICY_TOKEN).enabled, true);
+      assert.equal(api(repo, "immutable-releases").enabled, true);
       assert.equal(tag(repo, engine ? statement.commit : statement.helperCommit), engine ? statement.tagOid : statement.helperTagOid);
       const release = api(repo, "releases/" + id);
       assert.equal(release.tag_name, statement.tag);
@@ -87,7 +115,7 @@ async function deliver(statement) {
     }
     inspect(mode === "stage" ? initial : assets);
     if (mode === "stage") {
-      gh(token(repo), ["release", "upload", statement.tag, "--repo", full(repo),
+      gh(["release", "upload", statement.tag, "--repo", full(repo),
         ...files.filter(name => !Object.hasOwn(initial, name)).map(name => join(dir, name))]);
       inspect(assets);
     }
@@ -118,6 +146,6 @@ async function deliver(statement) {
       }
     }
     assert.ok(verified, "No matching immutable release proof for " + repo);
-    gh(token(repo), ["release", "verify", statement.tag, "--repo", full(repo)]);
+    gh(["release", "verify", statement.tag, "--repo", full(repo)]);
   }
 }

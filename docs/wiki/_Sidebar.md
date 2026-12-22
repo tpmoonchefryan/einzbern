@@ -19,6 +19,7 @@
 
 ## 版本与历史
 
+- [Einzbern 5.11.1](Release-Notes-5.11.1.md)
 - [Einzbern 5.11.0](Release-Notes-5.11.0.md)
 - [Einzbern 5.10.0](Release-Notes-5.10.0.md)
 - [各版本发行说明](Release-Notes.md)
