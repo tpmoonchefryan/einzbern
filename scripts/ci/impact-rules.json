@@ -2054,7 +2054,7 @@
     ".github/ISSUE_TEMPLATE/bug.yml": "9c4cdbb98db4f5fe28fb024e4ef86783a014d33ffe3b50b71801c3bb014010c3",
     ".github/ISSUE_TEMPLATE/config.yml": "8b09e7df09fc7534371988062769ee427af2954a02c04c763e8a8005be0f2be4",
     ".github/dependabot.yml": "9b74887725ee7ece5774faa1de3fc16d6997c82ef01f163700f6218e64f38dd7",
-    ".github/workflows/ci.yml": "3edb16928fb6a61fb51b79e4aa1e1c3cd9c71e6530b14c42a2629baa37ae9fcb",
+    ".github/workflows/ci.yml": "43dbf318fbd79544bf4acce3aed4d5b5f872a3326ca0bd33ee0bcc8afba52bbe",
     ".github/workflows/official-signing.yml": "62a42df5c5e12dc30815a4c3fb1b4ac98474c5fa559b9e5230fe3951a0dd4a05",
     ".github/workflows/release-packages.yml": "370dcb5150a959fb1a3280139768e8cf3f5b8504bbe0e4714d10d7b018ea1fdc",
     ".github/workflows/resource-guards.yml": "6abfbb204db9cea12c4d66c4337281ee56edfa7196da741082dc920f4ace579d",

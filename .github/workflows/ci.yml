@@ -148,8 +148,19 @@ jobs:
             assert.equal(status.engineVersion, version);
             console.log(`einzbern-${version} unpacked alone: ${verbs.length} commands, library ${created.libraryId} created and read`);
           ' "$version"
-          # Exercise the actual installer and installed launcher in an isolated device home.
-          node "$build_root/skill/mana-orchestrate/scripts/install.mjs" --archive "$archive" --home "$EINZBERN_HOME" > install.json
+          # A CI build has no release signature. Verify rejection under the official
+          # name before installing those same bytes as an explicit community build.
+          installer="$build_root/skill/mana-orchestrate/scripts/install.mjs"
+          if node "$installer" --archive "$archive" --home "$smoke/refused-device" 2> "$smoke/refusal.json"; then
+            echo "An unsigned official archive was accepted" >&2
+            exit 1
+          fi
+          test ! -e "$smoke/refused-device"
+          node -e 'require("node:assert/strict").equal(require(process.argv[1]).reasonCode, "OFFICIAL_SIGNATURE_INVALID")' "$smoke/refusal.json"
+          digest="$(cut -d ' ' -f 1 "$archive.sha256")"
+          community="$smoke/release/einzbern-$version.community.tar.gz"
+          cp "$archive" "$community"
+          node "$installer" --archive "$community" --sha256 "$digest" --version "$version" --home "$EINZBERN_HOME" > install.json
           installed="$EINZBERN_HOME/engine/einzbern.mjs"
           mkdir -p "$smoke/installed-project"
           at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -160,7 +171,10 @@ jobs:
             import assert from "node:assert/strict";
             import { readFileSync } from "node:fs";
             const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-            assert.equal(read("install.json").reasonCode, "INSTALL_ENGINE_READY");
+            const install = read("install.json");
+            assert.equal(install.reasonCode, "INSTALL_ENGINE_READY");
+            assert.equal(install.officialSignatureVerified, false);
+            assert.equal(install.archiveSha256, process.argv[1]);
             const plan = read("setup-plan.json");
             assert.equal(plan.reasonCode, "SETUP_PLAN_READY");
             assert.deepEqual(plan.blockers, []);
@@ -172,7 +186,7 @@ jobs:
             assert.equal(doctor.checks.length, 8);
             assert.equal(doctor.ok, true, JSON.stringify(doctor.checks));
             console.log("Installed archive: setup plan/applied and doctor 8/8 verified");
-          '
+          ' "$digest"
 
       - name: Seal current package smoke bytes
         run: |
