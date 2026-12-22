@@ -5,6 +5,10 @@ Versioning after the first accepted release.
 
 ## Unreleased
 
+## 5.11.1
+
+Einzbern and Mana Orchestrate ship in lockstep at 5.11.1.
+
 ### Installing the update
 
 Update Einzbern and Mana Orchestrate together. Use the matching installer

@@ -342,4 +342,4 @@ Codex のネイティブ委任を確認するには、該当する App Server �
 
 ---
 
-[5.11.0 · アップグレードと復旧](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · 公開版](/docs/wiki/Release-Notes-5.10.0.md) · [変更履歴 v5.11.0](/CHANGELOG.md) · [導入ウィザード](/docs/wiki/Install-Wizard.md) · [コマンド一覧](/docs/wiki/CLI-Reference.md) · [トラブル対応](/SUPPORT.md) · [貢献](/CONTRIBUTING.md) · [セキュリティ報告](/SECURITY.md) · [Apache-2.0](/LICENSE)
+[5.11.0 · アップグレードと復旧](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · 公開版](/docs/wiki/Release-Notes-5.10.0.md) · [変更履歴 v5.11.1](/CHANGELOG.md) · [導入ウィザード](/docs/wiki/Install-Wizard.md) · [コマンド一覧](/docs/wiki/CLI-Reference.md) · [トラブル対応](/SUPPORT.md) · [貢献](/CONTRIBUTING.md) · [セキュリティ報告](/SECURITY.md) · [Apache-2.0](/LICENSE)

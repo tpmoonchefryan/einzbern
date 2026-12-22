@@ -342,4 +342,4 @@ We named the library **Ether** after the substance that holds magic, and the loc
 
 ---
 
-[5.11.0 · Upgrade and recovery](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · Public Launch](/docs/wiki/Release-Notes-5.10.0.md) · [Changelog v5.11.0](/CHANGELOG.md) · [Setup wizard](/docs/wiki/Install-Wizard.md) · [CLI reference](/docs/wiki/CLI-Reference.md) · [Troubleshooting](/SUPPORT.md) · [Contributing](/CONTRIBUTING.md) · [Security reports](/SECURITY.md) · [Apache-2.0](/LICENSE)
+[5.11.0 · Upgrade and recovery](/docs/wiki/Release-Notes-5.11.0.md) · [5.10.0 · Public Launch](/docs/wiki/Release-Notes-5.10.0.md) · [Changelog v5.11.1](/CHANGELOG.md) · [Setup wizard](/docs/wiki/Install-Wizard.md) · [CLI reference](/docs/wiki/CLI-Reference.md) · [Troubleshooting](/SUPPORT.md) · [Contributing](/CONTRIBUTING.md) · [Security reports](/SECURITY.md) · [Apache-2.0](/LICENSE)
