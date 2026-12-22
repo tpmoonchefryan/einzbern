@@ -191,22 +191,18 @@ node scripts/release.mjs --version <version> --helper <helper-working-tree> --ex
 node scripts/release.mjs --version <version> --helper <helper-working-tree> --wiki-dir <wiki-working-tree> --execute wiki
 ```
 
-Tag by hand rather than with `--execute tag` or the tag commands the plan prints:
-in each repository, create an annotated tag `v<version>` (`git tag -a`) on that
-repository's release commit. Every action builds the plan first and so needs
-`docs/wiki/Release-Notes-<version>.md` in the engine tree, and that page comes in
-a documentation commit after the engine's release commit; the tag action tags HEAD
-with a lightweight tag, which would put the engine's tag on that documentation
-commit. `--execute push` pushes the tags made by hand.
+Prepare `docs/wiki/Release-Notes-<version>.md` before generating the release.
+After both final commits pass verification, `--execute tag` creates an annotated
+tag on each checked commit. Confirm both tags before running `--execute push`.
 
 The release action requires the matching version tag at both repositories' origins.
-It creates the engine's GitHub Release and then the helper's, on the same tag
-(`gh release create v<version> --repo <owner>/mana-orchestrate --verify-tag`): the
-helper's has no attachments, and its body names the lockstep, links the engine's
-Release and gives the `npx skills add` line (TCRN-CROSS-MIN-277 D4). When the
-helper's fails after the engine's was created, the action refuses with
-`RELEASE_HELPER_ACTION_FAILED`, carrying the engine's output; run the
-`helperRelease` command that `publish-plan` prints to create the helper's alone.
+It creates two drafts, starting with the engine. The helper draft initially has
+no attachments. If only the engine draft was created, inspect the error and use
+the printed `helperRelease` command to create the missing draft. Follow the
+[official signing procedure](../official-signing.md) to sign the five inputs,
+review them on GitHub and finish both immutable releases from a verified local
+checkout. The published inventories contain seven engine assets and three
+helper assets. Verify both before updating the Wiki.
 The Wiki action delegates to `scripts/push-wiki.mjs`, which rehearses and commits
 the local Wiki sync before pushing it.
 
@@ -239,7 +235,7 @@ version's CHANGELOG section), the line
 `Release notes, by functional module:` followed by the page's address, and a line
 naming the two attachments. The script composes the address when it builds the
 plan, from the repository owner and the engine name in the core names module. The
-release attachments are unchanged: the archive `einzbern-<version>.tar.gz` and its
+initial draft contains the archive `einzbern-<version>.tar.gz` and its
 `.sha256` file. When `docs/wiki/Release-Notes-<version>.md` in the engine tree is
 missing, empty or not a regular file, the plan refuses with
 `RELEASE_WIKI_NOTES_MISSING`, prints no command and runs no action, so a release
@@ -257,6 +253,14 @@ records. The release trust check is the install-tree digest verified by the
 installer; a local release result does not prove a remote publication succeeded.
 
 ## Existing artifact and post-release checks
+
+P8 scans the full reachable history. Three pre-redaction retrieval fixture blobs
+were reviewed through `cd794211`. The privacy report records their object ID
+hashes and occurrence counts in `reviewedRetrievalHistory`. The classification
+binds the exact bytes and complete set of historical commit and path pairs.
+Reintroducing a blob even temporarily changes that set and blocks release.
+The classification covers only the retrieval identifier finding on those Git
+objects. Current sources, archives, build outputs and other checks remain in scope.
 
 The existing P8 check moves stale versioned source archives from `dist/release/`
 to `dist/stale-release/<version>/` before asserting the closed artifact set. It

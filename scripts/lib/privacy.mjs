@@ -345,6 +345,56 @@ function privacyDigest(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+// STORY-930. Only these three historical retrieval samples were reviewed.
+// Each key is SHA-256 of a Git object ID. Each value also binds the exact bytes
+// and every (commit, path) occurrence through the last pre-redaction main tree.
+// No sample text or private identifier is stored in this register.
+const REVIEWED_RETRIEVAL_HISTORY = new Map([
+  ["8a26e5177c4d3913453ecc73f7a0812ecd19e610c412a90ac73a9c6c0f5a83e2",
+    "81c11a2b588b47805940fa9dfa3b9a6a0d26a82c06e2769efaf3b803519b6082"],
+  ["973dfef263e2b2f29660e827cda227014b3e0434498a10810202db46e4cb7189",
+    "d76e70032c67f8942c0f62ce9bcea0636d3d73fcbde8edbb96ece9f3ad527b64"],
+  ["045454816dd49d903dde158ea22dfbae7a9c2560099099a98fc9b0b2b82100cc",
+    "e028d9462048393f234c0ed7cdb06a0eafd70a280f521ca0dc18ad61f57d9c5d"],
+]);
+
+export function retrievalHistoryDigest(object, content, uses) {
+  return privacyDigest(JSON.stringify([object, privacyDigest(content), [...uses].sort()]));
+}
+
+export function createRetrievalHistoryReview() {
+  const checked = new Set();
+  const candidates = new Map();
+  return {
+    visit(commit, path, object) {
+      if (!checked.has(object)) {
+        checked.add(object);
+        const key = privacyDigest(object);
+        if (REVIEWED_RETRIEVAL_HISTORY.has(key)) candidates.set(object, { key, uses: [] });
+      }
+      candidates.get(object)?.uses.push(commit + "\0" + path);
+    },
+    classify(records, findings) {
+      const remaining = [...findings];
+      const reviewed = [];
+      for (const [object, { key, uses }] of candidates) {
+        const record = records.find(item => item.path === "blob:" + object);
+        const finding = "RETRIEVAL_IDENTIFIER:blob:git-blob:" + object;
+        const index = remaining.indexOf(finding);
+        // An incremental object list can omit an old blob reused in a new
+        // commit. The tree walk still sees it, and missing bytes fail closed.
+        if (!record || retrievalHistoryDigest(object, record.content, uses) !== REVIEWED_RETRIEVAL_HISTORY.get(key)) {
+          if (index === -1) remaining.push(finding);
+        } else if (index !== -1) {
+          remaining.splice(index, 1);
+          reviewed.push({ objectIdSha256: key, occurrences: uses.length });
+        }
+      }
+      return { findings: remaining, reviewed };
+    },
+  };
+}
+
 function lineAt(value, offset) {
   const start = value.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
   const end = value.indexOf("\n", offset);

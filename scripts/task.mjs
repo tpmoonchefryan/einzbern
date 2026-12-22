@@ -32,6 +32,7 @@ import { MemoryBudgetError } from "./lib/memory-budget.mjs";
 import { HeavyRunsError, acquireHeavySlot } from "./lib/heavy-runs.mjs";
 import {
   aggregatePrivacySurface,
+  createRetrievalHistoryReview,
   decodeGitMetadataBytes,
   decodePrivacyScanBytes,
   parseGitObjectBatch,
@@ -1269,6 +1270,7 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
   let completedHistoryCommits = 0;
   let lastCompletedCommit = null;
   let lastHistoryProgressAt = Date.now();
+  const retrievalReview = createRetrievalHistoryReview();
   const historyBlobPaths = new Map(historyRecords
     .filter((record) => record.path.startsWith("blob:"))
     .map((record) => [record.path.slice("blob:".length), new Set()]));
@@ -1278,6 +1280,7 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
       historyRecords,
       (commit, path, object) => {
         historyBlobPaths.get(object)?.add(path);
+        retrievalReview.visit(commit, path, object);
         entries.push({ label: `git-commit-tree:${commit}:${path}`, kind: "filename", content: path });
         historicalPaths += 1;
         const now = Date.now();
@@ -1355,7 +1358,7 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
     totalEntries: entries.length,
   });
   let lastMatchProgressAt = Date.now();
-  const findings = scanPrivacyEntries(entries, {
+  const detected = scanPrivacyEntries(entries, {
     owner,
     privateTokens,
     repositories: await engineRepositoryNames(),
@@ -1374,9 +1377,11 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
       }
     },
   });
+  const { findings, reviewed: reviewedRetrievalHistory } = retrievalReview.classify(historyRecords, detected);
   if (findings.length > 0) {
     writePrivacyProgress({
       status: "completed",
+      reviewedRetrievalHistory,
       conclusion: "blocked",
       reasonCode: "PRIVACY_FINDINGS",
       phase: "privacy-matching",
@@ -1392,6 +1397,7 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
     status: "completed",
     conclusion: "verified",
     reasonCode: "PRIVACY_SOURCE_CLEAN",
+    reviewedRetrievalHistory,
     phase: "complete",
     completedCommits: commits.length,
     totalCommits: commits.length,
@@ -1403,6 +1409,7 @@ async function verifyPrivacyScan(options = {}, writePrivacyProgress) {
     privacyScope: historyScope !== "head" ? "all-local-objects" : incrementBase === null ? "HEAD-reachable" : "pull-request-increment",
     ...(incrementBase === null ? {} : { historyBase: incrementBase }),
     scannedEntries: entries.length,
+    reviewedRetrievalHistory,
     gitObjects: objectCount,
     historicalCommits: commits.length,
     historicalFullPaths: historicalPaths,

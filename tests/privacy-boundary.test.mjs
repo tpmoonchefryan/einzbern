@@ -10,13 +10,45 @@ import test from "node:test";
 
 import { LocalCommandError, runLocalCommand } from "../scripts/lib/local-command.mjs";
 import { readSourceFile, walkFiles } from "../scripts/lib/files.mjs";
-import { aggregatePrivacySurface, decodeGitMetadataBytes, normalizePrivacyText, p8ReleasePrivacySourcePaths, parseGitObjectBatch, parseHistoricalTreePaths, scanPrivacyEntries, walkHistoricalCommitPaths } from "../scripts/lib/privacy.mjs";
+import { aggregatePrivacySurface, createRetrievalHistoryReview, decodeGitMetadataBytes, normalizePrivacyText, p8ReleasePrivacySourcePaths, parseGitObjectBatch, parseHistoricalTreePaths, retrievalHistoryDigest, scanPrivacyEntries, walkHistoricalCommitPaths } from "../scripts/lib/privacy.mjs";
 import { readUstar, writeUstar } from "../scripts/lib/tar.mjs";
 import { BRAND, ENGINE_REPOSITORY_NAMES, LEGACY_REPOSITORY_NAMES } from "../dist/build/packages/core/src/index.js";
 
 const batchCheckFormat = "--batch-check=%(objectname) %(objecttype) %(objectsize)";
 const batchArguments = ["cat-file", "--batch-all-objects", "--batch"];
 const fixtureMaximumBytes = 64 * 1024 * 1024;
+
+test("review of a historical retrieval blob binds bytes, object and every commit and path", () => {
+  const id = "1".repeat(40);
+  const path = "tests/fixtures/retrieval-eval/work-compact.json";
+  const first = "2".repeat(40) + "\0" + path;
+  const second = "3".repeat(40) + "\0" + path;
+  const bytes = Buffer.from("sample");
+  const digest = retrievalHistoryDigest(id, bytes, [first, second]);
+  assert.equal(retrievalHistoryDigest(id, bytes, [second, first]), digest);
+  assert.notEqual(retrievalHistoryDigest(id, Buffer.from("Sample"), [first, second]), digest);
+  assert.notEqual(retrievalHistoryDigest("4".repeat(40), bytes, [first, second]), digest);
+  for (const uses of [[first], [first, second + ".old"], [first, second, "5".repeat(40) + "\0" + path]]) {
+    assert.notEqual(retrievalHistoryDigest(id, bytes, uses), digest);
+  }
+});
+
+test("unreviewed history and current retrieval samples keep their findings", () => {
+  const review = createRetrievalHistoryReview();
+  const id = "1".repeat(40);
+  const path = "tests/fixtures/retrieval-eval/work-compact.json";
+  const content = [8, 4, 4, 4, 12].map(length => "a".repeat(length)).join("-");
+  review.visit("2".repeat(40), path, id);
+  const entries = [
+    { kind: "blob", label: "git-blob:" + id, sourcePaths: [path], content },
+    { kind: "source", label: path, content },
+    { kind: "build", label: "dist/build/" + path, content },
+  ];
+  const findings = scanPrivacyEntries(entries, { owner: "example" });
+  assert.equal(findings.filter(item => item.startsWith("RETRIEVAL_IDENTIFIER:")).length, 3);
+  const records = [{ path: "blob:" + id, content: Buffer.from(content) }];
+  assert.deepEqual(review.classify(records, findings), { findings, reviewed: [] });
+});
 const joinParts = (parts, separator) => parts.join(separator);
 const PRIVATE_VM_HOST = joinParts(["vm-aos", "internal"], ".");
 const PRIVATE_DNS_HOST = joinParts(["aos", "tcrn", "internal"], ".");
