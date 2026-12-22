@@ -414,3 +414,22 @@ test("only the default local full engine gate reserves build and cleanup time", 
 test("retired Codex collector socket is not a runtime input", () => {
   assert.equal(byKey.has("env:EINZBERN_CODEX_NATIVE_HOOK_SOCKET"), false);
 });
+
+test("935: P1 retains the controller warning as evidence without creating unexpected stderr", async () => {
+  const body = namedFunction(await source("scripts/task.mjs"), "controllerSlowNotice");
+  const writes = [];
+  const files = { selected: 10, returned: 7, running: 3, lastReturnMs: 899_000 };
+  const send = vm.runInNewContext(body + "\ncontrollerSlowNotice", {
+    process: { stderr: { write: line => writes.push(line) } },
+  });
+  const warning = send("verify-p1", 900_002, 1_800_000, files, {});
+  assert.deepEqual({ ...warning }, { reasonCode: "TEST_CONTROLLER_SLOW", elapsedMs: 900_002, timeoutMs: 1_800_000, files });
+  assert.deepEqual(writes, []);
+  const { runAllP1Legs } = await import("../scripts/p1-sequence.mjs");
+  const result = await runAllP1Legs(async () => ({ reasonCode: "TESTS_VERIFIED", notice: warning }), ["test"]);
+  assert.equal(result.legs[0].notice, warning);
+  const failure = { firstFailure: { name: "sample" } };
+  const standalone = send("test", 900_002, 1_800_000, files, failure);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0]), { ...standalone, ...failure });
+});

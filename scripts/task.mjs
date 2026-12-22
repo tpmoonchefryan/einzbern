@@ -153,13 +153,22 @@ function observedFileProgress({ ledgerPath, plan }) {
   }
 }
 
+// Standalone tests report a live warning. P1 has a single JSON output and
+// reserves stderr for errors, so route this controller-owned event into
+// its test evidence and the aggregate P1 notices. Never filter child stderr.
+function controllerSlowNotice(task, elapsedMs, timeoutMs, files, failure) {
+  const notice = { reasonCode: "TEST_CONTROLLER_SLOW", elapsedMs, timeoutMs, files, ...failure };
+  if (task !== "verify-p1") process.stderr.write(JSON.stringify(notice) + "\n");
+  return notice;
+}
+
 async function runDetachedTestController(arguments_, extraEnvironment, tests, timeoutMs, localFullSuite) {
   const progressDirectory = await mkdtemp(join(tmpdir(), "tcrn-test-progress-"));
   const progressPath = join(progressDirectory, "events.ndjson");
   const reaperReadyPath = join(progressDirectory, "reaper.json");
   const coverageDirectory = typeof extraEnvironment?.NODE_V8_COVERAGE === "string" ? extraEnvironment.NODE_V8_COVERAGE : null;
   let child;
-  let warningTimer;
+  let warningTimer, slowNotice;
   try {
     // The runner owns creation; a late reaper must never recreate this file during cleanup.
     await writeFile(progressPath, "", { mode: 0o600, flag: "wx" });
@@ -258,10 +267,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
     const warningMs = 900_000;
     if (localFullSuite && timeoutMs > warningMs) {
       warningTimer = setTimeout(() => {
-        process.stderr.write(`${JSON.stringify({
-          reasonCode: "TEST_CONTROLLER_SLOW", elapsedMs: Date.now() - startedAt, timeoutMs,
-          files: observedFileProgress(diagnostics), ...firstFailure(),
-        })}\n`);
+        slowNotice = controllerSlowNotice(command, Date.now() - startedAt, timeoutMs, observedFileProgress(diagnostics), firstFailure());
       }, warningMs);
     }
     let completed;
@@ -373,6 +379,7 @@ async function runDetachedTestController(arguments_, extraEnvironment, tests, ti
     await waitForProcessGroupExit(child.pid);
     await waitForProcessGroupExit(reaperProcessGroup);
     const progress = { ...summarizeProgress(events), cursor, ...counters, lastProgress: events.at(-1) ?? null, diagnostics: collectTestDiagnostics(diagnostics, diagnosticSnapshot, progressPath, true) };
+    if (slowNotice) progress.slowNotice = slowNotice;
     if (completed.code === 0 && progressReadFailure) {
       fail("TEST_CONTROLLER_PROGRESS_INVALID", JSON.stringify({ ...progress, progressReadFailure }));
     }
@@ -782,7 +789,7 @@ async function runTests({ p8Only = false, extraEnvironment = {}, ciPlan } = {}) 
   }
   return success(
     p8Only ? "P8_WORKFLOW_RC_TESTS_VERIFIED" : ciPlan?.coverage === "selective" ? "TESTS_SELECTED_VERIFIED" : "TESTS_VERIFIED",
-    { tests, result: "passed", progress: controller.progress, ...(controller.progress.lastProgress?.memoryAdmission ? { memoryAdmission: controller.progress.lastProgress.memoryAdmission } : {}), ...(ciPlan ? { coverage: ciPlan.coverage, planDigest: ciPlan.planDigest, argv: coreTestArgv(tests) } : {}) },
+    { tests, result: "passed", ...(controller.progress.slowNotice ? { notice: controller.progress.slowNotice } : {}), progress: controller.progress, ...(controller.progress.lastProgress?.memoryAdmission ? { memoryAdmission: controller.progress.lastProgress.memoryAdmission } : {}), ...(ciPlan ? { coverage: ciPlan.coverage, planDigest: ciPlan.planDigest, argv: coreTestArgv(tests) } : {}) },
   );
 }
 
